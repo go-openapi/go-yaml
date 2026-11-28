@@ -1265,20 +1265,37 @@ func (t *jsonTokener) treeEntries(n *ast.MappingNode) ([]treeEntry, bool) {
 	}
 
 	for _, src := range sources {
-		if node, isNode := src.(ast.Node); isNode {
-			if err := astutils.RefuseDuplicateKeys(node); err != nil {
-				t.fail(err)
+		merged, ok := t.mergedEntries(src)
+		if !ok {
+			return nil, false
+		}
+		for _, entry := range merged {
+			if !held(entry.name) {
+				entries = append(entries, entry)
+			}
+		}
+	}
 
-				return nil, false
-			}
+	return entries, true
+}
+
+// mergedEntries returns the members a merge source brings in. A mapping is read through treeEntries, so a "<<" of
+// its own brings its sources in after its own entries: "c: &c {<<: *a}" over "d: *c", where a merges {x: 1}, writes
+// d as {"y":2,"x":1}. Read entry by entry, a's "<<" came out as a member, {"<<":{"x":1},"y":2}.
+func (t *jsonTokener) mergedEntries(src ast.MapNode) ([]treeEntry, bool) {
+	if m, isMapping := src.(*ast.MappingNode); isMapping {
+		return t.treeEntries(m)
+	}
+	if node, isNode := src.(ast.Node); isNode {
+		if err := astutils.RefuseDuplicateKeys(node); err != nil {
+			t.fail(err)
+
+			return nil, false
 		}
-		for _, entry := range astutils.EntriesOf(src) {
-			name := t.keyName(entry.Key)
-			if held(name) {
-				continue
-			}
-			entries = append(entries, treeEntry{name: name, value: entry.Value})
-		}
+	}
+	var entries []treeEntry
+	for _, entry := range astutils.EntriesOf(src) {
+		entries = append(entries, treeEntry{name: t.keyName(entry.Key), value: entry.Value})
 	}
 
 	return entries, true

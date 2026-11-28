@@ -1657,3 +1657,29 @@ func TestFixedATaggedNegativeZeroKeyIsNamedZero(t *testing.T) {
 		assert.JSONEqf(t, `{"0.0":"a"}`, string(out), "%q", src)
 	}
 }
+
+// TestFixedAnAliasedMergeAppliesTheMergesOfWhatItMerges writes an alias to a mapping whose "<<" names a mapping that
+// merges in turn, and compares the JSON with what the decoder reads.
+//
+// The alias writes its target from the tree, and treeEntries read a merged mapping entry by entry: the second
+// mapping's own "<<" came out as a member, so "d: *c" was {"<<":{"x":1},"y":2} where the decoder reads {x: 1, y: 2}.
+func TestFixedAnAliasedMergeAppliesTheMergesOfWhatItMerges(t *testing.T) {
+	for _, tc := range []struct{ src, want string }{
+		{
+			"a: &a {!!merge <<: {x: 1}, y: 2}\nc: &c {!!merge <<: *a}\nd: *c\n",
+			`{"a":{"y":2,"x":1},"c":{"y":2,"x":1},"d":{"y":2,"x":1}}`,
+		},
+		{
+			"m: &m {x: 1}\na: &a {!!merge <<: *m, x: 3}\nc: &c {!!merge <<: *a, z: 4}\nd: *c\n",
+			`{"m":{"x":1},"a":{"x":3},"c":{"z":4,"x":3},"d":{"z":4,"x":3}}`,
+		},
+		{
+			"a: &a {!!merge <<: [{x: 1}, {w: 0}], y: 2}\nc: &c {!!merge <<: *a}\nd: *c\n",
+			`{"a":{"y":2,"x":1,"w":0},"c":{"y":2,"x":1,"w":0},"d":{"y":2,"x":1,"w":0}}`,
+		},
+	} {
+		out, err := codec.ToJSON([]byte(tc.src))
+		require.NoErrorf(t, err, "%q", tc.src)
+		assert.JSONEqf(t, tc.want, string(out), "%q", tc.src)
+	}
+}
