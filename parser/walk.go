@@ -650,12 +650,8 @@ func (p *Parser) handAs(ctx context, node ast.Node, key bool) {
 }
 
 // releaseSkipped moves the tape's tail for a node the visitor did not receive,
-// as leave and handAs do for one it did.
-//
-// Without it a visitor skipping the root, or stopping the walk, held every token
-// of the rest of the stream: the parse reads on either way, and the tail moved
-// only when a node was handed over. On 20,000 flat keys that doubled the bytes
-// a walk allocated and multiplied its allocations by 4.6.
+// as leave and handAs do for one it did. Without it, a visitor that skips the root
+// or stops the walk holds every token to the end of the stream.
 //
 // It moves the tail at the points an ordinary walk does, so every token the
 // descent reads again is still held. Inside a quiet node an ordinary walk hands

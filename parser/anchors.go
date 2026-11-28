@@ -500,9 +500,7 @@ func anchoredScalar(tk *group.TapeToken) *group.TapeToken {
 // and returns the group that stands the anchor on the empty node.
 //
 // Punctuation closes it. A "}", "]", "," or ":" after the anchor's name belongs to the enclosing collection,
-// so the anchor names the empty node, as endsValue decides for a tag's next token.
-// Without the test, "{a: !!str &x}" leaves the cursor on the "}", the caller steps past it,
-// and the flow mapping runs to the end of the stream looking for its closer.
+// so the anchor names the empty node, as endsValue decides for a tag's next token: "{a: !!str &x}".
 //
 // A node named by a property at the end of a line is written further in than the entry holding it.
 // A token at that entry's column or before it belongs to an enclosing collection, so the anchor names the empty node.

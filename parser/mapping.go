@@ -53,8 +53,7 @@ func (p *Parser) mergeKeysInForce() bool {
 // and the key leaves the key to the ordinary path.
 //
 // The "<<" may carry an anchor and a tag, as an implicit one does: "? &a <<", "? !!merge <<", "? &a !!merge <<".
-// They went to the ordinary path until 2026-11-23, which read "? &a <<" as a key named "<<" and refused
-// "? !!merge <<". "!!merge" names the merge key under any version, as [ast.TagNode.IsMergeKey] reads it; any other
+// "!!merge" names the merge key under any version, as [ast.TagNode.IsMergeKey] reads it; any other
 // tag leaves "<<" the string it spells.
 func (p *Parser) explicitMergeKey(ctx context) *group.TapeToken {
 	tk := ctx.nextToken()
