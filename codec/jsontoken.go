@@ -1038,8 +1038,10 @@ func (t *jsonTokener) closeTag(n *ast.TagNode, at parser.Cursor) {
 	}
 
 	if mark.key {
+		// keyName reads ast.TaggedKeyName, which names the key for the parser's duplicate check too: "!!float -0.0"
+		// is "0.0", as "-0.0" is. The value read from the tag names only a key that function leaves unnamed.
 		name := t.keyName(n)
-		if ok {
+		if _, _, named := ast.TaggedKeyName(n); !named && ok {
 			name = resolved.name()
 		}
 		t.emitKeyNamed(name, t.keyAt(n.Value, astutils.NodeAt(n)))
@@ -1401,6 +1403,12 @@ func (t *jsonTokener) wrappedKeyName(node ast.Node) string {
 		return "null"
 	}
 	if tag, isTag := inner.(*ast.TagNode); isTag {
+		// ast.TaggedKeyName names the key for the parser's duplicate check too, so the JSON name and the key's
+		// identity agree: "!!float -0.0" is "0.0", as "-0.0" is. Formatted from the value, it was "-0.0", and
+		// "!!float -0.0" beside "0.0" was refused as a repeat under a name the JSON did not write.
+		if name, _, named := ast.TaggedKeyName(tag); named {
+			return name
+		}
 		if resolved, ok := t.taggedValue(tag, true); ok {
 			return resolved.name()
 		}

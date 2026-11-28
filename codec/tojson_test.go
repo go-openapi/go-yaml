@@ -1639,3 +1639,21 @@ func toJSONTimestampKeyCases() iter.Seq[toJSONTimestampKeyCase] {
 		},
 	})
 }
+
+// TestFixedATaggedNegativeZeroKeyIsNamedZero names "!!float -0.0" "0.0" in the JSON, as "-0.0" is named.
+//
+// Zero's canonical form carries no sign (10.2.1.4), and the parser's duplicate check holds "!!float -0.0" beside
+// "0.0" as one key, named "0.0". ToJSON named a tagged key from the float64 it read, so the tagged zero was "-0.0".
+func TestFixedATaggedNegativeZeroKeyIsNamedZero(t *testing.T) {
+	for _, src := range []string{
+		"!!float -0.0: a\n",
+		"{!!float -0.0: a}\n",
+		"&k !!float -0.0: a\n",
+		"!!float -0: a\n",
+		"-0.0: a\n",
+	} {
+		out, err := codec.ToJSON([]byte(src))
+		require.NoErrorf(t, err, "%q", src)
+		assert.JSONEqf(t, `{"0.0":"a"}`, string(out), "%q", src)
+	}
+}
