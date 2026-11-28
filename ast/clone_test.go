@@ -386,3 +386,35 @@ func TestFixedACloneKeepsItsCommentsInAVerbatimRender(t *testing.T) {
 		assert.Contains(t, err.Error(), "# cc was added to a node this rendering does not reach")
 	})
 }
+
+// TestFixedACloneOfANestedSequenceSharesEachEntrysValue clones block sequences nested 10 and 20 deep, parsed with
+// comments, so each sequence carries Entries beside Values.
+//
+// An entry holds the same node as Values does at its index. Clone cloned it twice, so each level doubled the work
+// and the copy held two different nodes for one value: keeping the root of the 3.8 MB golang_source workload
+// with WithComments ran past 11 GB.
+func TestFixedACloneOfANestedSequenceSharesEachEntrysValue(t *testing.T) { //nolint:paralleltest // testing.AllocsPerRun panics in a parallel test
+	nested := func(depth int) ast.Node {
+		var src bytes.Buffer
+		for i := range depth {
+			src.WriteString(string(bytes.Repeat([]byte("  "), i)) + "-\n")
+		}
+		src.WriteString(string(bytes.Repeat([]byte("  "), depth)) + "- leaf\n")
+		file, err := parser.ParseBytes(src.Bytes(), parser.WithComments())
+		require.NoError(t, err)
+
+		return file.Docs[0].Body
+	}
+
+	shallow, deep := nested(10), nested(20)
+	cloned, ok := ast.Clone(deep).(*ast.SequenceNode)
+	require.True(t, ok)
+	require.Len(t, cloned.Entries, 1)
+	assert.Same(t, cloned.Values[0], cloned.Entries[0].Value, "the copy's entry holds the copy's value")
+	assert.NotSame(t, deep.(*ast.SequenceNode).Values[0], cloned.Values[0], "the copy holds a node of its own")
+	assert.Equal(t, deep.String(), cloned.String())
+
+	shallowAllocs := testing.AllocsPerRun(5, func() { ast.Clone(shallow) })
+	deepAllocs := testing.AllocsPerRun(5, func() { ast.Clone(deep) })
+	assert.Less(t, deepAllocs, 3*shallowAllocs, "twice as deep costs about twice the allocations: %v and %v", shallowAllocs, deepAllocs)
+}
