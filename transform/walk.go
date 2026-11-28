@@ -70,8 +70,7 @@ func WithNodePaths() Option {
 // ⚠️ Do not pass [parser.WithComments]: a comment reaches a transform as a piece of its own without it, and with
 // it a directive written after a comment reaches the transform twice.
 //
-// [parser.WithOmitNodePaths] is not one either: Walk passes it already. Use
-// [WithNodePaths] to have the paths recorded instead.
+// Use [WithNodePaths] to have the paths recorded.
 func WithParserOptions(opts ...parser.Option) Option {
 	return func(c *config) { c.parse = append(c.parse, opts...) }
 }
@@ -96,10 +95,10 @@ func Walk(w io.Writer, src []byte, t Transformer, opts ...Option) error {
 		parser.WithYAMLVersion(cfg.version),
 		parser.WithTokens(wk.take),
 	}, cfg.parse...)
-	if !cfg.nodePaths {
-		// The paths cost memory that grows with the document, and a piece is named by its own token.
-		// See [WithNodePaths] for a caller that needs them.
-		parse = append(parse, parser.WithOmitNodePaths())
+	if cfg.nodePaths {
+		// A walk records no path unless asked: the paths cost memory that grows with the document, and a piece is
+		// named by its own token.
+		parse = append(parse, parser.WithNodePaths())
 	}
 	if _, err := parser.New(parse...).Walk(src, wk); err != nil {
 		return err

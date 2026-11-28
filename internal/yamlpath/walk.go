@@ -17,7 +17,9 @@ import (
 // every branch off the path is skipped, and a match is kept whole with [parser.ErrKeepNode] and cloned.
 func (p *Path) readByWalking(src []byte) (ast.Node, error) {
 	w := &pathWalker{steps: p.steps()}
-	if _, err := parser.New().Walk(src, w); err != nil {
+	// The walk records no path by default, and cloneWithPaths copies the match's paths onto its clone, so that
+	// the node returned carries the paths FilterFile's does.
+	if _, err := parser.New(parser.WithNodePaths()).Walk(src, w); err != nil {
 		return nil, err
 	}
 	if w.found == nil {

@@ -317,6 +317,9 @@ func (w *walkState) done() bool { return w.err != nil || w.stopped }
 //
 // A node is valid until its Leave returns, as [Visitor] describes.
 //
+// Walk records no node path, so [ast.Node.GetPath] returns "" for the nodes v receives. Pass [WithNodePaths] to
+// record them, at the cost of a path step for every key and element of the stream.
+//
 // An anchor is handed over before the node it names and left after it, and [Cursor.In] answers [KindAnchor]
 // for that node, so a writer has the anchor open while it writes the node.
 //

@@ -108,6 +108,40 @@ func TestOmitNodePathsSilencesGetPath(t *testing.T) {
 	}
 }
 
+// walkPaths walks src and returns the path of every node the visitor receives at Enter, in order.
+func walkPaths(t *testing.T, src string, opts ...parser.Option) []string {
+	t.Helper()
+
+	var got []string
+	_, err := parser.New(opts...).Walk([]byte(src), pathVisitor(func(n ast.Node) { got = append(got, n.GetPath()) }))
+	require.NoError(t, err)
+
+	return got
+}
+
+type pathVisitor func(ast.Node)
+
+func (v pathVisitor) Enter(n ast.Node, _ parser.Cursor) error { v(n); return nil }
+func (v pathVisitor) Leave(ast.Node, parser.Closing) error    { return nil }
+
+// TestAWalkRecordsPathsOnlyWhenAsked checks that Walk records no node path by default, that WithNodePaths records
+// the ones Parse records, and that WithOmitNodePaths wins where both are passed.
+func TestAWalkRecordsPathsOnlyWhenAsked(t *testing.T) {
+	const src = "foo:\n  bar: 1\n  baz:\n    - a\n    - b\n"
+
+	for _, p := range walkPaths(t, src) {
+		assert.Empty(t, p, "a walk records no path unless asked")
+	}
+
+	assert.Equal(t,
+		[]string{"$", "$.foo", "$.foo", "$.foo.bar", "$.foo.bar", "$.foo.baz", "$.foo.baz", "$.foo.baz[0]", "$.foo.baz[1]"},
+		walkPaths(t, src, parser.WithNodePaths()))
+
+	for _, p := range walkPaths(t, src, parser.WithNodePaths(), parser.WithOmitNodePaths()) {
+		assert.Empty(t, p, "WithOmitNodePaths wins over WithNodePaths")
+	}
+}
+
 // TestSetPathOverridesTheRecordedPath checks that a path set by a caller reads back exactly,
 // and is not folded into the trie.
 func TestSetPathOverridesTheRecordedPath(t *testing.T) {

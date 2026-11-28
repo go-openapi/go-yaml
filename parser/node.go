@@ -468,10 +468,10 @@ func markerComment(ctx context, tk *group.TapeToken) *ast.CommentGroupNode {
 // pathSlabSize is the number of path trie steps one allocation holds, so N steps cost N/pathSlabSize allocations.
 const pathSlabSize = 512
 
-// newPathNode returns the next unused step of the path trie, or nil when
-// [WithOmitNodePaths] has turned path recording off.
+// newPathNode returns the next unused step of the path trie, or nil when no path is recorded:
+// under [WithOmitNodePaths], and on a walk without [WithNodePaths].
 func (p *Parser) newPathNode() *ast.PathNode {
-	if p.opts.omitNodePaths {
+	if p.opts.omitNodePaths || (p.walking() && !p.opts.nodePaths) {
 		return nil
 	}
 	if len(p.pathSlab) == 0 {
