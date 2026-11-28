@@ -1051,12 +1051,6 @@ func (g *Grouper) keyBefore(w *keyWindow, tk *TapeToken) bool {
 		return true
 	}
 
-	if isNotMapKeyType(key) {
-		g.fail(yamlerrors.NewSyntax(fmt.Sprintf("found %q where a mapping key is expected", key.RawToken().Value), key.RawToken()))
-
-		return false
-	}
-
 	if isProperty(key) {
 		// The key is the empty node, and key is the last of its properties. The properties stage hands an anchor and
 		// a tag over apart when no scalar follows them, so the ones in front of key are taken here: "&a !t : 1" and

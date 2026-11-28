@@ -89,11 +89,8 @@ func isProperty(tk *TapeToken) bool {
 // key and does not close a collection, so that a ':' right after it has no key
 // at all.
 //
-// The exclusion of '}' and ']' is the point of this being separate from
-// isNotMapKeyType: a ':' after them has a key -- the collection that just
-// closed -- which is a different feature, and still unsupported. Treating those
-// as absent keys would turn a clear "found %q where a mapping key is expected"
-// into a null key and a misleading error further on.
+// '}' and ']' are left out: a ':' after them has a key, the collection they
+// close, which keyBefore takes whole with closesFlowCollection.
 func precedesAbsentKey(tk *TapeToken) bool {
 	switch tk.Type() {
 	case token.CollectEntryType,
@@ -121,20 +118,6 @@ func (g *Grouper) implicitNullKeyToken(colon *TapeToken) *TapeToken {
 	wrapped.raw = *tk
 
 	return wrapped
-}
-
-func isNotMapKeyType(tk *TapeToken) bool {
-	typ := tk.Type()
-	return typ == token.DirectiveType ||
-		typ == token.DocumentHeaderType ||
-		typ == token.DocumentEndType ||
-		typ == token.CollectEntryType ||
-		typ == token.MappingStartType ||
-		typ == token.MappingValueType ||
-		typ == token.MappingEndType ||
-		typ == token.SequenceStartType ||
-		typ == token.SequenceEntryType ||
-		typ == token.SequenceEndType
 }
 
 // isFlowType reports whether a token is punctuation a tag cannot be grouped
