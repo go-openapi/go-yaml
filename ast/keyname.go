@@ -4,6 +4,7 @@
 package ast
 
 import (
+	"math/big"
 	"time"
 
 	"github.com/go-openapi/go-yaml/token"
@@ -205,6 +206,9 @@ func TaggedKeyName(n *TagNode) (string, token.KeyKind, bool) {
 
 		return name, kind, true
 	case token.FloatTag:
+		if name, ok := wholeFloatKeyName(res.Text, n.Schema); ok {
+			return name, token.KeyFloat, true
+		}
 		name, kind := token.KeyName(res.Text, token.FloatType)
 
 		return name, kind, true
@@ -226,6 +230,31 @@ func TaggedKeyName(n *TagNode) (string, token.KeyKind, bool) {
 	default:
 		return "", token.KeyOther, false
 	}
+}
+
+// wholeFloatKeyName names a whole number written under "!!float" by the float it widens to: "!!float 0x10" is 16.0,
+// as "16.0" is, and "!!float 017" is 15.0 under YAML 1.1. It reports false for any other text.
+//
+// Named by its text, "!!float 0x10" beside "16.0" passed the duplicate check, the decoder kept the second value
+// alone, and ToJSON wrote the name "16.0" twice in one object.
+func wholeFloatKeyName(text string, schema token.Schema) (string, bool) {
+	base, ok := token.FloatBase(text, schema)
+	if !ok || !base.IsInteger() {
+		return "", false
+	}
+	if u, negative, ok := token.ParseWholeNumber(text, base); ok {
+		f := float64(u)
+		if negative {
+			f = -f
+		}
+
+		return token.KeyNameOfFloat(f, 64), true
+	}
+	if b, ok := token.ParseBigInteger(text, base); ok {
+		return token.KeyNameOfBigFloat(new(big.Float).SetInt(b)), true
+	}
+
+	return "", false
 }
 
 // emptyTaggedKeyName names a key whose tag stands on no value by the tag's default: "? !!int" is 0, "? !!float" 0.0,

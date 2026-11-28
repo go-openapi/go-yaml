@@ -1124,3 +1124,28 @@ func TestARepeatStopsTheDocumentAfterItsMapping(t *testing.T) {
 		})
 	}
 }
+
+// TestFixedAWholeNumberUnderAFloatTagIsOneKeyWithTheFloat holds "!!float 0x10" and "16.0" as one key on every reader.
+//
+// ast.TaggedKeyName named a whole number under "!!float" by its text, "0x10", where the decoder and ToJSON read the
+// float 16. The pair passed the duplicate check, the decoder kept "b" alone, and ToJSON wrote {"16.0":"a","16.0":"b"}.
+func TestFixedAWholeNumberUnderAFloatTagIsOneKeyWithTheFloat(t *testing.T) {
+	t.Parallel()
+
+	for _, src := range []string{
+		"!!float 0x10: a\n16.0: b\n",
+		"!!float 0o20: a\n16.0: b\n",
+		"16.0: a\n!!float 16: b\n",
+		"%YAML 1.1\n---\n!!float 017: a\n15.0: b\n",
+	} {
+		var asAny any
+		require.ErrorIsf(t, codec.Unmarshal([]byte(src), &asAny), yamlerrors.ErrDuplicateKey, "into an any: %q", src)
+
+		_, err := codec.ToJSON([]byte(src))
+		require.ErrorIsf(t, err, yamlerrors.ErrDuplicateKey, "ToJSON: %q", src)
+	}
+
+	out, err := codec.ToJSON([]byte("!!float 0x10: a\n"))
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"16.0":"a"}`, string(out))
+}
