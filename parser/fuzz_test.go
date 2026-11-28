@@ -84,6 +84,61 @@ func FuzzParserWalk(f *testing.F) {
 	})
 }
 
+// FuzzParserWalkAgreesWithParseBytes walks each input with [parser.Parser.Walk] and holds it to [parser.ParseBytes].
+//
+// The walk and the parse share one descent and must accept the same streams, with the same error and the same
+// number of documents. A walk leaves every node it entered, refused or not, and a visitor that answers
+// [parser.ErrStopWalk] gets no error back.
+func FuzzParserWalkAgreesWithParseBytes(f *testing.F) {
+	addSuiteSeeds(f)
+
+	f.Fuzz(func(t *testing.T, src string) {
+		for name, opts := range parseModes {
+			file, parseErr := parser.ParseBytes([]byte(src), opts...)
+
+			spy := &balanceSpy{}
+			walked, walkErr := parser.New(opts...).Walk([]byte(src), spy)
+
+			if parseErr != nil {
+				require.Errorf(t, walkErr, "%s: the parse refuses %q and the walk reads it", name, src)
+				assert.Equalf(t, parseErr.Error(), walkErr.Error(), "%s: the walk refuses %q with another error", name, src)
+			} else {
+				require.NoErrorf(t, walkErr, "%s: the parse reads %q and the walk refuses it", name, src)
+				assert.Lenf(t, walked.Docs, len(file.Docs), "%s: the walk returns another number of documents for %q", name, src)
+			}
+
+			assert.Emptyf(t, spy.open, "%s: the walk entered these and never left them in %q", name, src)
+			assert.Emptyf(t, spy.extra, "%s: the walk left these without entering them in %q", name, src)
+
+			// Stop at the first, second or third node, picked from the input so the fuzzer varies it.
+			stop := &stopAfter{at: 1 + len(src)%3}
+			_, stopErr := parser.New(opts...).Walk([]byte(src), stop)
+			if stop.stopped {
+				assert.NoErrorf(t, stopErr, "%s: a walk stopped at node %d of %q returns an error", name, stop.at, src)
+			}
+		}
+	})
+}
+
+// stopAfter answers [parser.ErrStopWalk] at the at-th node it enters.
+type stopAfter struct {
+	at, entered int
+	stopped     bool
+}
+
+func (s *stopAfter) Enter(ast.Node, parser.Cursor) error {
+	s.entered++
+	if s.entered == s.at {
+		s.stopped = true
+
+		return parser.ErrStopWalk
+	}
+
+	return nil
+}
+
+func (s *stopAfter) Leave(ast.Node, parser.Closing) error { return nil }
+
 // visitorFunc adapts a function to ast.Visitor.
 type visitorFunc func(ast.Node) ast.Visitor
 
