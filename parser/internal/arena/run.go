@@ -138,11 +138,16 @@ func (a *Run[T]) Release(dead func(seq int) bool, poison func([]T)) {
 	a.full = a.full[:kept]
 }
 
-// Recycle takes back every chunk, the one being filled included, and poisons its cells as Release does.
+// Reset takes back every chunk, the one being filled included, as [Run.ResetWithPoison] does with a nil poison.
+func (a *Run[T]) Reset() {
+	a.ResetWithPoison(nil)
+}
+
+// ResetWithPoison takes back every chunk, the one being filled included, and poisons its cells as Release does.
 //
-// Every cell Take handed out before Recycle is invalid afterwards. Under yamlprobe a chunk taken back is set aside
+// Every cell Take handed out before the reset is invalid afterwards. Under yamlprobe a chunk taken back is set aside
 // and never filled again, as with Release.
-func (a *Run[T]) Recycle(poison func([]T)) {
+func (a *Run[T]) ResetWithPoison(poison func([]T)) {
 	if a.filling != nil {
 		a.full = append(a.full, a.filling)
 		a.filling = nil

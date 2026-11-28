@@ -316,8 +316,8 @@ func NewGrouper(n int) Grouper {
 //
 // Every token and group the Grouper handed out before Reset is invalid afterwards.
 func (g *Grouper) Reset() {
-	g.leaves.Recycle(poisonLeaves)
-	g.groups.Recycle(poisonGroups)
+	g.leaves.ResetWithPoison(poisonLeaves)
+	g.groups.ResetWithPoison(poisonGroups)
 	clear(g.grouped[:cap(g.grouped)])
 	clear(g.LineComments)
 	*g = Grouper{

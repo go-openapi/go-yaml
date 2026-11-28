@@ -13,13 +13,13 @@ import (
 	"github.com/go-openapi/go-yaml/parser/internal/probe"
 )
 
-// TestRecycleTakesBackEveryChunk checks that Recycle poisons every cell handed out, the chunk being filled included,
-// and that the cells taken next come from those chunks, zeroed.
-func TestRecycleTakesBackEveryChunk(t *testing.T) {
+// TestResetWithPoisonTakesBackEveryChunk checks that ResetWithPoison poisons every cell handed out,
+// the chunk being filled included, and that the cells taken next come from those chunks, zeroed.
+func TestResetWithPoisonTakesBackEveryChunk(t *testing.T) {
 	t.Parallel()
 
 	// Three chunks of two cells, the last still the one being filled. Every cell is taken,
-	// so each cell handed out after Recycle is one handed out before it.
+	// so each cell handed out after the reset is one handed out before it.
 	const taken = 6
 	a := arena.Run[cell]{Size: 2}
 
@@ -31,17 +31,17 @@ func TestRecycleTakesBackEveryChunk(t *testing.T) {
 	}
 
 	var poisoned int
-	a.Recycle(func(cells []cell) { poisoned += len(cells) })
+	a.ResetWithPoison(func(cells []cell) { poisoned += len(cells) })
 	assert.Equal(t, taken, poisoned)
 
 	for seq := range int(taken) {
 		c := a.Take(seq + 1)
 		assert.Equal(t, cell{}, *c)
 		if !probe.ReuseReleased {
-			assert.Falsef(t, held[c], "the probe build filled a recycled chunk again at take %d", seq)
+			assert.Falsef(t, held[c], "the probe build filled a chunk taken back again at take %d", seq)
 
 			continue
 		}
-		require.Truef(t, held[c], "take %d allocated a new cell while recycled chunks remained", seq)
+		require.Truef(t, held[c], "take %d allocated a new cell while chunks taken back remained", seq)
 	}
 }
