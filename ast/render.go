@@ -1508,7 +1508,7 @@ func (r *Renderer) literalAt(n *LiteralNode, lift int) string {
 	// break left to whatever follows the node. The chomping indicator needs no
 	// arithmetic here: it already set how many trailing breaks the value has,
 	// and writing them all back keeps the blank lines of "|+".
-	lbc := lineBreakOf(value)
+	lbc := token.DetectLineBreakCharacter(value)
 	body := blockScalarBody(value, indent, lbc)
 
 	return header + lbc + strings.TrimSuffix(body, lbc)
@@ -1545,7 +1545,7 @@ func (r *Renderer) foldedFromSource(n *LiteralNode, indent int) string {
 	// so it would never settle; with a lone CR the content lines would drift a
 	// column right, a fold would stop folding, and in a nested position the
 	// result would not be a block scalar at all.
-	srcBreak := lineBreakOf(origin)
+	srcBreak := token.DetectLineBreakCharacter(origin)
 
 	var content string
 	if strings.Trim(value, "\r\n") != "" {
@@ -1562,7 +1562,7 @@ func (r *Renderer) foldedFromSource(n *LiteralNode, indent int) string {
 		content = dedentBy(content, lead)
 	}
 
-	blanks := trailingBreaks(value, lineBreakOf(value))
+	blanks := trailingBreaks(value, token.DetectLineBreakCharacter(value))
 	if content != "" {
 		// One of the value's trailing breaks ends its last line of content
 		// instead of standing for a blank line of its own.
@@ -1637,19 +1637,6 @@ func blockScalarBody(value string, indent int, lbc string) string {
 	return body.String()
 }
 
-// lineBreakOf returns the line break a scalar's content is written with.
-//
-// A value holding no break at all is written with the ordinary one:
-// token.DetectLineBreakCharacter returns "\r\n" for that case, which is right
-// for deciding what a file uses and wrong for deciding what to write here.
-func lineBreakOf(value string) string {
-	if !strings.ContainsAny(value, "\r\n") {
-		return "\n"
-	}
-
-	return token.DetectLineBreakCharacter(value)
-}
-
 // statedIndent returns the indentation a block scalar header states, or 0
 // when it leaves the width to be inferred from the content.
 func statedIndent(header string) int {
@@ -1705,7 +1692,7 @@ func (r *Renderer) stringNode(n *StringNode) string {
 	// One trailing break belongs to the block structure, not to the content:
 	// it is the break that ends the last line. The header sets what happens to
 	// the rest -- "|" clips them, "|-" strips them, "|+" keeps them.
-	lbc := lineBreakOf(n.Value)
+	lbc := token.DetectLineBreakCharacter(n.Value)
 	content := strings.TrimSuffix(n.Value, lbc)
 
 	return header + lbc + indentLinesWith(content, r.indent, lbc)

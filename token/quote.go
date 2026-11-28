@@ -227,12 +227,15 @@ func firstTextStartsWithSpace(value, lbc string) bool {
 	return false
 }
 
-// DetectLineBreakCharacter detect line break character in only one inside scalar content scope.
+// DetectLineBreakCharacter returns the line break src writes: "\r\n" where every break is one, "\r" where lone
+// carriage returns outnumber line feeds, and "\n" otherwise, including for a text that holds no line break.
 func DetectLineBreakCharacter(src string) string {
 	nc := strings.Count(src, "\n")
 	rc := strings.Count(src, "\r")
 	rnc := strings.Count(src, "\r\n")
 	switch {
+	case nc == 0 && rc == 0:
+		return "\n"
 	case nc == rnc && rc == rnc:
 		return "\r\n"
 	case rc > nc:

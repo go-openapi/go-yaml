@@ -150,6 +150,8 @@ func TestDetectLineBreakCharacterTakesTheBreakInUse(t *testing.T) {
 		"a\r\nb\r\n": "\r\n",
 		"a\rb\r":     "\r",
 		"a\r\nb\n":   "\n",
+		"":           "\n",
+		"a b":        "\n",
 	} {
 		assert.Equalf(t, want, token.DetectLineBreakCharacter(src), "%q", src)
 	}
