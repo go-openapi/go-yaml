@@ -98,17 +98,24 @@ type Parser struct {
 // It reads nothing. Pass a stream to [Parser.Parse] or [Parser.Walk].
 func New(opts ...Option) *Parser {
 	p := &Parser{}
-	p.Reset(opts...)
+	p.ResetWithOptions(opts...)
 
 	return p
 }
 
-// Reset prepares p to read another stream, configured with opts as [New] configures a new Parser.
+// Reset prepares p to read another stream with the default settings, as [Parser.ResetWithOptions] does with no option.
 //
-// Options given to New or to an earlier Reset are dropped, so pass every option the next stream needs.
-// Reset reuses the memory of the previous parse: the next parse refills its tokens, nodes and path steps.
-// Do not use the [ast.File] that an earlier [Parser.Parse] or [Parser.Walk] returned once Reset has been called.
-func (p *Parser) Reset(opts ...Option) {
+// Options given to [New] or to an earlier reset are dropped.
+func (p *Parser) Reset() {
+	p.ResetWithOptions()
+}
+
+// ResetWithOptions prepares p to read another stream, configured with opts as [New] configures a new Parser.
+//
+// Options given to New or to an earlier reset are dropped, so pass every option the next stream needs.
+// ResetWithOptions reuses the memory of the previous parse: the next parse refills its tokens, nodes and path steps.
+// Do not use the [ast.File] that an earlier [Parser.Parse] or [Parser.Walk] returned once p has been reset.
+func (p *Parser) ResetWithOptions(opts ...Option) {
 	// The key ledger, the descent and anchor stacks, the token references and the scanner are the parse's own
 	// scratch space: they keep their room, emptied. The token arena, the node arena, the reader and the path slabs
 	// keep their memory, which begin and newContext recycle for the next parse. Every other field starts from zero.

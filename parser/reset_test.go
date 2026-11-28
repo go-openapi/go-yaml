@@ -64,7 +64,8 @@ func TestAParserReadsOneStreamUntilReset(t *testing.T) {
 	})
 }
 
-// TestResetStartsFromTheDefaults checks that Reset drops the options given to New and applies its own.
+// TestResetStartsFromTheDefaults checks that Reset drops the options given to New,
+// and that ResetWithOptions applies its own.
 func TestResetStartsFromTheDefaults(t *testing.T) {
 	t.Parallel()
 
@@ -80,7 +81,7 @@ func TestResetStartsFromTheDefaults(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "a: 1\n", f.String(), "Reset without options keeps no comment")
 
-	p.Reset(parser.WithComments())
+	p.ResetWithOptions(parser.WithComments())
 	f, err = p.Parse([]byte(src))
 	require.NoError(t, err)
 	assert.Equal(t, src, f.String())
@@ -112,13 +113,13 @@ func TestAResetParserReadsWhatANewOneReads(t *testing.T) {
 				wantParse := renderParse(parser.New(opts...).Parse(src))
 				wantWalk := digestWalk(parser.New(opts...), src)
 
-				parses.Reset(opts...)
+				parses.ResetWithOptions(opts...)
 				assert.Equalf(t, wantParse, renderParse(parses.Parse(src)), "%s: Parse after Reset", source.name)
 
-				walks.Reset(opts...)
+				walks.ResetWithOptions(opts...)
 				assert.Equalf(t, wantWalk, digestWalk(walks, src), "%s: Walk after Reset", source.name)
 
-				mixed.Reset(opts...)
+				mixed.ResetWithOptions(opts...)
 				if i%2 == 0 {
 					assert.Equalf(t, wantParse, renderParse(mixed.Parse(src)), "%s: Parse after a Walk", source.name)
 				} else {

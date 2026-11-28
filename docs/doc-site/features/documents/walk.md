@@ -246,17 +246,18 @@ node standing on it reaches the visitor.
 ## Reusing a parser
 
 A `Parser` reads one stream. A second `Parse` or `Walk` returns
-`parser.ErrParserReused`. Call `Reset` first: it reuses the memory of the
-previous parse and drops every option, so pass the options again.
+`parser.ErrParserReused`. Call `Reset` or `ResetWithOptions` first: both reuse
+the memory of the previous parse and drop every option. `Reset` starts from the
+defaults, and `ResetWithOptions` applies the options you pass.
 
 ```go
 p := parser.New()
 for _, src := range sources {
-	p.Reset(parser.WithComments())
+	p.ResetWithOptions(parser.WithComments())
 	if _, err := p.Walk(src, v); err != nil {
 		// ...
 	}
 }
 ```
 
-Do not use a file an earlier parse returned once `Reset` has been called.
+Do not use a file an earlier parse returned once the parser has been reset.
