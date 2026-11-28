@@ -205,12 +205,12 @@ func (p *Parser) parseFlowMapBareKey(ctx context, tk, mapKeyTk, entryTk *group.T
 		}
 		return nil, yamlerrors.NewSyntax("a flow mapping entry must be followed by ':', ',' or '}'", errTk.RawToken())
 	}
-	// The key is read under quiet, because parseScalarValue would hand a property group,
-	// the "&a" of "{&a}", over as a value. handKey then hands it over as a key.
+	// The key is read aloud, so its anchors and tags are handed over as they open, as for "{&a x: 1}", and markKey
+	// marks the outermost one a key. Read quietly and handed over once built, "{&a x}" gave the anchor without the
+	// "x", and "{!!str &a x}" the tag without its anchor. A plain scalar is not handed over by parseScalarValue,
+	// and handKey hands it over below.
 	p.markKey()
-	loud := p.quiet()
 	scalar, err := p.parseScalarValue(ctx, mapKeyTk)
-	loud()
 	if err != nil {
 		return nil, err
 	}

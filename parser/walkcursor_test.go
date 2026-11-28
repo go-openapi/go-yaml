@@ -130,3 +130,22 @@ func TestAnExplicitMergeKeyIsHandedOverAsItsQuestionMark(t *testing.T) {
 			spy.keys, "%q", src)
 	}
 }
+
+// TestAFlowKeyAloneIsHandedOverAsAKeyWithAValue walks a flow mapping key written without ':' beside the same key
+// written with a null value, and expects the same handovers from both.
+//
+// The key alone is built quietly and handed over once built. "{&a x}" handed over the anchor without the "x",
+// and "{!!str &a1 x}" the tag without the anchor inside it, so a visitor reading anchors on Enter missed "&a1".
+func TestAFlowKeyAloneIsHandedOverAsAKeyWithAValue(t *testing.T) {
+	t.Parallel()
+
+	for _, key := range []string{"x", "&a", "!t", "&a x", "!!str x", "&a !!str TRUE", "!!str &a x", "&a !t x", "!t &a x"} {
+		alone, withValue := &cursorSpy{}, &cursorSpy{}
+		_, err := parser.New().Walk([]byte("{"+key+"}"), alone)
+		require.NoErrorf(t, err, "%q", key)
+		_, err = parser.New().Walk([]byte("{"+key+": null}"), withValue)
+		require.NoErrorf(t, err, "%q", key)
+
+		assert.Equalf(t, withValue.pairs, alone.pairs, "{%s}", key)
+	}
+}
