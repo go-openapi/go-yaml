@@ -36,9 +36,12 @@ func (p *Path) String() string {
 // ReadNode reads the YAML stream r and returns the first node p addresses.
 //
 // It returns what [Path.FilterFile] returns for the parsed stream, but it walks the stream instead of parsing
-// it whole: it skips every branch off the path and stops at the answer, so it holds the node it returns and not
-// the document. A syntax error after the answer is not reported; parse the stream and call FilterFile to have
-// all of it checked.
+// it whole: it skips every branch off the path, keeps only the match, and stops there. A syntax error after the
+// answer is not reported; parse the stream and call FilterFile to have all of it checked.
+//
+// ReadNode holds more than its answer. It reads all of r first, and the walk records the path of every
+// node it reads before the answer, so the node returned carries the paths FilterFile's does: on golang_source,
+// 3.6 MiB of text and, for a match at its end, 3.5 MiB of path steps.
 //
 // The node is a copy that owns its tokens. Where the node is most of the document, the copy costs more than a
 // parse: 206 ms against 155 ms for the whole of golang_source, and 4 MB against 60 MB for one scalar of it.

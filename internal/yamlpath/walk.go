@@ -13,8 +13,9 @@ import (
 
 // readByWalking reads the first node of src that p addresses, without building the document's tree.
 //
-// It returns what FilterFile returns for the parsed file, errors included, and holds only the nodes it returns:
-// every branch off the path is skipped, and a match is kept whole with [parser.ErrKeepNode] and cloned.
+// It returns what FilterFile returns for the parsed file, errors included. Every branch off the path is skipped,
+// and a match is kept whole with [parser.ErrKeepNode] and cloned. The walk holds src and the path step of every node
+// it reads before the match.
 func (p *Path) readByWalking(src []byte) (ast.Node, error) {
 	w := &pathWalker{steps: p.steps()}
 	// The walk records no path by default, and cloneWithPaths copies the match's paths onto its clone, so that
