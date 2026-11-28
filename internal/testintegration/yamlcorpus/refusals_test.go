@@ -258,6 +258,13 @@ func TestARefusalSignatureKeepsTheParserAndDropsTheDocument(t *testing.T) {
 //
 // The counts arrived on 2026-11-28, taken at 118ebbfa: 9,416 of 28,279 cases
 // refused, 80 complaints.
+//
+// Re-baselined the same day when a tag or an anchor on a later line, at or
+// before the column of a '-', began to end the entry instead of being refused
+// there. The 7 documents that drew "anchor is not indented past its _" and "tag
+// is not indented past its _" are still refused, by the collection around the
+// entry: 6 as "a document holds one root node, and this stands past it" and 1 as
+// "a line at the column of a mapping must open an entry". 78 complaints.
 var parserComplaints = map[string]int{
 	"\\U takes eight hexadecimal digits":                                                     183,
 	"\\u takes four hexadecimal digits":                                                      169,
@@ -278,7 +285,7 @@ var parserComplaints = map[string]int{
 	"a comment must be separated from a block scalar header by a space":                      5,
 	"a directive must be followed by a _ line":                                               449,
 	"a directive must be named right after its _":                                            31,
-	"a document holds one root node, and this stands past it":                                1150,
+	"a document holds one root node, and this stands past it":                                1156,
 	"a document takes at most one YAML directive":                                            1,
 	"a double-quoted scalar is not closed by _":                                              393,
 	"a flow collection continues on a line that is not indented past the one it started on":  17,
@@ -290,7 +297,7 @@ var parserComplaints = map[string]int{
 	"a flow sequence is not closed by _":                                                     135,
 	"a flow sequence needs _ or _ after an entry":                                            32,
 	"a leading empty line of a block scalar holds more spaces than its first content line":   1,
-	"a line at the column of a mapping must open an entry":                                   247,
+	"a line at the column of a mapping must open an entry":                                   248,
 	"a mapping value cannot open a mapping on the line of its key":                           60,
 	"a node takes at most one anchor":                                                        9,
 	"a node takes at most one tag":                                                           21,
@@ -311,7 +318,6 @@ var parserComplaints = map[string]int{
 	"an anchor must be separated from the node that follows it":                              32,
 	"an explicit key names one node, and this stands past it":                                169,
 	"an implicit key must stand on one line":                                                 75,
-	"anchor is not indented past its _":                                                      2,
 	"anchor is not indented past its key":                                                    20,
 	"could not find alias _":                                                                 411,
 	"found _ where _ closes a flow mapping":                                                  38,
@@ -330,7 +336,6 @@ var parserComplaints = map[string]int{
 	"found unknown escape character _":                                                       112,
 	"tag handle _ has already been declared by a TAG directive":                              1,
 	"tag handle _ is not defined by a TAG directive":                                         270,
-	"tag is not indented past its _":                                                         5,
 	"tag is not indented past its key":                                                       9,
 	"the TAG directive takes a handle and a prefix":                                          20,
 	"the YAML directive takes one version number":                                            8,

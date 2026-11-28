@@ -209,17 +209,10 @@ func (p *Parser) parseSequenceValue(ctx context, seqTk *group.TapeToken) (ast.No
 		}
 	}
 
-	if tk.Column() <= seqCol && tk.GroupType() == group.TokenGroupAnchorName {
-		// An anchor at or before the column of the '-' is outside the entry, which has no value.
-		return nil, yamlerrors.NewSyntax("anchor is not indented past its '-'", tk.RawToken())
-	}
-	if tk.Column() <= seqCol && tk.Type() == token.TagType {
-		// A tag at or before the column of the '-' is outside the entry, which has no value.
-		return nil, yamlerrors.NewSyntax("tag is not indented past its '-'", tk.RawToken())
-	}
-
 	if tk.Column() < seqCol || (tk.Column() == seqCol && tk.Line() != seqLine) {
-		// A token before the column of the '-', or at it on a later line, follows an entry with no value.
+		// A token before the column of the '-', or at it on a later line, follows an entry with no value. An anchor or
+		// a tag there belongs to what comes next, as in "a:" over " -" over "!!str b: 1", and the collection around
+		// the entry reads it or refuses it. Refused here, "!!str b" was taken for the entry's own tag.
 		return p.handNull(ctx, ctx.insertNullToken(seqTk))
 	}
 
