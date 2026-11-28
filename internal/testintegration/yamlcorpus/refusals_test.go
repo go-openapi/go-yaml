@@ -4,6 +4,7 @@
 package yamlcorpus_test
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 	"testing"
@@ -44,15 +45,22 @@ func TestEveryRefusalSaysWhy(t *testing.T) {
 }
 
 // TestTheCorpusDrawsEveryComplaint is the wide net: every distinct thing the
-// parser says while refusing a document in the stored corpus.
+// parser says while refusing a document in the stored corpus, and how many
+// documents draw each one.
 //
-// Asserted as a set rather than as a count, and the difference is not academic.
+// Asserted complaint by complaint, and the difference is not academic.
 // Replacing `'@' is a reserved character` with `found text the scanner could not read as a token` in
 // scanner.go -- the regression this exists for, reproduced to check the test
-// catches it -- left the count at 54, because one complaint went and one
-// arrived. The set reports `gone: [_ is a reserved character]` and names it.
+// catches it -- left the number of complaints at 54, because one went and one
+// arrived. Comparing them by name reports `gone: [_ is a reserved character]`.
 //
-// Both directions are worth failing on. A complaint that leaves means either
+// The count per complaint catches what the names alone miss: documents moving
+// from one complaint to another that both stay drawn. Making a flow mapping cut
+// off after a ',' report that it is not closed moved 10 documents from "a flow
+// mapping entry must be followed by _ _ or _" to "a flow mapping is not closed
+// by _", and the list of names stayed the same.
+//
+// Every direction is worth failing on. A complaint that leaves means either
 // the parser stopped making it or the generator stopped reaching it. One that
 // arrives means the parser learned to say something new, or the generator
 // learned to provoke it, and either is worth a line in a review rather than a
@@ -66,7 +74,7 @@ func TestTheCorpusDrawsEveryComplaint(t *testing.T) {
 	_, cases, err := yamlembed.CompactSuite()
 	require.NoError(t, err)
 
-	seen := map[string]int{}
+	got := map[string]int{}
 	refused := 0
 
 	for _, c := range cases {
@@ -75,14 +83,8 @@ func TestTheCorpusDrawsEveryComplaint(t *testing.T) {
 			continue
 		}
 		refused++
-		seen[yamlbuild.RefusalSignature(perr)]++
+		got[yamlbuild.RefusalSignature(perr)]++
 	}
-
-	got := make([]string, 0, len(seen))
-	for sig := range seen {
-		got = append(got, sig)
-	}
-	sort.Strings(got)
 
 	// The template count is measured rather than written down here. See
 	// TestTheParserVocabularyGapIsMeasured, which reads them out of the source
@@ -90,27 +92,59 @@ func TestTheCorpusDrawsEveryComplaint(t *testing.T) {
 	t.Logf("%d of %d cases refused, %d distinct complaints",
 		refused, len(cases), len(got))
 
-	if !assert.Equal(t, parserComplaints, got, "the parser's vocabulary over this corpus has changed") {
-		t.Logf("gone:  %v", missingFrom(got, parserComplaints))
-		t.Logf("added: %v", missingFrom(parserComplaints, got))
+	if !assert.Equal(t, parserComplaints, got, "the parser's complaints over this corpus have changed") {
+		for _, line := range complaintChanges(parserComplaints, got) {
+			t.Log(line)
+		}
+		t.Logf("the new list, to paste after reading the changes above:\n%s", complaintsLiteral(got))
 	}
 }
 
-// missingFrom returns the entries of want that have are not in got.
-func missingFrom(got, want []string) []string {
-	have := make(map[string]bool, len(got))
-	for _, s := range got {
-		have[s] = true
+// complaintChanges returns one line for each complaint whose count differs between want and got, in order of the
+// complaint: gone, added, or drawn by a different number of documents.
+func complaintChanges(want, got map[string]int) []string {
+	names := make([]string, 0, len(want)+len(got))
+	for sig := range want {
+		names = append(names, sig)
 	}
+	for sig := range got {
+		if _, ok := want[sig]; !ok {
+			names = append(names, sig)
+		}
+	}
+	sort.Strings(names)
 
 	var out []string
-	for _, s := range want {
-		if !have[s] {
-			out = append(out, s)
+	for _, sig := range names {
+		was, had := want[sig]
+		now, has := got[sig]
+		switch {
+		case !has:
+			out = append(out, fmt.Sprintf("gone:  %q (%d documents)", sig, was))
+		case !had:
+			out = append(out, fmt.Sprintf("added: %q (%d documents)", sig, now))
+		case was != now:
+			out = append(out, fmt.Sprintf("moved: %q %d -> %d (%+d)", sig, was, now, now-was))
 		}
 	}
 
 	return out
+}
+
+// complaintsLiteral writes got as the body of parserComplaints, in order of the complaint.
+func complaintsLiteral(got map[string]int) string {
+	names := make([]string, 0, len(got))
+	for sig := range got {
+		names = append(names, sig)
+	}
+	sort.Strings(names)
+
+	var b strings.Builder
+	for _, sig := range names {
+		fmt.Fprintf(&b, "\t%q: %d,\n", sig, got[sig])
+	}
+
+	return b.String()
 }
 
 // TestARefusalSignatureKeepsTheParserAndDropsTheDocument is what makes the set
@@ -159,11 +193,13 @@ func TestARefusalSignatureKeepsTheParserAndDropsTheDocument(t *testing.T) {
 }
 
 // parserComplaints is every distinct thing this library says while refusing a
-// document in the stored corpus, as [yamlcorpus.RefusalSignature] reduces it.
+// document in the stored corpus, as [yamlcorpus.RefusalSignature] reduces it,
+// with the number of documents that draw it.
 //
 // Generated by running TestTheCorpusDrawsEveryComplaint and pasting what it
-// reports. Regenerate it on the same commit that regenerates the corpus, and
-// read the diff: a line that leaves is a complaint nothing provokes any more.
+// reports. Regenerate it on the same commit that bumps the corpus or moves a
+// refusal, and read the diff: a line that leaves is a complaint nothing provokes
+// any more, and a count that moves is documents refused for another reason.
 //
 // "found an invalid key for this map" left on 2026-09-09, when the explicit
 // key's ':' was held to the '?'s own column. One document in the corpus drew
@@ -219,85 +255,88 @@ func TestARefusalSignatureKeepsTheParserAndDropsTheDocument(t *testing.T) {
 // "_ is not a scalar, and an explicit key needs a space after it" arrived the
 // same evening, when a '?' a flow indicator follows began to be refused: the
 // corpus holds one "{?}".
-var parserComplaints = []string{
-	"\\U takes eight hexadecimal digits",
-	"\\u takes four hexadecimal digits",
-	"\\x takes two hexadecimal digits",
-	"_ is a reserved character",
-	"_ is not a scalar, and a flow collection has no sequence entries",
-	"_ is not a scalar, and an explicit key needs a space after it",
-	"a _ in a tag must be followed by two hexadecimal digits",
-	"a _ tag must stand on _",
-	"a block mapping cannot start on the _ line",
-	"a block mapping cannot start on the line of its anchor",
-	"a block mapping cannot start on the line of its tag",
-	"a block scalar header cannot take this option",
-	"a block sequence cannot start on the line of its anchor",
-	"a block sequence cannot start on the line of its key",
-	"a block sequence cannot start on the line of its tag",
-	"a comment must be preceded by a space, and a scalar cannot begin with _",
-	"a comment must be separated from a block scalar header by a space",
-	"a directive must be followed by a _ line",
-	"a directive must be named right after its _",
-	"a document holds one root node, and this stands past it",
-	"a document takes at most one YAML directive",
-	"a double-quoted scalar is not closed by _",
-	"a flow collection continues on a line that is not indented past the one it started on",
-	"a flow mapping entry is missing before _",
-	"a flow mapping entry must be followed by _ _ or _",
-	"a flow mapping is not closed by _",
-	"a flow mapping needs _ or _ after an entry",
-	"a flow sequence entry is missing before _",
-	"a flow sequence is not closed by _",
-	"a flow sequence needs _ or _ after an entry",
-	"a leading empty line of a block scalar holds more spaces than its first content line",
-	"a line at the column of a mapping must open an entry",
-	"a mapping value cannot open a mapping on the line of its key",
-	"a node takes at most one anchor",
-	"a node takes at most one tag",
-	"a plain scalar cannot begin with _",
-	"a quoted scalar cannot hold a _ or _ line",
-	"a scalar continues on a line that is not indented past the one it started on",
-	"a single-quoted scalar is not closed by a single quote",
-	"a tab cannot stand for the indentation a mapping entry needs",
-	"a tab cannot stand for the indentation a sequence entry needs",
-	"a tag cannot hold _",
-	"a tag handle takes letters, digits and _ between its _ characters",
-	"a tag must name a suffix after its handle",
-	"a verbatim tag must end with _",
-	"an alias cannot carry an anchor or a tag",
-	"an alias must be followed by a name",
-	"an alias must be separated from the node that follows it",
-	"an anchor must be followed by a name",
-	"an anchor must be separated from the node that follows it",
-	"an explicit key names one node, and this stands past it",
-	"an implicit key must stand on one line",
-	"anchor is not indented past its _",
-	"anchor is not indented past its key",
-	"could not find alias _",
-	"found _ where _ closes a flow mapping",
-	"found _ where _ closes a flow sequence",
-	"found _ where a mapping key is expected",
-	"found _ where a scalar is expected",
-	"found _ with no _ to close",
-	"found a _ with no mapping key before it",
-	"found a byte order mark inside a comment",
-	"found a byte order mark inside a line, where a node may not hold one",
-	"found a byte that is part of no character",
-	"found a tab character where an indentation space is expected",
-	"found an escaped code point that is not a character",
-	"found character _ that a YAML stream may not hold",
-	"found character _ that cannot start any token",
-	"found unknown escape character _",
-	"tag handle _ has already been declared by a TAG directive",
-	"tag handle _ is not defined by a TAG directive",
-	"tag is not indented past its _",
-	"tag is not indented past its key",
-	"the TAG directive takes a handle and a prefix",
-	"the YAML directive takes one version number",
-	"the content of a block scalar is indented less than the indicator in its header states",
-	"unknown YAML version _",
-	"value is not allowed in this context. map key-value is pre-defined",
-	"value is not indented past its _",
-	"value is not indented past its key",
+//
+// The counts arrived on 2026-11-28, taken at 118ebbfa: 9,416 of 28,279 cases
+// refused, 80 complaints.
+var parserComplaints = map[string]int{
+	"\\U takes eight hexadecimal digits":                                                     183,
+	"\\u takes four hexadecimal digits":                                                      169,
+	"\\x takes two hexadecimal digits":                                                       109,
+	"_ is a reserved character":                                                              121,
+	"_ is not a scalar, and a flow collection has no sequence entries":                       28,
+	"_ is not a scalar, and an explicit key needs a space after it":                          6,
+	"a _ in a tag must be followed by two hexadecimal digits":                                39,
+	"a _ tag must stand on _":                                                                44,
+	"a block mapping cannot start on the _ line":                                             1,
+	"a block mapping cannot start on the line of its anchor":                                 3,
+	"a block mapping cannot start on the line of its tag":                                    2,
+	"a block scalar header cannot take this option":                                          234,
+	"a block sequence cannot start on the line of its anchor":                                13,
+	"a block sequence cannot start on the line of its key":                                   12,
+	"a block sequence cannot start on the line of its tag":                                   8,
+	"a comment must be preceded by a space, and a scalar cannot begin with _":                68,
+	"a comment must be separated from a block scalar header by a space":                      5,
+	"a directive must be followed by a _ line":                                               449,
+	"a directive must be named right after its _":                                            31,
+	"a document holds one root node, and this stands past it":                                1150,
+	"a document takes at most one YAML directive":                                            1,
+	"a double-quoted scalar is not closed by _":                                              393,
+	"a flow collection continues on a line that is not indented past the one it started on":  17,
+	"a flow mapping entry is missing before _":                                               2,
+	"a flow mapping entry must be followed by _ _ or _":                                      163,
+	"a flow mapping is not closed by _":                                                      206,
+	"a flow mapping needs _ or _ after an entry":                                             33,
+	"a flow sequence entry is missing before _":                                              1,
+	"a flow sequence is not closed by _":                                                     135,
+	"a flow sequence needs _ or _ after an entry":                                            32,
+	"a leading empty line of a block scalar holds more spaces than its first content line":   1,
+	"a line at the column of a mapping must open an entry":                                   247,
+	"a mapping value cannot open a mapping on the line of its key":                           60,
+	"a node takes at most one anchor":                                                        9,
+	"a node takes at most one tag":                                                           21,
+	"a plain scalar cannot begin with _":                                                     347,
+	"a quoted scalar cannot hold a _ or _ line":                                              4,
+	"a scalar continues on a line that is not indented past the one it started on":           118,
+	"a single-quoted scalar is not closed by a single quote":                                 229,
+	"a tab cannot stand for the indentation a mapping entry needs":                           26,
+	"a tab cannot stand for the indentation a sequence entry needs":                          10,
+	"a tag cannot hold _":                                                                    484,
+	"a tag handle takes letters, digits and _ between its _ characters":                      37,
+	"a tag must name a suffix after its handle":                                              31,
+	"a verbatim tag must end with _":                                                         175,
+	"an alias cannot carry an anchor or a tag":                                               7,
+	"an alias must be followed by a name":                                                    51,
+	"an alias must be separated from the node that follows it":                               1,
+	"an anchor must be followed by a name":                                                   146,
+	"an anchor must be separated from the node that follows it":                              32,
+	"an explicit key names one node, and this stands past it":                                169,
+	"an implicit key must stand on one line":                                                 75,
+	"anchor is not indented past its _":                                                      2,
+	"anchor is not indented past its key":                                                    20,
+	"could not find alias _":                                                                 411,
+	"found _ where _ closes a flow mapping":                                                  38,
+	"found _ where _ closes a flow sequence":                                                 34,
+	"found _ where a mapping key is expected":                                                3,
+	"found _ where a scalar is expected":                                                     29,
+	"found _ with no _ to close":                                                             25,
+	"found a _ with no mapping key before it":                                                1,
+	"found a byte order mark inside a comment":                                               1,
+	"found a byte order mark inside a line, where a node may not hold one":                   158,
+	"found a byte that is part of no character":                                              1596,
+	"found a tab character where an indentation space is expected":                           1,
+	"found an escaped code point that is not a character":                                    4,
+	"found character _ that a YAML stream may not hold":                                      277,
+	"found character _ that cannot start any token":                                          18,
+	"found unknown escape character _":                                                       112,
+	"tag handle _ has already been declared by a TAG directive":                              1,
+	"tag handle _ is not defined by a TAG directive":                                         270,
+	"tag is not indented past its _":                                                         5,
+	"tag is not indented past its key":                                                       9,
+	"the TAG directive takes a handle and a prefix":                                          20,
+	"the YAML directive takes one version number":                                            8,
+	"the content of a block scalar is indented less than the indicator in its header states": 113,
+	"unknown YAML version _":                                                                 75,
+	"value is not allowed in this context. map key-value is pre-defined":                     199,
+	"value is not indented past its _":                                                       7,
+	"value is not indented past its key":                                                     41,
 }
