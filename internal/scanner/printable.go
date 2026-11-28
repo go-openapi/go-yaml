@@ -110,10 +110,8 @@ func validateJSONText(text string) error {
 // or refuses a character and not a byte.
 // The word loop resumes after the run.
 func firstUnprintable(text string) int {
-	// The same bytes under the type the word loads need, as Context.reset does for the scan proper.
-	//
-	// TODO: validateStream is called from Init before the scan holds anything, so it could take the caller's []byte
-	// directly and drop this conversion. That means validateSource on []byte and utf8.DecodeRune below.
+	// The same bytes under the type the word loads need, as Context.reset does for the scan proper. The slice is a
+	// view of the string's bytes: it copies nothing and allocates nothing.
 	raw := unsafe.Slice(unsafe.StringData(text), len(text))
 
 	i := 0
