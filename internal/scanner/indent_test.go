@@ -30,6 +30,11 @@ func TestAContinuationLineIsIndentedPastItsStart(t *testing.T) {
 	}{
 		{"key: [a,\nb]\n", flow},
 		{"key: [a,\n\tb]\n", flow},
+		// The tab ends the indentation, so the spaces after it count for nothing.
+		{"key: [a,\n\t b]\n", flow},
+		{"- [a,\n\t b]\n", flow},
+		{"key: {a: 1,\n\t b: 2}\n", flow},
+		{"key:\n  [a,\n\t   b]\n", flow},
 		{"  - [a,\n  b]\n", flow},
 		{"key: [a,\n b]\n", ""},
 		{"key: [a,\n\n b]\n", ""},

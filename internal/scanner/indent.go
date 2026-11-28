@@ -233,15 +233,19 @@ func opensComment(src string) bool {
 
 // lineIndent returns how many spaces begin the line, and whether the line holds nothing else.
 //
+// The count stops at the first tab: s-indent(n) is spaces only, and what follows it is separation.
 // A blank line is part of no indentation.
 func lineIndent(src string) (int, bool) {
 	var indent int
+	counting := true
 	for _, c := range src {
 		switch c {
 		case ' ':
-			indent++
+			if counting {
+				indent++
+			}
 		case '\t':
-			// A tab is whitespace but not indentation: it neither adds to the count nor ends the line.
+			counting = false
 		case '\n', '\r':
 			return indent, true
 		default:
