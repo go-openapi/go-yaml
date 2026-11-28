@@ -95,6 +95,10 @@ citm_catalog is our least favourable workload for a decode into `any`: our time 
 This workload is where `v3`'s parser shines: it is simpler than ours and optimized specifically for decoding Go values,
 whereas our parser pays the cost of full support for YAML features, even those not consumed by the decode use-case.
 
+Decoding citm_catalog into its Go types, v3 takes 64 ms against our 81 ms, and goccy 134 ms. Our peak is 0.68 MiB,
+against 11.31 MiB for v3 and 34.95 MiB for goccy: the decode builds no tree, so it holds little besides the 0.57 MiB
+value it returns.
+
 Encoding and converting go further. `Marshal` writes the document as it walks the value, takes 39% to 52% of v3's time
 and peaks at a twelfth to a twenty-eighth of v3's live heap (6.1 MiB against 117 MiB on golang_source). `FromJSON`
 reads its JSON with the lexer of [go-openapi/core/json](https://github.com/go-openapi/core) and takes 22% to 34% of the
