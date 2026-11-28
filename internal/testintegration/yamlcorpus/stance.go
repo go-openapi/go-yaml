@@ -49,6 +49,18 @@ var GoYAML = stance.Table{
 		// stance.Construct, which is the stage that stops.
 		yamlbuild.TagKeyNotAScalar: stance.Refuses,
 
+		// A scalar key that resolves to something other than a string, and a
+		// float key with a whole value. Measured 2026-11-28 on the key family:
+		// the decoder keeps the key's type, so "true: a" is keyed by true and
+		// "0.5: a" by 0.5 (TestFixedTheDecoderKeepsTheKeyType). A
+		// collection key carries TagKeyNotAScalar, which refuses.
+		yamlbuild.TagKeyNotAString:    stance.Accepts,
+		yamlbuild.TagKeyIntegralFloat: stance.Accepts,
+
+		// A tab separating a property, or a key, from its node: "a:\tx" reads
+		// {"a": "x"}. Measured 2026-11-28 on the separation family.
+		yamlbuild.TagSeparatedByTab: stance.Accepts,
+
 		// Changed 2026-08-27, and it is the entry this table exists for.
 		//
 		// A cycle used to be read without complaint and come back with nil
@@ -188,6 +200,22 @@ var GoYAML = stance.Table{
 		yamlbuild.TagFloatOutOfRange:          stance.Accepts,
 		yamlbuild.TagInexactFloat:             stance.Accepts,
 		yamlbuild.TagNonFiniteFloat:           stance.Accepts,
+
+		// The schema family: plain scalars the schemas resolve differently,
+		// "yes", "0777", "1_000", ".inf", "2001-12-14". Every schema reads each
+		// one, so the tags move a value and never a verdict, and the decoder
+		// reads all of them. The value under each reading is held by
+		// TestTheLibraryMeansWhatTheCorpusSaysUnderEachReading and by
+		// TestTheSchemaPositionIsWhatItWas.
+		yamlbuild.TagBoolLegacy:        stance.Accepts,
+		yamlbuild.TagIntOctalLegacy:    stance.Accepts,
+		yamlbuild.TagIntUnderscores:    stance.Accepts,
+		yamlbuild.TagIntBinary:         stance.Accepts,
+		yamlbuild.TagIntSexagesimal:    stance.Accepts,
+		yamlbuild.TagIntNonDecimal:     stance.Accepts,
+		yamlbuild.TagFloatExponentOnly: stance.Accepts,
+		yamlbuild.TagFloatSpecial:      stance.Accepts,
+		yamlbuild.TagTimestampLegacy:   stance.Accepts,
 
 		// Whether the meaning can be written as JSON is not a question a
 		// decoder into Go answers: it holds a NaN and an infinity, and it
