@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/go-openapi/conformance-suites/stance"
+	yamloracle "github.com/go-openapi/conformance-suites/yaml"
 	"github.com/go-openapi/conformance-suites/yaml/yamlgen/yamlbuild"
 
 	yaml "github.com/go-openapi/go-yaml"
@@ -173,10 +174,7 @@ func TestEveryDepartureNamesAShape(t *testing.T) {
 
 	// Any family may expose a departure, not only the anchors that exposed the
 	// first two.
-	for _, group := range [][]stance.Shape{
-		yamlbuild.KeyShapes(), yamlbuild.TagShapes(), yamlbuild.SchemaShapes(),
-		yamlbuild.MergeShapes(), yamlbuild.DirectiveShapes(),
-	} {
+	for _, group := range shapeFamilies() {
 		for _, s := range group {
 			names[s.Name] = true
 		}
@@ -232,10 +230,7 @@ func TestEveryValueDepartureStillDeparts(t *testing.T) {
 func departureSource(t *testing.T, name string) []byte {
 	t.Helper()
 
-	for _, group := range [][]stance.Shape{
-		yamlbuild.KeyShapes(), yamlbuild.TagShapes(), yamlbuild.SchemaShapes(),
-		yamlbuild.MergeShapes(), yamlbuild.DirectiveShapes(),
-	} {
+	for _, group := range shapeFamilies() {
 		for _, s := range group {
 			if s.Name == name {
 				return s.Src
@@ -290,4 +285,79 @@ func TestTheLibraryHonoursTheTagRule(t *testing.T) {
 			t.Errorf("%s\n  expected %s, because %s\n  library: %v", s.Name, want, why, got)
 		}
 	}
+}
+
+// shapeFamilies returns every enumerated shape family of yamlbuild: the eight the build puts in the corpus under
+// "shape/", and the schema shapes.
+func shapeFamilies() [][]stance.Shape {
+	return [][]stance.Shape{
+		yamlbuild.KeyShapes(), yamlbuild.TagShapes(), yamlbuild.SchemaShapes(),
+		yamlbuild.MergeShapes(), yamlbuild.DirectiveShapes(), yamlbuild.SeparationShapes(),
+		yamlbuild.EscapeShapes(), yamlbuild.IndentationShapes(), yamlbuild.ReachShapes(),
+	}
+}
+
+// TestEveryShapeMatchesTheDeclaredStance scores every enumerated shape with [yamlcorpus.GoYAML] and holds the
+// library to the outcome.
+//
+// The shape's verdict comes from the recognizer and its tags from its Intent, as the build writes them into the
+// corpus. TestTheLibraryMatchesItsDeclaredStance does the same for the patterns.
+//
+// An Undecided outcome fails: it means a tag the table never declared, and every document carrying it goes unscored.
+// A disagreement fails unless [mislabelledShapes] or a Verdict entry of [yamlcorpus.Departures] names the shape.
+func TestEveryShapeMatchesTheDeclaredStance(t *testing.T) {
+	rec := yamloracle.NewRecognizer(1024)
+
+	verdicts := map[string]bool{}
+	for _, d := range yamlcorpus.Departures {
+		if d.Kind == yamlcorpus.Verdict {
+			verdicts[d.Pattern] = true
+		}
+	}
+
+	var scored int
+	for _, family := range shapeFamilies() {
+		for _, s := range family {
+			doc := stance.Doc{
+				Name: s.Name, Src: s.Src, WellFormed: rec.Stream(s.Src).OK,
+				VerdictAt: stance.Construct, Tags: s.Intent,
+			}
+
+			want, why := yamlcorpus.GoYAML.Expect(doc)
+			if want == stance.Undecided {
+				t.Errorf("%s cannot be scored: %s", s.Name, why)
+
+				continue
+			}
+			scored++
+
+			got := reads(s.Src)
+			agrees := (want == stance.Accept) == (got == nil)
+			_, mislabelled := mislabelledShapes[s.Name]
+			explained := mislabelled || verdicts[s.Name]
+
+			switch {
+			case agrees && explained:
+				t.Errorf("%s agrees with the stance now, so its entry is stale", s.Name)
+			case !agrees && !explained:
+				t.Errorf("%s: %q\n  expected %s, because %s\n  library: %v", s.Name, s.Src, want, why, got)
+			}
+		}
+	}
+
+	t.Logf("%d shapes scored", scored)
+}
+
+// mislabelledShapes holds the shapes whose tags in yamlbuild v0.0.4 leave out the one that decides them, and the
+// tag they miss.
+//
+// Each uses a mapping as a key, which the decoder refuses as yamlbuild.TagKeyNotAScalar, and none carries that tag:
+// the three key shapes carry key/not-a-string only, the reach shape no tag at all. GoYAML scores each one as
+// accepted, and the library refuses it with "a mapping cannot be a key in a Go map". Drop an entry once yamlbuild
+// tags the shape.
+var mislabelledShapes = map[string]stance.Tag{
+	"an explicit key whose own key is explicit":         yamlbuild.TagKeyNotAScalar,
+	"two collection keys in one mapping":                yamlbuild.TagKeyNotAScalar,
+	"a collection written as a flow entry's key alone":  yamlbuild.TagKeyNotAScalar,
+	"an explicit entry in a flow mapping used as a key": yamlbuild.TagKeyNotAScalar,
 }

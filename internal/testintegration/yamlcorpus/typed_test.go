@@ -9,12 +9,10 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/go-openapi/conformance-suites/stance"
 	"github.com/go-openapi/testify/v2/assert"
 	"github.com/go-openapi/testify/v2/require"
 
 	"github.com/go-openapi/conformance-suites/yaml/yamlgen"
-	"github.com/go-openapi/conformance-suites/yaml/yamlgen/yamlbuild"
 	yaml "github.com/go-openapi/go-yaml"
 )
 
@@ -36,10 +34,7 @@ import (
 func TestTheEnumeratedShapesReadIntoAGoType(t *testing.T) {
 	var structs, compared int
 
-	for _, group := range [][]stance.Shape{
-		yamlbuild.KeyShapes(), yamlbuild.TagShapes(), yamlbuild.SchemaShapes(),
-		yamlbuild.MergeShapes(), yamlbuild.DirectiveShapes(),
-	} {
+	for _, group := range shapeFamilies() {
 		for _, s := range group {
 			var loose any
 			if yaml.Unmarshal(s.Src, &loose) != nil {
@@ -105,9 +100,10 @@ func TestTheEnumeratedShapesReadIntoAGoType(t *testing.T) {
 	// read began widening mappings to map[any]any and TargetForDecodedAs built
 	// no target for one. A shape added only raises the count; raise the floor
 	// with it, and lower it only for a shape that stopped reaching the path on
-	// purpose.
-	require.GreaterOrEqual(t, structs, 160,
-		"fewer enumerated shapes reach the reflection path than on 2026-09-11")
+	// purpose. Raised to 184 on 2026-11-28, when the separation, escape,
+	// indentation and reach families joined.
+	require.GreaterOrEqual(t, structs, 184,
+		"fewer enumerated shapes reach the reflection path than on 2026-11-28")
 }
 
 // The enumerated documents the reflection path gets wrong, and why.
