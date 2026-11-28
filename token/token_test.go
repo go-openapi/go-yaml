@@ -41,23 +41,14 @@ func registers(t reflect.Type) int {
 	}
 }
 
-// TestTokenFitsTheRegisterABI holds the token inside the nine registers amd64
-// gives a call for its arguments and results, with one to spare for the bool
-// beside it.
+// TestTokenFitsTheRegisterABI holds token.Token to eight registers.
 //
-// Past nine the scanner writes every token it reads to the stack and the caller
-// reads it back: Scanner.NextToken spent 64 bytes a call at eleven, and the
-// document it is reading has hundreds of thousands of tokens. Position packs
-// Offset and IndentNum for the same reason, and Token packs EndLine,
-// CommentBreaksAbove and BlankLineAbove.
-//
-// NextToken returns (Token, bool), so nine would leave the bool on the stack.
-// Eight puts it in a register too, which is where dropping Origin left the
-// token: the text it carried cost two, and the extent that replaced it costs
-// one.
+// amd64's register ABI returns up to nine integer registers. Scanner.NextToken returns (Token, bool), so a token
+// of nine registers puts the bool on the stack, and one of ten or more sends the whole token through memory on every
+// call, once for each token of the document. Position packs Offset and IndentNum in one word and Token packs five
+// facts in spans, so the token takes eight: two for Value, three for Position, one each for end, spans and Type.
 func TestTokenFitsTheRegisterABI(t *testing.T) {
-	// A ratchet. Eight is what the token needs today, and a field that pushes
-	// it to nine puts the bool back on the stack.
+	// A ratchet: eight leaves one register for the bool NextToken returns beside the token.
 	const limit = 8
 
 	got := registers(reflect.TypeFor[token.Token]())
