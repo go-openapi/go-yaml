@@ -255,12 +255,18 @@ func (a *Arena) Rewind(m Mark) {
 	a.sequenceEntry.rewind(m.sequenceEntry)
 }
 
-// Reset hands every cell out again from the start of each block,
+// Reset hands every cell out again from the start of each block, as [Arena.ResetWithSize] does,
+// and sizes the blocks allocated from now on as the zero Arena does.
+func (a *Arena) Reset() {
+	a.ResetWithSize(0)
+}
+
+// ResetWithSize hands every cell out again from the start of each block,
 // and sizes the blocks allocated from now on for a document of n tokens, as [NewArena] does.
 //
-// Every node the arena handed out before Reset is invalid afterwards: the next node takes its cell.
+// Every node the arena handed out before the reset is invalid afterwards: the next node takes its cell.
 // The mapping runs are not recycled, and the next run takes the rest of the block in hand.
-func (a *Arena) Reset(n int) {
+func (a *Arena) ResetWithSize(n int) {
 	a.Rewind(Mark{})
 	a.marks = a.marks[:0]
 	a.size = min(max(n/4, minNodeBlock), maxNodeBlock)

@@ -29,7 +29,7 @@ func TestArenaResetHandsTheSameCellsOutAgain(t *testing.T) {
 		before = append(before, n)
 	}
 
-	a.Reset(0)
+	a.Reset()
 
 	for i := range nodes {
 		n := a.String(&token.Token{Value: fmt.Sprintf("new%d", i)})
