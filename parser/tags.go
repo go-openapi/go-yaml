@@ -77,10 +77,22 @@ func (p *Parser) parseTag(ctx context) (*ast.TagNode, error) {
 		tagValue, err = p.parseTagValue(ctx, node.URI, tagRawTk, after)
 	} else {
 		comment = p.parseHeadComment(ctx)
+		// A walk hands a collection over while it is being built, so it takes the comment through pendComment.
+		pending := pendingComment{head: comment}
+		var prev pendingComment
+		if comment != nil {
+			prev = p.pendComment(pending)
+		}
 		tagValue, err = p.parseTagValue(ctx, node.URI, tagRawTk, ctx.currentToken())
+		if comment != nil && p.tookComment(pending, prev) {
+			comment = nil
+		}
 	}
 	if err != nil {
 		return nil, err
+	}
+	if p.walking() && p.walk.commentErr != nil {
+		return nil, p.walk.commentErr
 	}
 	if second := secondTag(tagValue); second != nil {
 		return nil, yamlerrors.NewSyntax("a node takes at most one tag", second.GetToken())

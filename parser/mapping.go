@@ -214,6 +214,14 @@ func (p *Parser) parseMapEntry(ctx context, keyTk *group.TapeToken) (*ast.Mappin
 		return node, nil
 	}
 
+	// The comment closing the line of the ':' goes to the key when the value starts below it, and to the value
+	// otherwise, as newMappingValueNode decides once both are built. A walk has handed both over by then.
+	colonComment := pendingComment{colon: keyTk.Group.Last()}
+	keyPends := p.keyTakesColonComment(ctx, keyTk)
+	var prev pendingComment
+	if keyPends {
+		prev = p.pendComment(colonComment)
+	}
 	p.markKey()
 	key, err := p.parseMapKey(ctx.withGroup(p, keyTk.Group), keyTk.Group)
 	if err != nil {
@@ -222,6 +230,9 @@ func (p *Parser) parseMapEntry(ctx context, keyTk *group.TapeToken) (*ast.Mappin
 	// The key goes to the walk before its value is parsed: a writer needs it first,
 	// and its token is still on the tape.
 	p.handKey(ctx, key)
+	if keyPends {
+		p.tookComment(colonComment, prev)
+	}
 	ctx.goNext()
 
 	valueTk := ctx.currentToken()
@@ -230,9 +241,22 @@ func (p *Parser) parseMapEntry(ctx context, keyTk *group.TapeToken) (*ast.Mappin
 		return nil, yamlerrors.NewSyntax("a block sequence cannot start on the line of its key", valueTk.RawToken())
 	}
 	childCtx := p.valueContext(ctx, key)
+	// Otherwise the comment goes to the value's first node, the null of "a: # c" among them. A key the visitor
+	// skipped leaves its comment to newMappingValueNode, which gives it to the key.
+	_, explicit := key.(*ast.MappingKeyNode)
+	valuePends := p.walking() && !explicit && !keyPends
+	if valuePends {
+		prev = p.pendComment(colonComment)
+	}
 	value, err := p.explicitKeyValue(childCtx, keyTk, key)
+	if valuePends {
+		p.tookComment(colonComment, prev)
+	}
 	if err != nil {
 		return nil, err
+	}
+	if p.walking() && p.walk.commentErr != nil {
+		return nil, p.walk.commentErr
 	}
 
 	// A value on the key's own line settles the entry, so nothing indented under it belongs to this key.
@@ -252,6 +276,27 @@ func (p *Parser) parseMapEntry(ctx context, keyTk *group.TapeToken) (*ast.Mappin
 	}
 
 	return p.mappingValue(childCtx, colon, nil, key, value)
+}
+
+// keyTakesColonComment reports whether a walk hands the comment closing the line of keyTk's ':' to the key:
+// the entry's value starts on a later line. It reads the tokens as parseMapValue does to find an absent value,
+// whose null stands on the key's line and takes the comment instead.
+func (p *Parser) keyTakesColonComment(ctx context, keyTk *group.TapeToken) bool {
+	g := keyTk.Group
+	colon := g.Last()
+	// A group token reports the type it opens with, so colon is not tested for a ':': a key written with a tag
+	// ends its group on a group of its own. newMappingValueNode reads the comment off the same token.
+	if !p.walking() || g.First().Type() == token.MappingKeyType || ctx.lineComment(colon) == nil {
+		return false
+	}
+	next := ctx.nextNotCommentToken()
+	if next == nil || next.Line() == colon.Line() {
+		return false
+	}
+	keyCol := keyTk.Column()
+	absent := (next.Column() == keyCol && isMapToken(next)) || (ctx.isFlow && closesFlowEntry(next)) || next.Column() < keyCol
+
+	return !absent
 }
 
 // explicitKeyValue reads the value of the entry that keyTk opens.
@@ -544,11 +589,24 @@ func (p *Parser) parseExplicitMapKey(ctx context, g *group.TokenGroup) (ast.MapK
 		return nil, yamlerrors.NewSyntax("the '?' of an explicit key has no node after it", mapKeyTk.RawToken())
 	}
 
+	// The comment on the '?' line moves to the key's node below, and a walk hands that node over before the move.
+	var questionComment pendingComment
+	var prev pendingComment
+	if cm := key.GetComment(); cm != nil && p.walking() {
+		questionComment = pendingComment{line: cm}
+		prev = p.pendComment(questionComment)
+	}
 	doneKey := p.descent.enterKey()
 	value, err := p.parseToken(ctx, ctx.currentToken())
 	doneKey()
+	if questionComment.line != nil {
+		p.tookComment(questionComment, prev)
+	}
 	if err != nil {
 		return nil, err
+	}
+	if p.walking() && p.walk.commentErr != nil {
+		return nil, p.walk.commentErr
 	}
 	// Section 8.2.2 gives the key one node (s-l+block-indented(n, block-out)),
 	// and everything indented past the '?' belongs to it.
@@ -564,7 +622,10 @@ func (p *Parser) parseExplicitMapKey(ctx context, g *group.TokenGroup) (ast.MapK
 	// as it does for "? a # note". Left on the MappingKeyNode, no renderer writes it,
 	// and "? # c" over "  k" over ": v" would render as "? k" over ": v".
 	// The comment moves to the key's own line: "? # c" over "  k" comes back as "? k # c".
-	if cm := key.GetComment(); cm != nil && value.GetComment() == nil {
+	if cm := key.GetComment(); cm != nil && value.GetComment() == cm {
+		// A walk moved it already, before the node's Leave.
+		ast.TakeComment(key)
+	} else if cm != nil && value.GetComment() == nil {
 		// ast.TakeComment and not SetComment(nil):
 		// the tree is being built, and the document's text is not changing.
 		// SetComment rejects dropping a comment the document wrote,

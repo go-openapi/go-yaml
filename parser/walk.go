@@ -7,6 +7,7 @@ import (
 	"errors"
 
 	"github.com/go-openapi/go-yaml/ast"
+	"github.com/go-openapi/go-yaml/parser/internal/group"
 	"github.com/go-openapi/go-yaml/parser/internal/key"
 	"github.com/go-openapi/go-yaml/token"
 )
@@ -165,6 +166,10 @@ var ErrStopWalk = errors.New("stop the walk")
 // A collection standing as a mapping key or under an anchor also arrives whole: the parse keeps it
 // to name the key or to answer an alias.
 //
+// Under [WithComments] a node carries at its Leave the comments the parsed tree gives it: the one above it, the one
+// closing its line, and the one on a "?" or ':' line that goes to it. A comment after the ',' that follows a
+// collection, or a node with an anchor or tag, in a flow collection reaches the tree only after that node's Leave.
+//
 // Do not key a map on the node pointer.
 // Because the parse reuses node cells, two different nodes of one document often share a pointer.
 // Key on the token's offset, or on the node's value.
@@ -251,6 +256,76 @@ type walkState struct {
 	keyBase int
 	// schema answers Schema, from the version in force where the parse stands.
 	schema func() token.Schema
+	// comment holds a comment the parse has read for the next node it hands over, and comments holds the one each
+	// open node took, so the node carries it at its Leave as the tree's node does. See [Parser.pendComment].
+	comment  pendingComment
+	comments []pendingComment
+	// commentErr holds the first error attaching one of them returned, for the parse to return.
+	commentErr error
+}
+
+// pendingComment is a comment the parse has read before the node it belongs to: the head comment above the
+// node, the comment closing the line of a key's ':', or one the parse moves onto the node once built, as the
+// comment on a "?" line goes to the key under it.
+type pendingComment struct {
+	head  *ast.CommentGroupNode
+	colon *group.TapeToken
+	line  *ast.CommentGroupNode
+}
+
+// pendComment records c for the next node handed over, which attaches it before its Leave, and returns the
+// comment pending before it, for tookComment to put back.
+//
+// The parse attaches a head comment once the node is built, and the ':' comment once the entry is,
+// and a walk has handed the node over by then: a kept mapping arrived without the comment above it, and a key
+// without the comment closing its line. Call [Parser.tookComment] after building the node: a node that was not
+// handed over, because it was skipped or stands inside a kept node, leaves the comment to the parse.
+// The comment pending before stays pending for its own node: inside a kept node, the comment above a mapping
+// is pending while the mapping's entries pend theirs.
+func (p *Parser) pendComment(c pendingComment) pendingComment {
+	if p.walk == nil {
+		return pendingComment{}
+	}
+	prev := p.walk.comment
+	p.walk.comment = c
+
+	return prev
+}
+
+// tookComment reports whether a node handed over took the pending comment c, and puts prev back.
+func (p *Parser) tookComment(c, prev pendingComment) bool {
+	if p.walk == nil {
+		return false
+	}
+	took := p.walk.comment != c
+	p.walk.comment = prev
+
+	return took
+}
+
+// takePendingComment returns the pending comment for the node about to be handed over, and clears it.
+func (p *Parser) takePendingComment() pendingComment {
+	c := p.walk.comment
+	p.walk.comment = pendingComment{}
+
+	return c
+}
+
+// attachPending attaches c to node, as the parse would once node is built.
+func (p *Parser) attachPending(ctx context, c pendingComment, node ast.Node) {
+	var err error
+	switch {
+	case c.head != nil:
+		err = setHeadComment(c.head, node)
+	case c.colon != nil:
+		err = setLineComment(ctx, node, c.colon)
+	case c.line != nil && node.GetComment() == nil:
+		c.line.SetPathNode(node.GetPathNode())
+		err = node.SetComment(c.line)
+	}
+	if err != nil && p.walk.commentErr == nil {
+		p.walk.commentErr = err
+	}
 }
 
 // walkState answers the [Cursor] for the node it is handing over.
@@ -496,6 +571,7 @@ func (p *Parser) enterAs(ctx context, node ast.Node, in Kind, key bool) bool {
 	p.walk.key = append(p.walk.key, key)
 	p.walk.in = append(p.walk.in, in)
 	p.walk.index = append(p.walk.index, 0)
+	p.walk.comments = append(p.walk.comments, p.takePendingComment())
 
 	return true
 }
@@ -544,6 +620,10 @@ func (p *Parser) leave(ctx context, node ast.Node) {
 	kept := p.walk.keeping
 	p.walk.keeping = false
 
+	if c := p.walk.comments[len(p.walk.comments)-1]; c != (pendingComment{}) {
+		p.attachPending(ctx, c, node)
+	}
+	p.walk.comments = p.walk.comments[:len(p.walk.comments)-1]
 	p.walk.in = p.walk.in[:len(p.walk.in)-1]
 	p.walk.index = p.walk.index[:len(p.walk.index)-1]
 	p.walk.curKey = p.walk.key[len(p.walk.key)-1]
@@ -635,6 +715,9 @@ func (p *Parser) handAs(ctx context, node ast.Node, key bool) {
 
 	p.walk.curKey = key
 	p.walk.keyBase = -1
+	if c := p.takePendingComment(); c != (pendingComment{}) {
+		p.attachPending(ctx, c, node)
+	}
 	// A node with no content: ErrSkipNode has nothing to skip, and only drops the Leave.
 	// ErrKeepNode has nothing to keep, and reads as nil.
 	switch err := p.walk.visitor.Enter(node, p.walk); {

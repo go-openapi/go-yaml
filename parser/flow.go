@@ -99,7 +99,8 @@ func (p *Parser) parseFlowMap(ctx context) (*ast.MappingNode, error) {
 		// so the key's constructor finds nothing. It is taken here and put on the key below.
 		keyComment := ctx.takeLineComment(mapKeyTk)
 		p.markNodes(ctx)
-		if err := p.parseFlowMapEntryAt(ctx, tk, mapKeyTk, entryTk); err != nil {
+		keyComment, err := p.parseFlowMapEntryWithKeyComment(ctx, tk, mapKeyTk, entryTk, keyComment)
+		if err != nil {
 			return nil, err
 		}
 		if err := attachEntryComments(p.descent.entriesFrom(entryBase), entered, keyComment, headComment); err != nil {
@@ -271,6 +272,31 @@ func attachEntryComments(
 	return nil
 }
 
+// parseFlowMapEntryWithKeyComment reads the entry at mapKeyTk, and returns keyComment for attachEntryComments to put
+// on the key, or nil where a walk has put it there already: the walk hands the key over before attachEntryComments
+// runs, so the key takes the comment at its Leave.
+func (p *Parser) parseFlowMapEntryWithKeyComment(
+	ctx context, tk, mapKeyTk, entryTk *group.TapeToken, keyComment *token.Token,
+) (*token.Token, error) {
+	var pending, prev pendingComment
+	if keyComment != nil && p.walking() {
+		pending = pendingComment{line: ast.CommentGroup([]*token.Token{keyComment})}
+		prev = p.pendComment(pending)
+	}
+	err := p.parseFlowMapEntryAt(ctx, tk, mapKeyTk, entryTk)
+	if pending.line != nil && p.tookComment(pending, prev) {
+		keyComment = nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if p.walking() && p.walk.commentErr != nil {
+		return nil, p.walk.commentErr
+	}
+
+	return keyComment, nil
+}
+
 // flowMapValue reads the value of a flow mapping entry whose ':' is colonTk.
 //
 // Where omitted, a null stands for the value "{p: , q: 2}" leaves out, and the walk hands it over like any other
@@ -294,7 +320,36 @@ func (p *Parser) flowMapValue(ctx context, colonTk *group.TapeToken, omitted boo
 		return nil, yamlerrors.NewSyntax("a flow mapping needs ',' or '}' after an entry", pairColon(tk).RawToken())
 	}
 
-	return p.parseToken(ctx, ctx.currentToken())
+	trailing, prev := p.pendTrailingComment(ctx)
+	value, err := p.parseToken(ctx, ctx.currentToken())
+	if trailing.colon != nil {
+		p.tookComment(trailing, prev)
+	}
+
+	return value, err
+}
+
+// pendTrailingComment pends the comment after the ',' that follows the scalar at ctx on its line, for the scalar.
+//
+// attachTrailingComment gives it to the scalar once the ',' is read, and a walk has handed the scalar over by then.
+// The grouper stages the comment only once the token past it is drawn, so this draws it first. It covers a scalar of
+// one token: a collection or a node with properties still reaches its Leave without the comment.
+func (p *Parser) pendTrailingComment(ctx context) (pending, prev pendingComment) {
+	if !p.walking() {
+		return pendingComment{}, pendingComment{}
+	}
+	tk, comma := ctx.currentToken(), ctx.nextToken()
+	if tk == nil || tk.Group != nil || isProperty(tk) || opensAFlowCollection(tk) ||
+		comma == nil || comma.Type() != token.CollectEntryType || comma.Line() != tk.Line() {
+		return pendingComment{}, pendingComment{}
+	}
+	ctx.drawPast(comma)
+	if ctx.lineComment(comma) == nil {
+		return pendingComment{}, pendingComment{}
+	}
+	pending = pendingComment{colon: comma}
+
+	return pending, p.pendComment(pending)
 }
 
 // pairColon returns the ':' of the pair tk opens, or tk itself where the grouping holds none.
@@ -367,9 +422,16 @@ func (p *Parser) flowCollectionKeyAlone(ctx context, keyTk, entryTk *group.TapeT
 	if at == nil {
 		at = keyTk
 	}
+	// newMappingValueNode gives the null the comment closing the line of at, once the walk has handed it over.
+	pending := pendingComment{colon: at}
+	prev := p.pendComment(pending)
 	value, err := p.handNull(ctx, ctx.insertNullToken(at))
+	p.tookComment(pending, prev)
 	if err != nil {
 		return nil, err
+	}
+	if p.walking() && p.walk.commentErr != nil {
+		return nil, p.walk.commentErr
 	}
 
 	return p.mappingValue(ctx, at, entryTk, key, value)
@@ -542,7 +604,11 @@ func (p *Parser) parseFlowSequenceElement(
 		p.keys.Remark(marks.merge)
 	}
 	p.markNodes(ctx)
+	trailing, prev := p.pendTrailingComment(ctx)
 	value, err := p.parseToken(ctx, ctx.currentToken())
+	if trailing.colon != nil {
+		p.tookComment(trailing, prev)
+	}
 	if marks.orderedMap || marks.mergeSeq {
 		p.recordAliasEntry(value)
 	}

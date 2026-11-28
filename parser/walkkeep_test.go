@@ -185,19 +185,37 @@ func (v *keepFirst) Leave(node ast.Node, at parser.Closing) error {
 // A walk reuses node cells and tokens as it hands entries over. Keeping a node turns that off below it, and
 // every gate of the descent reads the same switch. A gate left behind shows here as a kept node that renders
 // differently from the tree's, and the smallest chunk size makes the tape reuse its tokens as soon as it may.
+//
+// The sources are read again with comments: a kept node carries the comment above it and the one closing its
+// line, as the tree's node does, though the parse attaches both after the walk has handed the node over.
 func TestAKeptNodeMatchesTheParsedTree(t *testing.T) {
 	t.Parallel()
+
+	for _, comments := range []bool{false, true} {
+		// The two run one after the other: each holds a clone of every kept node of the 3.8 MB golang_source workload.
+		t.Run(fmt.Sprintf("comments=%v", comments), func(t *testing.T) {
+			var opts []parser.Option
+			if comments {
+				opts = append(opts, parser.WithComments())
+			}
+			matchKeptNodes(t, opts)
+		})
+	}
+}
+
+func matchKeptNodes(t *testing.T, opts []parser.Option) {
+	t.Helper()
 
 	sources := keepSources(t)
 
 	var checked, unmatched int
 	for _, src := range sources {
-		file, treeErr := parser.ParseBytes(src)
-		tree := renderedByToken(file)
+		file, treeErr := parser.ParseBytes(src, opts...)
+		tree := nodesByToken(file)
 
 		for depth := range 4 {
 			s := &keepSpy{depth: depth}
-			_, walkErr := parser.New(parser.WithChunkSize(tokenarena.MinChunk)).Walk(src, s)
+			_, walkErr := parser.New(append([]parser.Option{parser.WithChunkSize(tokenarena.MinChunk)}, opts...)...).Walk(src, s)
 			require.Equalf(t, treeErr == nil, walkErr == nil,
 				"%q: the parse returned %v and the walk %v", src, treeErr, walkErr)
 			if treeErr != nil {
@@ -205,7 +223,7 @@ func TestAKeptNodeMatchesTheParsedTree(t *testing.T) {
 			}
 
 			for _, kept := range s.kept {
-				want, found := tree[keptKey(kept.offset, kept.kind)]
+				nodes, found := tree[keptKey(kept.offset, kept.kind)]
 				if !found {
 					// The walk hands over a few nodes the tree does not hold as such, such as the second root
 					// "&!" gives. Counted, so a change in how many is visible.
@@ -214,6 +232,10 @@ func TestAKeptNodeMatchesTheParsedTree(t *testing.T) {
 					continue
 				}
 				checked++
+				want := make([]string, 0, len(nodes))
+				for _, n := range nodes {
+					want = append(want, ast.Clone(n).String())
+				}
 				assert.Containsf(t, want, kept.text, "%q at depth %d: kept %s at offset %d", src, depth, kept.kind, kept.offset)
 			}
 		}
@@ -225,9 +247,12 @@ func TestAKeptNodeMatchesTheParsedTree(t *testing.T) {
 
 func keptKey(offset int, kind ast.NodeType) string { return fmt.Sprintf("%d/%s", offset, kind) }
 
-// renderedByToken renders every node of a parsed file, keyed by its token's offset and its type.
-func renderedByToken(file *ast.File) map[string][]string {
-	out := map[string][]string{}
+// nodesByToken indexes every node of a parsed file by its token's offset and its type.
+//
+// It holds the nodes and not their renderings: rendering every node up front costs the tree's size times its depth,
+// and the 3.8 MB golang_source workload ran the test out of memory.
+func nodesByToken(file *ast.File) map[string][]ast.Node {
+	out := map[string][]ast.Node{}
 	if file == nil {
 		return out
 	}
@@ -239,7 +264,7 @@ func renderedByToken(file *ast.File) map[string][]string {
 			}
 			if tk := n.GetToken(); tk != nil {
 				key := keptKey(tk.Position.Offset(), n.Type())
-				out[key] = append(out[key], ast.Clone(n).String())
+				out[key] = append(out[key], n)
 			}
 		}), doc)
 	}

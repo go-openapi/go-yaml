@@ -50,9 +50,21 @@ func (p *Parser) parseComment(ctx context) (ast.Node, error) {
 	}
 	// parseTokenNode, not parseToken: this runs inside parseToken, which hands the node it returns to a walk.
 	// Calling parseToken here would hand the same node over twice.
+	//
+	// A walk hands a collection, an anchor or a tag over while it is being built, so the node takes the comment
+	// before its Leave, through pendComment, and only a node the walk did not hand over takes it here.
+	pending := pendingComment{head: cm}
+	var prev pendingComment
+	if cm != nil {
+		prev = p.pendComment(pending)
+	}
 	node, err := p.parseTokenNode(ctx, ctx.currentToken())
+	took := cm != nil && p.tookComment(pending, prev)
 	if err != nil {
 		return nil, err
+	}
+	if took {
+		return node, p.walk.commentErr
 	}
 	if err := setHeadComment(cm, node); err != nil {
 		return nil, err

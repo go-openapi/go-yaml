@@ -151,6 +151,14 @@ func (c context) nextToken() *group.TapeToken {
 	return c.tokenRef.at(c.tokenRef.idx + 1)
 }
 
+// drawPast reads the stream to the token after tk, the next token, so the grouper has staged the comment closing
+// tk's line.
+func (c context) drawPast(tk *group.TapeToken) {
+	if c.nextToken() == tk {
+		c.tokenRef.at(c.tokenRef.idx + 2)
+	}
+}
+
 func (c context) nextNotCommentToken() *group.TapeToken {
 	for i := c.tokenRef.idx + 1; ; i++ {
 		tk := c.tokenRef.at(i)
