@@ -57,13 +57,10 @@ func TestTokenFitsTheRegisterABI(t *testing.T) {
 		got, limit)
 }
 
-// TestEndLineMatchesCountingTheOrigin checks EndLine says what the readers of
-// Origin used to count for themselves.
-//
-// keyEndLine in the parser wrote Line + Count(Trim(Origin, " \r\n"), "\n"), and
-// three more sites counted the same thing in their own way. EndLine is that
-// number, settled once where the token is built.
-func TestEndLineMatchesCountingTheOrigin(t *testing.T) {
+// TestEndLineCountsTheBreaksInsideTheToken checks EndLine against the source, over the handwritten documents and
+// every workload: the token's start line, plus the line feeds in the text the document wrote it as, less those at
+// either end of it.
+func TestEndLineCountsTheBreaksInsideTheToken(t *testing.T) {
 	for _, src := range append(handwritten(), workloads(t)...) {
 		var s scanner.Scanner
 		s.Init([]byte(src))
@@ -86,8 +83,7 @@ func TestEndLineMatchesCountingTheOrigin(t *testing.T) {
 	}
 }
 
-// TestEndLineCountsCarriageReturns checks a lone CR ends a line, which counting
-// only "\n" did not.
+// TestEndLineCountsCarriageReturns checks a lone CR ends a line, as a line feed and a CRLF do.
 func TestEndLineCountsCarriageReturns(t *testing.T) {
 	for _, test := range []struct {
 		org  string
