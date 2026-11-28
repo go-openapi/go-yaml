@@ -95,8 +95,6 @@ const (
 	DoubleQuoteType
 	// DirectiveType marks the '%' of a directive.
 	DirectiveType
-	// SpaceType marks a run of spaces.
-	SpaceType
 	// NullType marks a plain scalar that resolves to null: "null" or "~", in any case the schema allows.
 	NullType
 	// ImplicitNullType marks a null the document left out, as in "e:". Its token has no text in the document,
@@ -125,8 +123,6 @@ const (
 )
 
 // String returns the name of t, such as "MappingValue", or "" for a value outside the constants.
-//
-//nolint:cyclop // one case per token type
 func (t Type) String() string {
 	switch t {
 	case UnknownType:
@@ -171,8 +167,6 @@ func (t Type) String() string {
 		return "DoubleQuote"
 	case DirectiveType:
 		return "Directive"
-	case SpaceType:
-		return "Space"
 	case StringType:
 		return "String"
 	case BoolType:
@@ -208,8 +202,6 @@ type CharacterType int
 const (
 	// CharacterTypeIndicator marks an indicator, such as ':' or '['.
 	CharacterTypeIndicator CharacterType = iota
-	// CharacterTypeWhiteSpace marks a space.
-	CharacterTypeWhiteSpace
 	// CharacterTypeMiscellaneous marks any other character, as a scalar is.
 	CharacterTypeMiscellaneous
 	// CharacterTypeEscaped marks an escaped character.
@@ -223,8 +215,6 @@ func (c CharacterType) String() string {
 	switch c {
 	case CharacterTypeIndicator:
 		return "Indicator"
-	case CharacterTypeWhiteSpace:
-		return "WhiteSpace"
 	case CharacterTypeMiscellaneous:
 		return "Miscellaneous"
 	case CharacterTypeEscaped:
@@ -333,8 +323,6 @@ func (t Type) IsInteger() bool {
 // with. It follows from the type, as [Type.Indicator] does.
 func (t Type) CharacterType() CharacterType {
 	switch t {
-	case SpaceType:
-		return CharacterTypeWhiteSpace
 	case InvalidType:
 		return CharacterTypeInvalid
 	default:

@@ -40,7 +40,6 @@ func TestEveryTypeHasAnIndicator(t *testing.T) {
 		assert.Equalf(t, token.CharacterTypeIndicator, typ.CharacterType(), "%s", typ)
 	}
 
-	assert.Equal(t, token.CharacterTypeWhiteSpace, token.SpaceType.CharacterType())
 	assert.Equal(t, token.CharacterTypeInvalid, token.InvalidType.CharacterType())
 	assert.Equal(t, token.CharacterTypeMiscellaneous, token.StringType.CharacterType())
 	assert.Equal(t, token.NotIndicator, token.StringType.Indicator())
