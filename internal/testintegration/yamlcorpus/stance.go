@@ -113,6 +113,13 @@ var GoYAML = stance.Table{
 		// a choice, and libfyaml makes the same one.
 		yamlbuild.TagYAMLMinorVersion: stance.Refuses,
 
+		// A root block scalar whose first content line opens with a tab at
+		// column 0. The content stands at column 0, s-indent(0) is empty, and
+		// the tab is content: "|" over "\tx" reads "\tx\n". The library reads
+		// every yamlbuild.IndentationShapes case with the value it states;
+		// libfyaml and yaml.v3 refuse some of them.
+		yamlbuild.TagTabOpensContent: stance.Accepts,
+
 		// A tag naming a type the scalar cannot be read as. All six refuse, and
 		// each names the text and the tag: "cannot read \"abc\" as !!int".
 		//
