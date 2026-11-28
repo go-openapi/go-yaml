@@ -492,19 +492,19 @@ func (a *TokenArena[T]) Generation(seq int) (int, bool) {
 	return c.generation, true
 }
 
-// Reset empties the arena, letting the collector take every chunk.
+// Discard empties the arena, letting the collector take every chunk.
 //
-// Recycling hands chunks back to the arena and not to the collector, so this is
-// the only thing that gives the memory up.
-func (a *TokenArena[T]) Reset() {
+// [TokenArena.Reset] and the tail's recycling keep the chunks for the arena,
+// so Discard is the only method that gives the memory up.
+func (a *TokenArena[T]) Discard() {
 	*a = TokenArena[T]{chunkSize: a.chunkSize}
 }
 
-// Recycle empties the arena for another stream and puts every chunk it holds on the free list,
+// Reset empties the arena for another stream and puts every chunk it holds on the free list,
 // so the tokens added next fill those chunks instead of new ones. Sequence numbers start again at 0.
 //
-// Every token Add returned before Recycle is invalid afterwards, because its chunk is filled again.
-func (a *TokenArena[T]) Recycle() {
+// Every token Add returned before Reset is invalid afterwards, because its chunk is filled again.
+func (a *TokenArena[T]) Reset() {
 	for _, l := range []*list[T]{&a.live, &a.saved} {
 		for c := l.popFront(); c != nil; c = l.popFront() {
 			c.onSaved = false

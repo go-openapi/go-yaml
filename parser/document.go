@@ -30,8 +30,8 @@ func (p *Parser) begin(src []byte) {
 	case size != 0 && size != p.tokens.Stats().ChunkSize:
 		p.tokens = tokenarena.New[group.TapeToken](size)
 	default:
-		// Reset kept the arena of the previous parse, and its chunks are refilled at the size they have.
-		p.tokens.Recycle()
+		// ResetWithOptions kept the arena of the previous parse, and its chunks are refilled at the size they have.
+		p.tokens.Reset()
 	}
 	p.keys.UseJSONNames(p.opts.jsonCompatible)
 	p.keys.AllowRepeats(p.opts.allowDuplicateMapKey)

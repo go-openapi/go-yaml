@@ -366,16 +366,16 @@ func TestSizeFor(t *testing.T) {
 	}
 }
 
-// TestResetGivesTheMemoryBack checks that recycling holds chunks for reuse and
-// Reset is what lets them go.
-func TestResetGivesTheMemoryBack(t *testing.T) {
+// TestDiscardGivesTheMemoryBack checks that recycling holds chunks for reuse and
+// that Discard lets them go.
+func TestDiscardGivesTheMemoryBack(t *testing.T) {
 	a := tokenarena.New[token.Token](4)
 	add(a, 400)
 	a.SetTail(400)
 
 	require.Positive(t, a.Stats().Free)
 
-	a.Reset()
+	a.Discard()
 
 	stats := a.Stats()
 	assert.Zero(t, stats.Tokens)
@@ -385,9 +385,9 @@ func TestResetGivesTheMemoryBack(t *testing.T) {
 	assert.Equal(t, 4, stats.ChunkSize)
 }
 
-// TestRecycleRefillsEveryChunk checks that Recycle keeps every chunk, live and saved alike,
+// TestResetRefillsEveryChunk checks that Reset keeps every chunk, live and saved alike,
 // and that the next tokens fill those chunks from sequence 0 without allocating.
-func TestRecycleRefillsEveryChunk(t *testing.T) {
+func TestResetRefillsEveryChunk(t *testing.T) {
 	a := tokenarena.New[token.Token](4)
 	a.Pin()
 	add(a, 40)
@@ -395,7 +395,7 @@ func TestRecycleRefillsEveryChunk(t *testing.T) {
 	allocated := a.Stats().Allocated
 	require.Equal(t, 10, allocated)
 
-	a.Recycle()
+	a.Reset()
 
 	stats := a.Stats()
 	assert.Zero(t, stats.Tokens)
