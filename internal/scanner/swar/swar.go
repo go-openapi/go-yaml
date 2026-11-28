@@ -34,12 +34,6 @@ const HighBits = high
 // bits only at lane high bits, which is what the mask functions return.
 func FirstByte(mask uint64) int { return bits.TrailingZeros64(mask) >> 3 }
 
-// LanesBelow returns w with every lane from k upward cleared, for k in 0 to 8.
-//
-// It trims the word a scan stopped inside: only the bytes before the stop belong to the run, so only they may say the
-// run held a byte over 0x7f. Go reads an over-wide shift as zero, so k of 0 gives 0 without a branch.
-func LanesBelow(w uint64, k int) uint64 { return w & (^uint64(0) >> (64 - 8*k)) }
-
 // Broadcast copies b into all eight lanes.
 func Broadcast(b byte) uint64 { return lo * uint64(b) }
 
@@ -52,9 +46,6 @@ func Broadcast(b byte) uint64 { return lo * uint64(b) }
 // lane borrowed, which is harmless where the caller takes only [FirstByte] and wrong where it tests the mask for
 // emptiness or clears lanes out of another mask.
 func LanesZero(x uint64) uint64 { return ^(((x &^ high) + ^high) | x) & high }
-
-// MaskEqual flags the lanes holding b, exactly.
-func MaskEqual(w uint64, b byte) uint64 { return LanesZero(w ^ Broadcast(b)) }
 
 // ControlMask flags the lanes holding a control character: a byte under 0x20, or DEL.
 //
@@ -83,31 +74,6 @@ func AllowedControlMask(w uint64) uint64 {
 	m |= LanesZero(w ^ (lo * 0x0A))
 
 	return m | LanesZero(w^(lo*0x0D))
-}
-
-// DoubleQuoteStopMask flags the bytes that end a run inside a double-quoted scalar: the closing '"', a '\' opening an
-// escape, and anything under 0x20 -- which in a stream validateStream has passed is a tab or a line break.
-//
-// The needles are all under 0x80, so the cheap form holds: the &^ w of the first term drops any lane whose high bit is
-// set, so a byte of a multi-byte character is never read as a control character, and the two equality terms are exact.
-func DoubleQuoteStopMask(w uint64) uint64 {
-	m := (w - lo*0x20) &^ w & high // under 0x20
-	q := w ^ (lo * 0x22)
-	m |= (q - lo) &^ q & high // '"'
-	e := w ^ (lo * 0x5c)
-	m |= (e - lo) &^ e & high // '\'
-
-	return m
-}
-
-// SingleQuoteStopMask flags the bytes that end a run inside a single-quoted scalar: the "'" that closes it or doubles
-// for one, and anything under 0x20. A single-quoted scalar has no backslash escape, so '\' is content there.
-func SingleQuoteStopMask(w uint64) uint64 {
-	m := (w - lo*0x20) &^ w & high // under 0x20
-	q := w ^ (lo * 0x27)
-	m |= (q - lo) &^ q & high // '\''
-
-	return m
 }
 
 // SpaceMask flags the bytes that are not a space, so a run of spaces ends at the first lane it sets.

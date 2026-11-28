@@ -27,45 +27,6 @@ func stopsAt(word string, mask func(uint64) uint64) int {
 	return FirstByte(m)
 }
 
-func TestDoubleQuoteStopMask(t *testing.T) {
-	for _, test := range []struct {
-		word string
-		want int
-	}{
-		{"abcdefgh", -1},
-		{`abc"efgh`, 3},
-		{`ab\defgh`, 2},
-		{"abc\nefgh", 3},
-		{"abc\refgh", 3},
-		{"abc\tefgh", 3},
-		{`"bcdefgh`, 0},
-		{"abcdefg\"", 7},
-		{"abc\x00efgh", 3},
-		// A multi-byte character is not a control character: é is 0xc3 0xa9.
-		{"abédefg", -1},
-		// The first stop wins, wherever the others stand.
-		{"a\"c\\efgh", 1},
-	} {
-		assert.Equalf(t, test.want, stopsAt(test.word, DoubleQuoteStopMask), "%q", test.word)
-	}
-}
-
-func TestSingleQuoteStopMask(t *testing.T) {
-	for _, test := range []struct {
-		word string
-		want int
-	}{
-		{"abcdefgh", -1},
-		{"abc'efgh", 3},
-		// A backslash is content in a single-quoted scalar.
-		{`ab\defgh`, -1},
-		{"abc\nefgh", 3},
-		{"abédefg", -1},
-	} {
-		assert.Equalf(t, test.want, stopsAt(test.word, SingleQuoteStopMask), "%q", test.word)
-	}
-}
-
 func TestSpaceMask(t *testing.T) {
 	for _, test := range []struct {
 		word string
@@ -85,13 +46,6 @@ func TestSpaceMask(t *testing.T) {
 	} {
 		assert.Equalf(t, test.want, stopsAt(test.word, SpaceMask), "%q", test.word)
 	}
-}
-
-func TestLanesBelow(t *testing.T) {
-	w := binary.LittleEndian.Uint64([]byte{1, 2, 3, 4, 5, 6, 7, 8})
-	assert.Equal(t, uint64(0), LanesBelow(w, 0))
-	assert.Equal(t, uint64(1), LanesBelow(w, 1))
-	assert.Equal(t, w, LanesBelow(w, 8))
 }
 
 func TestHighBitsFindsNonASCII(t *testing.T) {
@@ -116,8 +70,8 @@ func TestInlinable(t *testing.T) {
 
 	text := string(out)
 	for _, fn := range []string{
-		"FirstByte", "LanesBelow", "DoubleQuoteStopMask", "SingleQuoteStopMask", "SpaceMask",
-		"Broadcast", "LanesZero", "MaskEqual", "ControlMask", "AllowedControlMask",
+		"FirstByte", "SpaceMask",
+		"Broadcast", "LanesZero", "ControlMask", "AllowedControlMask",
 		"LetterMask", "DigitMask", "atLeast",
 	} {
 		assert.Containsf(t, text, "can inline "+fn,
