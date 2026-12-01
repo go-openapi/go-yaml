@@ -4,19 +4,19 @@
 
 | Total Contributors | Total Contributions |
 | --- | --- |
-| 78  | 1614  |
+| 78  | 2139  |
 
 | Username | All Time Contribution Count | All Commits |
 | --- | --- | --- |
-| @fredbi | 803 | <https://github.com/go-openapi/go-yaml/commits?author=fredbi> |
+| @fredbi | 1328 | <https://github.com/go-openapi/go-yaml/commits?author=fredbi> |
 | @goccy | 605 | <https://github.com/go-openapi/go-yaml/commits?author=goccy> |
 | @shuheiktgw | 22 | <https://github.com/go-openapi/go-yaml/commits?author=shuheiktgw> |
 | @kitagry | 18 | <https://github.com/go-openapi/go-yaml/commits?author=kitagry> |
 | @k1LoW | 14 | <https://github.com/go-openapi/go-yaml/commits?author=k1LoW> |
 | @kyoh86 | 12 | <https://github.com/go-openapi/go-yaml/commits?author=kyoh86> |
 | @lestrrat | 9 | <https://github.com/go-openapi/go-yaml/commits?author=lestrrat> |
-| @cmaster11 | 8 | <https://github.com/go-openapi/go-yaml/commits?author=cmaster11> |
 | @quentinmit | 8 | <https://github.com/go-openapi/go-yaml/commits?author=quentinmit> |
+| @cmaster11 | 8 | <https://github.com/go-openapi/go-yaml/commits?author=cmaster11> |
 | @navteniev | 7 | <https://github.com/go-openapi/go-yaml/commits?author=navteniev> |
 | @rspruyt-google | 7 | <https://github.com/go-openapi/go-yaml/commits?author=rspruyt-google> |
 | @zoncoen | 5 | <https://github.com/go-openapi/go-yaml/commits?author=zoncoen> |
