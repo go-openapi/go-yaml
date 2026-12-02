@@ -10,12 +10,31 @@
 <!-- Badges: others & stats -->
 [![Doc][doc-badge]][doc-url] [![GoDoc][godoc-badge]][godoc-url] [![Discord Channel][discord-badge]][discord-url] [![go version][goversion-badge]][goversion-url] ![Top language][top-badge] ![Commits since latest release][commits-badge]
 
-**An advanced Go library to work with YAML documents.**
+**A Go library to work with YAML documents.**
 
+## Why choose `go-openapi/go-yaml`
+
+This library will prove useful when:
+
+- You want a strict `YAML 1.2` parser, with control over the YAML idiom 
+- You need a low-level API to parse or transform YAML documents
+- You are constrained by memory: this library is particularly efficient on memory usage
+- You need a fast and lossless way to convert JSON to YAML and back
+- You want to use `YAMLPath` expressions
+- You want to overcome classic limitations of native go types for numerical values
+- You need a programmatic API to manipulate YAML documents, including custom tags
+  and comments, with full control over the document layout and on-the-fly transformations
+
+If you only need to hydrate Go values from YAML, and don't care about any of the above,
+use [`go.yaml.in/yaml/v3`][goyamlv3] instead: it's stable, it's maintained, it works.
+
+> `yaml/v3` is already [reasonably conformant to YAML 1.2][doc-conformance-suites],
+> and we have tried hard to improve on that part. You may watch how conformance stands
+> on various parsers [there][doc-consensus-report].
 
 ## Status
 
-Early days. API remains subject to changes.
+Early days. The API remains subject to changes.
 
 > [!WARNING]
 >
@@ -24,18 +43,15 @@ Early days. API remains subject to changes.
 > It is a hard fork of [`goccy/go-yaml`][upstream]. A lot of work has been issued on top of our fork point
 > (`edee2f91616c6d73112a13e7c0dbde72ce938877`), and the exported API is still in flux.
 >
-> The posture we have adopted for various YAML puzzles may also be debatable and might need to be revisited.
->
-> If you want a stable version of this library today, use upstream: [`github.com/goccy/go-yaml`][upstream].
->
-> If you only need to hydrate Go values from YAML, use [`go.yaml.in/yaml/v3`][goyamlv3]: it's stable, it's maintained, it works.
+> The [posture][doc-yamlposture] we have adopted for various YAML puzzles may be debatable and
+> might need to be revisited.
 
 ## Motivation & goals
 
-1. At `go-openapi` we consume and produce a lot of YAML. A typical API spec can be a fairly large document, so
-   we need an efficient parser for those, both in CPU cycles and memory.
-2. We also face a lot of challenges dealing with YAML that your typical go program won't care about, like keeping the order
-   of keys, or the comments in a document.
+1. At `go-openapi` we consume and produce a lot of YAML. A typical API spec can be a fairly large document,
+   so we need an efficient parser for those, both in terms of CPU cycles and memory.
+2. We also face a lot of challenges when dealing with YAML that your typical go program won't care about,
+   like keeping the order of keys, the comments, or supporting out-of-range numericals.
 
 What we need is:
 
@@ -53,7 +69,7 @@ In addition, we want this lib to bring tools for advanced work with YAML documen
 
 - full YAML 1.2 support, strict by default, with optionally relaxed constraints
 - [codec](./codec) for go: `Unmarshal`,`Marshal`,`Decoder`,`Encoder`
-  - also provides: fast, lossless `ToJSON` (from YAML), `FromJSON` (to YAML) transforms and a JSON tokenizer
+  - also provides: fast, lossless transforms `ToJSON` (from YAML), `FromJSON` (to YAML) and a JSON tokenizer
 - low-level API: [parser](./parser), [renderer](./ast/render.go) able to render a document _verbatim_, extract comments, etc
 - document transforms (examples: colorizer, custom tag parser)
 - YAML path [expressions](./expressions)
@@ -66,7 +82,8 @@ See the runnable examples in our [go doc][godoc-url] as well as the [commented e
 
 ## Performances
 
-Our main design goal for this lib was to reduce _peak_ memory usage as much as we could.
+Our main design goal for this lib was to reduce _peak_ memory usage as much as we could,
+as well as garbage.
 
 Example: decoding YAML into a Go value.
 
@@ -86,29 +103,33 @@ runs; peak memory is the highest live heap during the decode.
 > `v3` is [`go.yaml.in/yaml/v3`][goyamlv3].
 > `goccy` is upstream [github.com/goccy/go-yaml][upstream].
 
-Our implementation of YAML decode brings only a modest time improvement, and a massive reduction in memory activity
-(allocated garbage and peak memory).
+Our implementation of YAML decode brings only a modest time improvement compared to `yaml/v3` (e.g. 0 to 25% faster),
+but with a massive reduction in memory activity (allocated garbage and peak memory).
 
 Our peak stays near the size of the decoded Go value: the decoding process holds little besides its result.
 
 citm_catalog is our least favourable workload for a decode into `any`: our time is on a par with v3's, 61 ms against 60 ms.
-This workload is where `v3`'s parser shines: it is simpler than ours and optimized specifically for decoding Go values,
+This workload is where `v3`'s parser shines:
+it is simpler than ours and optimized specifically for decoding Go values,
 whereas our parser pays the cost of full support for YAML features, even those not consumed by the decode use-case.
 
 Decoding citm_catalog into its Go types, v3 takes 64 ms against our 81 ms, and goccy 134 ms. Our peak is 0.68 MiB,
 against 11.31 MiB for v3 and 34.95 MiB for goccy: the decode builds no tree, so it holds little besides the 0.57 MiB
 value it returns.
 
-Encoding and converting go further. `Marshal` writes the document as it walks the value, takes 39% to 52% of v3's time
-and peaks at a twelfth to a twenty-eighth of v3's live heap (6.1 MiB against 117 MiB on golang_source). `FromJSON`
-reads its JSON with the lexer of [go-openapi/core/json](https://github.com/go-openapi/core) and takes 22% to 34% of the
-time of v3's route, `json.Unmarshal` then `Marshal`.
+Encoding and converting go further.
+`Marshal` writes the document as it walks the value, takes 39% to 52% of v3's time
+and peaks between 1/10th to 1/30th of v3's live heap (6.1 MiB against 117 MiB on golang_source).
+
+`FromJSON` reads JSON with the lexer of [go-openapi/core/json](https://github.com/go-openapi/core)
+and takes 22% to 34% of the time of v3's route, `json.Unmarshal` then `Marshal`.
 
 See [internal/benchmarks](./internal/benchmarks) for decoding into a struct, `ToJSON`, `FromJSON` and encoding, for
 the command that reproduces these figures, and for how garbage collection decides the comparison: with the collector
 off, v3's simpler parse decodes citm_catalog, its flow-style form and twitter_status faster than ours.
 
-> Measured on 2026-11-28 with `go.yaml.in/yaml/v3` v3.0.6 and `github.com/goccy/go-yaml` v1.19.2, on an AMD Ryzen 7 5800X.
+> Measured on 2026-11-28 with `go.yaml.in/yaml/v3` v3.0.6 and `github.com/goccy/go-yaml` v1.19.2,
+> on an AMD Ryzen 7 5800X.
 
 ## Known limitations
 
@@ -120,7 +141,12 @@ By design limitations - they'll stay here:
 Transitory limitations - we are currently working on those.
 
 - no streaming support: a decoder reads the whole of its `io.Reader` before it parses
-- document size is currently limited to 2 GB
+- `codec`and `transform` API to support preset rendering styles, such as KYAML or others
+- `transform` API to support YAML version conversion
+- known issues
+  - `Decode` into struct: null values should not default to a zero value to coerce a non-nullable
+    type.
+  - Performance: high-level API to recycle a parser from a pool
 
 ## Credits
 
@@ -189,6 +215,9 @@ every other component this library is built on, are recorded in the [NOTICE](./N
 [contributing-doc-site]: https://go-openapi.github.io/doc-site/contributing/contributing/index.html
 [maintainers-doc-site]: https://go-openapi.github.io/doc-site/maintainers/index.html
 [style-doc-site]: https://go-openapi.github.io/doc-site/contributing/style/index.html
+[doc-yamlposture]: https://go-openapi.github.io/go-yaml/about/posture/
+[doc-conformance-suites]: https://go-openapi.github.io/go-yaml/conformance-suites/
+[doc-consensus-report]: https://go-openapi.github.io/conformance-suites/reference/consensus/
 <!-- Reference material -->
 [yamlspec]: https://yaml.org/spec/1.2.2/
 [yamltypes]: https://yaml.org/type/
