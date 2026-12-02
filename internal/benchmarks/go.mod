@@ -3,8 +3,8 @@ module github.com/go-openapi/go-yaml/internal/benchmarks
 go 1.26.0
 
 require (
-	github.com/go-openapi/go-yaml v0.0.0-00010101000000-000000000000
-	github.com/go-openapi/go-yaml/internal/analysis v0.0.0-00010101000000-000000000000
+	github.com/go-openapi/go-yaml v0.0.1
+	github.com/go-openapi/go-yaml/internal/analysis v0.0.1
 	github.com/go-openapi/spec v1.0.1
 	github.com/go-openapi/testify/v2 v2.8.1
 	github.com/goccy/go-yaml v1.19.2
@@ -14,7 +14,7 @@ require (
 
 require (
 	github.com/go-openapi/core/json v0.0.3 // indirect
-	github.com/go-openapi/jsonpointer v1.0.0 // indirect
+	github.com/go-openapi/jsonpointer v1.0.2 // indirect
 	github.com/go-openapi/jsonreference v1.0.1 // indirect
 	github.com/go-openapi/swag/conv v0.29.1 // indirect
 	github.com/go-openapi/swag/jsonutils v0.29.1 // indirect
