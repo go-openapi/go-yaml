@@ -265,6 +265,11 @@ func TestARefusalSignatureKeepsTheParserAndDropsTheDocument(t *testing.T) {
 // is not indented past its _" are still refused, by the collection around the
 // entry: 6 as "a document holds one root node, and this stands past it" and 1 as
 // "a line at the column of a mapping must open an entry". 78 complaints.
+//
+// Re-baselined on 2026-12-03 for conformance-suites v0.0.5, which appends 10
+// cases: 9,421 of 28,289 refused. Four of the new ones draw "a flow collection
+// continues on a line that is not indented past the one it started on" and one
+// "a tag cannot hold _".
 var parserComplaints = map[string]int{
 	"\\U takes eight hexadecimal digits":                                                     183,
 	"\\u takes four hexadecimal digits":                                                      169,
@@ -288,7 +293,7 @@ var parserComplaints = map[string]int{
 	"a document holds one root node, and this stands past it":                                1156,
 	"a document takes at most one YAML directive":                                            1,
 	"a double-quoted scalar is not closed by _":                                              393,
-	"a flow collection continues on a line that is not indented past the one it started on":  17,
+	"a flow collection continues on a line that is not indented past the one it started on":  21,
 	"a flow mapping entry is missing before _":                                               2,
 	"a flow mapping entry must be followed by _ _ or _":                                      163,
 	"a flow mapping is not closed by _":                                                      206,
@@ -307,7 +312,7 @@ var parserComplaints = map[string]int{
 	"a single-quoted scalar is not closed by a single quote":                                 229,
 	"a tab cannot stand for the indentation a mapping entry needs":                           26,
 	"a tab cannot stand for the indentation a sequence entry needs":                          10,
-	"a tag cannot hold _":                                                                    484,
+	"a tag cannot hold _":                                                                    485,
 	"a tag handle takes letters, digits and _ between its _ characters":                      37,
 	"a tag must name a suffix after its handle":                                              31,
 	"a verbatim tag must end with _":                                                         175,
