@@ -215,8 +215,14 @@ func (s *JSONTokens) Tokens() iter.Seq[JSONToken] {
 		opts := append(append([]parser.Option{}, s.opts...),
 			parser.WithOmitNodePaths(), parser.WithJSONCompatible())
 
-		if _, err := parser.New(opts...).Walk(s.src, t); err != nil && s.err == nil {
+		p := takeParser(opts...)
+		if _, err := p.Walk(s.src, t); err != nil && s.err == nil {
 			s.err = err
+		}
+		if s.err == nil {
+			// A token's Value is a slice of src or a string of its own, never the parser's memory. A range that
+			// breaks early ends the walk without an error, and returns the parser too.
+			putParser(p, s.src)
 		}
 		if s.err == nil && !t.stopped && t.handed == 0 {
 			// The first document holds no node. The stream is empty, or the document

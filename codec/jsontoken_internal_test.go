@@ -225,7 +225,8 @@ func anInfinityAsANumberCases() iter.Seq[aTagDecidesWhetherAnInfinityConvertsCas
 // ToJSON allocates 207. ToJSON is to run on this walk, so an allocation per
 // value here is one in every conversion. The parse allocates in proportion to
 // the document by itself, so a walk handing its nodes to a visitor that does
-// nothing is measured on the same source and taken away.
+// nothing is measured on the same source and taken away. ToJSONTokens takes its
+// parser from the pool, so the walk measured takes and returns its own the same way.
 func TestJSONTokensAllocateNothingPerValue(t *testing.T) {
 	overWalk := func(src []byte) float64 {
 		tokens := testing.AllocsPerRun(5, func() {
@@ -234,7 +235,10 @@ func TestJSONTokensAllocateNothingPerValue(t *testing.T) {
 			}
 		})
 		walk := testing.AllocsPerRun(5, func() {
-			_, _ = parser.New(parser.WithOmitNodePaths(), parser.WithJSONCompatible()).Walk(src, discardVisitor{})
+			p := takeParser(parser.WithOmitNodePaths(), parser.WithJSONCompatible())
+			if _, err := p.Walk(src, discardVisitor{}); err == nil {
+				putParser(p, src)
+			}
 		})
 
 		return tokens - walk

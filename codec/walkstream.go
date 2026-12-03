@@ -82,7 +82,8 @@ type walkState struct {
 
 // newWalkStream returns a walk over src that pauses after each document.
 func newWalkStream(d *Decoder, src []byte) *walkStream {
-	st := newWalkState(d, src)
+	// The stream holds its parser for the decoder's life, so it builds its own.
+	st := newWalkState(d, src, parser.New(walkOptions(d)...))
 	seq := func(yield func(struct{}) bool) {
 		st.yield = yield
 		st.walk(src)
@@ -95,8 +96,12 @@ func newWalkStream(d *Decoder, src []byte) *walkStream {
 	return w
 }
 
-func newWalkState(d *Decoder, src []byte) *walkState {
-	p := parser.New(append(d.parserOptions(), parser.WithOmitNodePaths())...)
+// walkOptions returns the parser options of a walk for d.
+func walkOptions(d *Decoder) []parser.Option {
+	return append(d.parserOptions(), parser.WithOmitNodePaths())
+}
+
+func newWalkState(d *Decoder, src []byte, p *parser.Parser) *walkState {
 	budget := codecutils.AliasBudget(len(src))
 	st := &walkState{
 		p:          p,
@@ -126,8 +131,10 @@ func newWalkState(d *Decoder, src []byte) *walkState {
 // unmarshalWalking reads the first document of src into v and then the rest of
 // the stream, without pausing. Unmarshal reads one document, and still rejects
 // a stream when the parse rejects a later part of it.
+//
+// The parser comes from the pool, and goes back to it when the decode returns no error.
 func unmarshalWalking(d *Decoder, src []byte, v reflect.Value) (*walkState, error) {
-	st := newWalkState(d, src)
+	st := newWalkState(d, src, takeParser(walkOptions(d)...))
 	st.reset(v)
 	st.walk(src)
 	if st.needsTree {
@@ -138,6 +145,10 @@ func unmarshalWalking(d *Decoder, src []byte, v reflect.Value) (*walkState, erro
 	}
 	if st.delivered == 0 {
 		codecutils.SetZero(v.Elem())
+	}
+	if st.docErr == nil {
+		putParser(st.p, src)
+		st.p = nil
 	}
 
 	return st, st.docErr
