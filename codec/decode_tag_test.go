@@ -1357,3 +1357,40 @@ func aBinaryTagTakesWhiteSpaceInsideItsBase64Cases() iter.Seq[aBinaryTagTakesWhi
 		{name: "spaces and a line break in a literal block", src: "a: !!binary |\n  aGVs bG8=\n", text: "aGVs bG8=\n"},
 	})
 }
+
+// TestACollectionTagOnTheEmptyNodeIsNull holds "!!map", "!!seq", "!!set" and "!!omap" on the empty node to null, on
+// the walk, the tree and ToJSON.
+//
+// §7.2 makes the empty node a scalar, so the spec reads it as a kind mismatch, but no parser rejects it: libfyaml gives
+// null, yaml.v3 and HsYAML the empty string. The library keeps the null.
+func TestACollectionTagOnTheEmptyNodeIsNull(t *testing.T) {
+	for _, tag := range []string{"!!map", "!!seq", "!!set", "!!omap"} {
+		t.Run(tag, func(t *testing.T) {
+			for _, test := range []struct {
+				source string
+				want   any
+				json   string
+			}{
+				{source: "k: " + tag + "\n", want: map[string]any{"k": nil}, json: `{"k":null}`},
+				{source: "k: " + tag + "\nz: 1\n", want: map[string]any{"k": nil, "z": uint64(1)}, json: `{"k":null,"z":1}`},
+				{source: "- " + tag + "\n- 1\n", want: []any{nil, uint64(1)}, json: `[null,1]`},
+				{source: "{k: " + tag + ", z: 1}\n", want: map[string]any{"k": nil, "z": uint64(1)}, json: `{"k":null,"z":1}`},
+				{source: "[" + tag + "]\n", want: []any{nil}, json: `[null]`},
+				{source: "--- " + tag + "\n", want: nil, json: `null`},
+				{source: "k: &x " + tag + "\nb: *x\n", want: map[string]any{"k": nil, "b": nil}, json: `{"k":null,"b":null}`},
+			} {
+				var decoded any
+				require.NoErrorf(t, codec.Unmarshal([]byte(test.source), &decoded), "%q", test.source)
+				assert.Equalf(t, test.want, decoded, "%q", test.source)
+
+				var tree any
+				require.NoErrorf(t, codec.Unmarshal([]byte(test.source), &tree, treeOnly()), "%q", test.source)
+				assert.Equalf(t, test.want, tree, "%q through the tree", test.source)
+
+				converted, err := codec.ToJSON([]byte(test.source))
+				require.NoErrorf(t, err, "%q", test.source)
+				assert.JSONEqf(t, test.json, string(converted), "%q", test.source)
+			}
+		})
+	}
+}
