@@ -12,6 +12,7 @@ import (
 	"github.com/go-openapi/go-yaml/codec/internal/codecutils"
 
 	"github.com/go-openapi/go-yaml/ast"
+	"github.com/go-openapi/go-yaml/internal/parserpool"
 	"github.com/go-openapi/go-yaml/parser"
 )
 
@@ -134,7 +135,7 @@ func newWalkState(d *Decoder, src []byte, p *parser.Parser) *walkState {
 //
 // The parser comes from the pool, and goes back to it when the decode returns no error.
 func unmarshalWalking(d *Decoder, src []byte, v reflect.Value) (*walkState, error) {
-	st := newWalkState(d, src, takeParser(walkOptions(d)...))
+	st := newWalkState(d, src, parserpool.Take(walkOptions(d)...))
 	st.reset(v)
 	st.walk(src)
 	if st.needsTree {
@@ -147,7 +148,7 @@ func unmarshalWalking(d *Decoder, src []byte, v reflect.Value) (*walkState, erro
 		codecutils.SetZero(v.Elem())
 	}
 	if st.docErr == nil {
-		putParser(st.p, src)
+		parserpool.Put(st.p, src)
 		st.p = nil
 	}
 

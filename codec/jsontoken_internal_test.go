@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-openapi/go-yaml/ast"
 	"github.com/go-openapi/go-yaml/internal/corpus"
+	"github.com/go-openapi/go-yaml/internal/parserpool"
 	"github.com/go-openapi/go-yaml/parser"
 	"github.com/go-openapi/testify/v2/assert"
 	"github.com/go-openapi/testify/v2/require"
@@ -235,9 +236,9 @@ func TestJSONTokensAllocateNothingPerValue(t *testing.T) {
 			}
 		})
 		walk := testing.AllocsPerRun(5, func() {
-			p := takeParser(parser.WithOmitNodePaths(), parser.WithJSONCompatible())
+			p := parserpool.Take(parser.WithOmitNodePaths(), parser.WithJSONCompatible())
 			if _, err := p.Walk(src, discardVisitor{}); err == nil {
-				putParser(p, src)
+				parserpool.Put(p, src)
 			}
 		})
 
