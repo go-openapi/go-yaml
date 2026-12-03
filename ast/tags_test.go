@@ -117,14 +117,18 @@ func TestResolveClassifiesEveryTaggedNode(t *testing.T) {
 		{src: "k: !!binary not base64!\n", tag: token.BinaryTag, verdict: ast.TagValueMismatch, text: "not base64!"},
 		{src: "k: !!timestamp not-a-date\n", tag: token.TimestampTag, verdict: ast.TagValueMismatch, text: "not-a-date"},
 
-		// A tag standing on nothing takes the tag's own default, which is what
-		// parser.newTagDefaultScalarValueNode builds. "!!int" was 0 while
-		// "!!bool" and "!!binary" were errors.
-		{src: "k: !!int\n", tag: token.IntegerTag, empty: true},
-		{src: "k: !!bool\n", tag: token.BooleanTag, empty: true},
+		// A tag standing on nothing stands on the empty scalar (§7.2). "!!str"
+		// and "!!binary" read it; no integer, float, boolean or date is spelled
+		// with no characters, so those four are rejected as "!!int ''" is.
+		{src: "k: !!int\n", tag: token.IntegerTag, verdict: ast.TagValueMismatch, empty: true},
+		{src: "k: !!float\n", tag: token.FloatTag, verdict: ast.TagValueMismatch, empty: true},
+		{src: "k: !!bool\n", tag: token.BooleanTag, verdict: ast.TagValueMismatch, empty: true},
+		{src: "k: !!timestamp\n", tag: token.TimestampTag, verdict: ast.TagValueMismatch, empty: true},
+		{src: "k: !!int ''\n", tag: token.IntegerTag, verdict: ast.TagValueMismatch, empty: true},
+		{src: "k: !!int null\n", tag: token.IntegerTag, verdict: ast.TagValueMismatch, text: "null", empty: true},
 		{src: "k: !!binary\n", tag: token.BinaryTag, empty: true},
-		{src: "k: !!timestamp\n", tag: token.TimestampTag, empty: true},
 		{src: "k: !!str\n", tag: token.StringTag, empty: true},
+		{src: "k: !!null\n", tag: token.NullTag, empty: true},
 
 		// A tag this library has no rule for. §6.9.1 hands a local tag to the
 		// application, so none of these is a failure.

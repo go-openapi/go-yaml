@@ -237,8 +237,13 @@ func newSequenceNode(ctx context, tk *group.TapeToken, isFlow bool) (*ast.Sequen
 	return node, nil
 }
 
-// newTagDefaultScalarValueNode builds the value a tag stands for when nothing
-// follows it: "!!int" alone is 0, "!!str" is the empty string.
+// newTagDefaultScalarValueNode builds the node a tag stands on when nothing
+// follows it: "!!str" alone is the empty string, "!!null" and a tag the core
+// schema does not resolve stand on an implicit null.
+//
+// "!!int", "!!float", "!!bool" and "!!timestamp" stand on the empty string too,
+// as §7.2 reads the empty node. [ast.TagNode.Resolve] rejects it, as it rejects
+// "!!int ”", and the renderer writes "k: !!int" back as it was read.
 //
 // uri is the tag resolved against the document's handles, so "!!int" and
 // "!<tag:yaml.org,2002:int>" build the same node.
@@ -252,30 +257,10 @@ func newTagDefaultScalarValueNode(ctx context, uri string, tag *token.Token) (as
 	)
 	tagged, _ := token.ReservedTagOf(uri)
 	switch tagged {
-	case token.IntegerTag:
-		tk = group.NewSynthetic(token.New("0", "0", pos))
-		n, err := newIntegerNode(ctx, tk)
-		if err != nil {
-			return nil, err
-		}
-		node = n
-	case token.FloatTag:
-		tk = group.NewSynthetic(token.New("0", "0", pos))
-		n, err := newFloatNode(ctx, tk)
-		if err != nil {
-			return nil, err
-		}
-		node = n
-	case token.StringTag, token.BinaryTag, token.TimestampTag:
+	case token.StringTag, token.BinaryTag, token.TimestampTag,
+		token.IntegerTag, token.FloatTag, token.BooleanTag:
 		tk = group.NewSynthetic(token.New("", "", pos))
 		n, err := newStringNode(ctx, tk)
-		if err != nil {
-			return nil, err
-		}
-		node = n
-	case token.BooleanTag:
-		tk = group.NewSynthetic(token.New("false", "false", pos))
-		n, err := newBoolNode(ctx, tk)
 		if err != nil {
 			return nil, err
 		}

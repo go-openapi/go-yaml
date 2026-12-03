@@ -542,7 +542,7 @@ func (d *Decoder) nodeToValue(node ast.Node) (any, error) {
 			}
 
 			return nil, yamlerrors.NewSyntax(
-				fmt.Sprintf("cannot read %q as %s", res.Text, res.Tag), n.Value.GetToken())
+				fmt.Sprintf("cannot read %q as %s", res.Text, res.Tag), tagErrorToken(n))
 		default:
 			// Nothing to do.
 		}
@@ -1733,26 +1733,29 @@ func (d *Decoder) keyToNodeMap(node ast.Node, ignoreMergeKey bool, getKeyOrValue
 	return keyToNodeMap, nil
 }
 
-// tagZero returns the value of a tag standing on no value: the zero value of its
-// type. "k: !!int" is 0 and "k: !!bool" is false, exactly as
-// parser.newTagDefaultScalarValueNode writes them into the tree.
+// tagZero returns the value of a tag standing on no value. "k: !!str" is the
+// empty string and "k: !!binary" no bytes. [ast.TagNode.Resolve] rejects the
+// empty node under "!!int", "!!float", "!!bool" and "!!timestamp", so they
+// never get here.
 func tagZero(tag token.ReservedTagKeyword) (any, error) {
 	switch tag {
-	case token.IntegerTag:
-		return uint64(0), nil
-	case token.FloatTag:
-		return float64(0), nil
-	case token.BooleanTag:
-		return false, nil
 	case token.StringTag:
 		return "", nil
 	case token.BinaryTag:
 		return Base64(""), nil
-	case token.TimestampTag:
-		return time.Time{}, nil
 	default:
 		return nil, nil
 	}
+}
+
+// tagErrorToken returns the token an error about the node under n points at.
+// A tree built by hand can leave n.Value nil, and the error then points at the tag.
+func tagErrorToken(n *ast.TagNode) *token.Token {
+	if n.Value == nil {
+		return n.GetToken()
+	}
+
+	return n.Value.GetToken()
 }
 
 // mergedKeyToNodeMap reads the node named by a "<<", which is a mapping or a sequence
@@ -1829,9 +1832,7 @@ func (d *Decoder) keyToValueNodeMap(node ast.Node, ignoreMergeKey bool) (map[str
 // that the tag applies.
 func (d *Decoder) taggedValue(n *ast.TagNode, res ast.Resolution) (any, error) {
 	if res.Empty {
-		// A tag with nothing after it takes the default of the tag.
-		// The parser function newTagDefaultScalarValueNode builds it, and before, nothing read it:
-		// "k: !!int" was 0 while "k: !!bool" and "k: !!binary" were errors.
+		// "k: !!str" and "k: !!binary" with nothing after the tag.
 		return tagZero(res.Tag)
 	}
 
@@ -1953,10 +1954,8 @@ func (d *Decoder) castToTime(src ast.Node) (time.Time, error) {
 		return t, nil
 	}
 	if v == nil || v == "" {
-		// A "!!timestamp" on an empty node, or on a null. It takes the default
-		// of the tag, the zero time. newTagDefaultScalarValueNode builds the
-		// empty string for a tag with nothing after it.
-		// handNull builds a null when the document ends there.
+		// An untagged empty node or null decoded into a time.Time leaves the zero time.
+		// ast.TagNode.Resolve rejects them under "!!timestamp" before they get here.
 		return time.Time{}, nil
 	}
 	s, ok := v.(string)

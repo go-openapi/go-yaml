@@ -168,9 +168,9 @@ func scalarKeyNameAt(n Node, depth int, alias KeyAlias) (string, token.KeyKind, 
 // schema does not resolve, one naming a kind -- !!seq, !!map -- or one the
 // application declared.
 //
-// The empty node under a tag the schema does not resolve is the exception: "!a : x" names the empty string, as
-// the decoder reads it. Its node is the null the parser builds for an empty node, and naming that node would
-// name the key "null".
+// The empty node is the exception under a tag the schema does not resolve, and under a tag that rejects it read with
+// parser.WithLaxTags: "!a : x" and "!!int : x" name the empty string, as the decoder reads them. Their node is the
+// null the parser builds for an empty node, and naming that node would name the key "null".
 //
 // Three walks reach a tagged key and all three must agree, or one names a key
 // that another does not: [KeyName], [KeyIdentity], and the parser's duplicate
@@ -185,13 +185,14 @@ func TaggedKeyName(n *TagNode) (string, token.KeyKind, bool) {
 	if res.Verdict == TagUnresolved && res.Empty {
 		return "", token.KeyString, true
 	}
+	if res.Verdict == TagValueMismatch && res.Lax && res.Empty {
+		// parser.WithLaxTags reads "? !!int" as the empty string, the text under the tag. Its node is the null the
+		// parser builds, which names "null".
+		return res.Text, token.KeyString, true
+	}
 	if res.Verdict != TagResolved {
 		return "", token.KeyOther, false
 	}
-	if name, kind, named := emptyTaggedKeyName(res); named {
-		return name, kind, true
-	}
-
 	switch res.Tag {
 	case token.StringTag:
 		return res.Text, token.KeyString, true
@@ -255,33 +256,6 @@ func wholeFloatKeyName(text string, schema token.Schema) (string, bool) {
 	}
 
 	return "", false
-}
-
-// emptyTaggedKeyName names a key whose tag stands on no value by the tag's default: "? !!int" is 0, "? !!float" 0.0,
-// "? !!bool" false and "? !!timestamp" the zero time, the values the decoder builds for them.
-//
-// Named by the empty text, the three numbers and the boolean read "", and the timestamp did not parse and fell back to
-// the null under it. ToJSON named "? !!float" "" where the decoder keyed it 0.0, so "? !!float" beside "? 0.0" passed
-// the duplicate check and lost a value in the decoder, and beside "? \"\"" collided in ToJSON alone.
-//
-// It reports false for a tag whose empty text already gives its name: "!!str", "!!null" and "!!binary".
-func emptyTaggedKeyName(res Resolution) (string, token.KeyKind, bool) {
-	if !res.Empty {
-		return "", token.KeyOther, false
-	}
-
-	switch res.Tag {
-	case token.IntegerTag:
-		return "0", token.KeyInt, true
-	case token.FloatTag:
-		return token.KeyNameOfFloat(0, 64), token.KeyFloat, true
-	case token.BooleanTag:
-		return "false", token.KeyBool, true
-	case token.TimestampTag:
-		return time.Time{}.Format(time.RFC3339Nano), token.KeyTimestamp, true
-	default:
-		return "", token.KeyOther, false
-	}
 }
 
 // CanonicalKeyName returns the name two keys are compared by, given the name

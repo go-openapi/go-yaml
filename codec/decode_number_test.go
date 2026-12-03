@@ -438,8 +438,6 @@ func wholeNumberUnderAnIntTagCases() iter.Seq[wholeNumberUnderAnIntTagCase] {
 		{src: "k: !!int 0x10\n", want: uint64(16)},
 		{src: "k: !!int 0o17\n", want: uint64(15)},
 		{src: "k: !!int -5\n", want: int64(-5)},
-		// A tag standing on nothing keeps taking the tag's own default.
-		{src: "k: !!int\n", want: uint64(0)},
 	})
 }
 

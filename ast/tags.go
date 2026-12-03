@@ -81,14 +81,16 @@ type Resolution struct {
 	// since no text stands in for a sequence.
 	Lax bool
 	// Empty reports whether the tag has no text under it: the document left the
-	// node out as in "k: !!int", or wrote an empty scalar. Such a node takes the
-	// tag's own default instead of failing to read.
+	// node out as in "k: !!str", or wrote an empty scalar. "!!str" and
+	// "!!binary" read it as no characters and "!!null" as a null. Under
+	// "!!int", "!!float", "!!bool" and "!!timestamp" Verdict is
+	// TagValueMismatch, as for "!!int ''".
 	//
 	// Both spellings land here because the parser writes the missing node two
 	// ways -- handNull builds a null where the document ends, and
-	// newTagDefaultScalarValueNode builds the tag's default value where it does
-	// not -- and a caller reading a tagged node should not have to tell them
-	// apart.
+	// newTagDefaultScalarValueNode builds an empty scalar or an implicit null
+	// where it does not -- and a caller reading a tagged node should not have
+	// to tell them apart.
 	Empty bool
 }
 
@@ -139,16 +141,20 @@ func (n *TagNode) Resolve() Resolution {
 	}
 	if empty || n.Value == nil || text == "" || (isNull && !readsTheText(tag)) {
 		// The tag stands on no value: the document left the node out, wrote an
-		// empty scalar, or wrote a null. It takes the tag's own default -- 0
-		// for "!!int", false for "!!bool", the zero time for "!!timestamp".
-		// Reading that as a failure would make "k: !!bool" an error where
-		// "k: !!int" is 0.
+		// empty scalar, or wrote a null.
 		//
 		// "!!str" and "!!null" are the exceptions. Every scalar is a string,
 		// including the four characters of a null, so "!!str Null" is "Null"
 		// and not the empty string; and a null under "!!null" is the value the
 		// tag names, not the absence of one.
 		res.Empty = true
+		if !readsTheEmptyNode(tag) {
+			// §7.2 makes the empty node a scalar with no characters, and §10.3.2
+			// turns it into a null only under the non-specific "?" tag. An
+			// explicit tag is never resolved, so nothing gives "k: !!int" a 0:
+			// it is "k: !!int ''", which no integer spells.
+			res.Verdict = TagValueMismatch
+		}
 
 		return res
 	}
@@ -163,10 +169,26 @@ func (n *TagNode) Resolve() Resolution {
 // than taking it as the absence of a value.
 //
 // "!!str Null" is the three-and-one characters and "!!null null" is the null
-// the tag names. Under any other tag a null is no value at all, so
-// "!!timestamp null" is the zero time and not a date that failed to parse.
+// the tag names. Under any other tag a null is no value at all, and
+// [readsTheEmptyNode] decides what the tag makes of it: "!!binary null" is no
+// bytes and "!!timestamp null" is rejected.
 func readsTheText(tag token.ReservedTagKeyword) bool {
 	return tag == token.StringTag || tag == token.NullTag
+}
+
+// readsTheEmptyNode reports whether the tag reads the empty node into a value.
+//
+// "!!str" and "!!binary" read it as no characters, and "!!null" as the null it
+// names. "!!int", "!!float", "!!bool" and "!!timestamp" have no value spelled
+// with no characters, so libfyaml, yaml.v3 and HsYAML reject "k: !!int". A tag
+// the library does not read into a value of its own takes the node as it is.
+func readsTheEmptyNode(tag token.ReservedTagKeyword) bool {
+	switch tag {
+	case token.IntegerTag, token.FloatTag, token.BooleanTag, token.TimestampTag:
+		return false
+	default:
+		return true
+	}
 }
 
 // collectionTag reports whether the tag names a kind, not a scalar type.

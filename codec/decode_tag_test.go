@@ -704,11 +704,12 @@ func TestATagThatCannotConvertIsRefused(t *testing.T) {
 		assert.Containsf(t, err.Error(), want, "%q", src)
 	}
 
-	t.Run("and the tag on nothing takes its own default", func(t *testing.T) {
+	t.Run("and the tag on nothing is refused too", func(t *testing.T) {
 		for _, src := range []string{"a: !!timestamp\nb: 1\n", "a: !!timestamp null\n"} {
 			var v map[string]any
-			require.NoErrorf(t, codec.Unmarshal([]byte(src), &v), "%q", src)
-			assert.Equalf(t, time.Time{}, v["a"], "%q", src)
+			err := codec.Unmarshal([]byte(src), &v)
+			require.Errorf(t, err, "%q", src)
+			assert.Containsf(t, err.Error(), "as !!timestamp", "%q", src)
 		}
 	})
 }
@@ -777,6 +778,9 @@ func laxTagsReadsTheTextTheScalarWasWrittenWithCases() iter.Seq[laxTagsReadsTheT
 		{src: "k: !!int abc\n", want: "abc"},
 		{src: "k: !!null 5\n", want: "5"},
 		{src: "k: !!timestamp not-a-date\n", want: "not-a-date"},
+		// The empty node is a scalar with no characters, so it reads as "".
+		{src: "k: !!bool\n", want: ""},
+		{src: "k: !!int\n", want: ""},
 	})
 }
 
@@ -808,8 +812,8 @@ func laxTagsLeavesEveryOtherAnswerAloneCases() iter.Seq[laxTagsLeavesEveryOtherA
 		// A tag this library has no rule for is read by its kind, option or no.
 		{src: "k: !fred x\n", want: "x"},
 		{src: "k: !Ref x\n", want: "x"},
-		// A tag standing on no value takes the tag's own default.
-		{src: "k: !!bool\n", want: false},
+		// A tag that reads the empty node.
+		{src: "k: !!str\n", want: ""},
 	})
 }
 
@@ -998,22 +1002,91 @@ func TestAnUnresolvedTagOnNothingIsEmpty(t *testing.T) {
 	})
 }
 
-// TestAScalarTagOnAnEmptyKeyNamesTheKeyByItsDefault holds a key whose scalar tag stands on no value: the key is the
-// tag's default, as a value under the same tag is, and every path names it so.
+// TestFixedATypedTagOnTheEmptyNodeIsRefused holds "!!int", "!!float", "!!bool" and "!!timestamp" on the empty node
+// to the error "!!int ”" gives, on every path and in every place a node stands.
 //
-// ast.TaggedKeyName named it by its empty text, so ToJSON wrote "? !!float" as the key "" where the decoder keyed the
-// entry 0.0. "? !!float" beside "? 0.0" then passed the duplicate check and the decoder kept one of the two values,
-// and beside "? \"\"" ToJSON alone refused it for two keys of one name.
-func TestAScalarTagOnAnEmptyKeyNamesTheKeyByItsDefault(t *testing.T) {
+// §7.2 makes the empty node a plain scalar with no characters, and §10.3.2 resolves it to null only for a node with
+// no tag. An explicit tag is never resolved, and no integer, float, boolean or date is spelled with no characters.
+// The library gave 0, 0, false and 0001-01-01T00:00:00Z, where libfyaml, yaml.v3 and HsYAML reject all four.
+func TestFixedATypedTagOnTheEmptyNodeIsRefused(t *testing.T) {
+	for _, tag := range []string{"!!int", "!!float", "!!bool", "!!timestamp"} {
+		t.Run(tag, func(t *testing.T) {
+			for _, source := range []string{
+				"k: " + tag + "\nz: 1\n",
+				"k: " + tag + "\n",
+				"- " + tag + "\n- 1\n",
+				"{k: " + tag + ", z: 1}\n",
+				"[" + tag + "]\n",
+				"--- " + tag + "\n",
+				"? " + tag + "\n: v\n",
+				"k: &a " + tag + "\nb: *a\n",
+				"k: " + tag + " ''\n",
+				"k: " + tag + " null\n",
+			} {
+				want := "as " + tag
+
+				var decoded any
+				err := codec.Unmarshal([]byte(source), &decoded)
+				require.Errorf(t, err, "%q", source)
+				assert.Containsf(t, err.Error(), want, "%q", source)
+
+				var tree any
+				err = codec.Unmarshal([]byte(source), &tree, treeOnly())
+				require.Errorf(t, err, "%q through the tree", source)
+				assert.Containsf(t, err.Error(), want, "%q through the tree", source)
+
+				_, err = codec.ToJSON([]byte(source))
+				require.Errorf(t, err, "%q", source)
+				assert.Containsf(t, err.Error(), want, "%q", source)
+			}
+
+			var fields struct {
+				K any `yaml:"k"`
+			}
+			require.Error(t, codec.Unmarshal([]byte("k: "+tag+"\n"), &fields))
+		})
+	}
+
+	t.Run("the tag renders back as it was read", func(t *testing.T) {
+		for _, source := range []string{"k: !!int\nz: 1\n", "{k: !!bool, z: 1}\n", "- !!float\n- 1\n", "? !!int\n: v\n"} {
+			f, err := parser.ParseBytes([]byte(source))
+			require.NoErrorf(t, err, "%q", source)
+			assert.Equal(t, source, f.String())
+		}
+	})
+
+	t.Run("WithLaxTags reads the empty string, as a value and as a key", func(t *testing.T) {
+		for source, want := range map[string]any{
+			"k: !!int\nz: 1\n": map[string]any{"k": "", "z": uint64(1)},
+			"? !!float\n: v\n": map[string]any{"": "v"},
+		} {
+			lax := codec.WithParserOptions(parser.WithLaxTags())
+
+			var decoded any
+			require.NoErrorf(t, codec.Unmarshal([]byte(source), &decoded, lax), "%q", source)
+			assert.Equalf(t, want, decoded, "%q", source)
+
+			var tree any
+			require.NoErrorf(t, codec.Unmarshal([]byte(source), &tree, lax, treeOnly()), "%q", source)
+			assert.Equalf(t, want, tree, "%q through the tree", source)
+
+			converted, err := codec.ToJSON([]byte(source), parser.WithLaxTags())
+			require.NoErrorf(t, err, "%q", source)
+			wantJSON, err := json.Marshal(want)
+			require.NoError(t, err)
+			assert.JSONEqf(t, string(wantJSON), string(converted), "%q", source)
+		}
+	})
+}
+
+// TestAStringOrNullTagOnAnEmptyKeyNamesTheKey holds the two tags that read the empty node as a key: "? !!str" is the
+// empty string and "? !!null" the null, on every path.
+func TestAStringOrNullTagOnAnEmptyKeyNamesTheKey(t *testing.T) {
 	for _, test := range []struct {
 		tag  string
 		key  any
 		json string
 	}{
-		{tag: "!!int", key: uint64(0), json: `{"0":"x"}`},
-		{tag: "!!float", key: float64(0), json: `{"0.0":"x"}`},
-		{tag: "!!bool", key: false, json: `{"false":"x"}`},
-		{tag: "!!timestamp", key: time.Time{}, json: `{"0001-01-01T00:00:00Z":"x"}`},
 		{tag: "!!str", key: "", json: `{"":"x"}`},
 		{tag: "!!null", key: nil, json: `{"null":"x"}`},
 	} {
@@ -1032,21 +1105,6 @@ func TestAScalarTagOnAnEmptyKeyNamesTheKeyByItsDefault(t *testing.T) {
 			assert.JSONEq(t, test.json, string(converted))
 		})
 	}
-
-	t.Run("the default meets the same key written out", func(t *testing.T) {
-		for _, source := range []string{"? !!float\n: x\n? 0.0\n: y\n", "? !!int\n: x\n? 0\n: y\n", "? !!bool\n: x\n? false\n: y\n"} {
-			var decoded any
-			err := codec.Unmarshal([]byte(source), &decoded)
-			require.Errorf(t, err, "%q", source)
-			assert.Contains(t, err.Error(), "already defined")
-		}
-	})
-
-	t.Run("the default does not meet the empty string", func(t *testing.T) {
-		converted, err := codec.ToJSON([]byte("? !!float\n: x\n? \"\"\n: y\n"))
-		require.NoError(t, err)
-		assert.JSONEq(t, `{"0.0":"x","":"y"}`, string(converted))
-	})
 }
 
 // TestTagResolvesToItsURI records that a tag is read by the URI it names and

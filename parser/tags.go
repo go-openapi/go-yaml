@@ -396,7 +396,7 @@ func (p *Parser) parseUnresolvedTagValue(
 	if endsValue(tk) {
 		// A tag the core schema does not resolve (the non-specific "!", or a local tag),
 		// followed by punctuation that closes the enclosing collection, stands on the empty node: "[!]", "{a: !}".
-		// The resolved tags above do the same, with the empty node taking the tag's default instead of null.
+		// The resolved tags above do the same, and newTagDefaultScalarValueNode builds the node each one stands on.
 		return newTagDefaultScalarValueNode(ctx, uri, tagRawTk)
 	}
 	if p.descent.opensNextEntry(tk, int(tagRawTk.Position.Line)) {

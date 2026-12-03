@@ -4,6 +4,7 @@
 package parser_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/go-openapi/testify/v2/assert"
@@ -212,7 +213,8 @@ func TestParseTagOnTheEmptyNodeInAFlowCollection(t *testing.T) {
 //
 // An empty node is a plain scalar with no characters (7.2), and only the core schema resolves it to null, for a node
 // with no tag. "!" makes a scalar a string (6.9.1, 10.1.2), a local tag leaves its scalar the text it holds, and
-// "!!str" names the string: all three give the empty string. "!!int" gives its own default.
+// "!!str" names the string: all three give the empty string. No integer is spelled with no characters, so "!!int"
+// rejects it.
 func TestDecodeTagOnTheEmptyNodeInAFlowCollection(t *testing.T) {
 	tests := map[string]struct {
 		source string
@@ -223,7 +225,6 @@ func TestDecodeTagOnTheEmptyNodeInAFlowCollection(t *testing.T) {
 		"a local tag":          {source: "[!str]\n", want: []any{""}},
 		"a verbatim tag":       {source: "[!<tag:example.com,2000:x>]\n", want: []any{""}},
 		"the string tag":       {source: "[!!str]\n", want: []any{""}},
-		"the integer tag":      {source: "[!!int]\n", want: []any{uint64(0)}},
 		"mixed with entries":   {source: "[a, !, b]\n", want: []any{"a", "", "b"}},
 	}
 
@@ -234,6 +235,13 @@ func TestDecodeTagOnTheEmptyNodeInAFlowCollection(t *testing.T) {
 			assert.Equal(t, test.want, got)
 		})
 	}
+
+	t.Run("the integer tag", func(t *testing.T) {
+		var got any
+		err := yaml.Unmarshal([]byte("[!!int]\n"), &got)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), `cannot read "" as !!int`)
+	})
 }
 
 // TestParseRefusesATagTheGrammarRefuses covers the tag shapes YAML 1.2 has no production for.
@@ -487,7 +495,7 @@ func TestParseReadsAScalarUnderATagThatResolvesToNothing(t *testing.T) {
 // TestParseReadsAnAnchorNamingNothingInAFlowCollection covers an anchor with nothing after it,
 // under a tag naming a scalar type, inside a flow collection.
 //
-// The anchor names the empty node, which takes the tag's own default, and the flow collection carries on.
+// The anchor names the empty node, and the flow collection carries on.
 // The test catches a parse that reads the "}" or the "," behind the anchor as part of its value,
 // and then rejects "{a: !!str &x}" for a missing '}'.
 //
@@ -516,15 +524,22 @@ func TestParseReadsAnAnchorNamingNothingInAFlowCollection(t *testing.T) {
 			assert.Equal(t, source, f.String())
 
 			var got any
-			require.NoError(t, yaml.Unmarshal([]byte(source), &got))
+			err = yaml.Unmarshal([]byte(source), &got)
+			if strings.Contains(source, "!!int") || strings.Contains(source, "!!bool") {
+				// The parse is the subject here. No integer or boolean is spelled with no characters.
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), "cannot read")
+
+				return
+			}
+			require.NoError(t, err)
 		})
 	}
 
-	t.Run("the anchor names the tag's own default, and an alias reads it", func(t *testing.T) {
+	t.Run("the anchor names the empty node, and an alias reads it", func(t *testing.T) {
 		for source, want := range map[string]any{
 			"{a: !!str &x, b: *x}\n":  map[string]any{"a": "", "b": ""},
-			"{a: !!int &x, b: *x}\n":  map[string]any{"a": uint64(0), "b": uint64(0)},
-			"{a: !!bool &x, b: *x}\n": map[string]any{"a": false, "b": false},
+			"{a: !!null &x, b: *x}\n": map[string]any{"a": nil, "b": nil},
 			"[!!str &x, *x]\n":        []any{"", ""},
 		} {
 			var got any

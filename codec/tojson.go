@@ -215,7 +215,7 @@ func (w *tagReader) taggedValue(t *ast.TagNode, key bool) (JSONToken, bool) {
 		}
 
 		w.fail(yamlerrors.NewSyntax(
-			fmt.Sprintf("cannot read %q as %s", res.Text, res.Tag), t.Value.GetToken()))
+			fmt.Sprintf("cannot read %q as %s", res.Text, res.Tag), tagErrorToken(t)))
 
 		return JSONToken{}, false
 	default:
@@ -223,7 +223,7 @@ func (w *tagReader) taggedValue(t *ast.TagNode, key bool) (JSONToken, bool) {
 	}
 
 	if res.Empty {
-		// The tag has no value under it and takes its type's default. The
+		// "!!str", "!!binary" and "!!null" with no value under them. The
 		// decoder gives the same value for the same document.
 		return tagZeroToken(res.Tag), true
 	}
@@ -257,9 +257,7 @@ func (w *tagReader) taggedValue(t *ast.TagNode, key bool) (JSONToken, bool) {
 		// it, a date with no time at all and a zone as short as "-5". RFC 3339
 		// spells none of these, so writing the text converted one instant
 		// written two ways into two strings. The value converter writes the
-		// time.Time built by the decoder, in RFC 3339, and tagZeroToken already
-		// writes RFC 3339 for a "!!timestamp" with no value. Writing the text
-		// was therefore the one inconsistency inside this library.
+		// time.Time built by the decoder, in RFC 3339.
 		//
 		// Resolve has read the timestamp already, so this cannot fail.
 		stamp, _ := token.ParseTimestamp(res.Text)
@@ -272,25 +270,16 @@ func (w *tagReader) taggedValue(t *ast.TagNode, key bool) (JSONToken, bool) {
 	}
 }
 
-// tagZeroToken returns the JSON token for a tag with no value under it. It gives
-// the zero value of the tag's type, written as the decoder writes its zero.
+// tagZeroToken returns the JSON token for a tag with no value under it, as
+// [tagZero] returns the decoder's value.
 func tagZeroToken(tag token.ReservedTagKeyword) JSONToken {
 	switch tag {
-	case token.IntegerTag:
-		return numberToken("0")
-	case token.FloatTag:
-		return numberToken("0.0")
-	case token.BooleanTag:
-		return JSONToken{Kind: JSONBool}
 	case token.StringTag:
 		return JSONToken{Kind: JSONString}
 	case token.BinaryTag:
 		// "!!binary" with nothing after it gives the empty byte string. Its
 		// base64 spelling has no characters at all.
 		return JSONToken{Kind: JSONString}
-	case token.TimestampTag:
-		// The zero time, as encoding/json writes a time.Time.
-		return JSONToken{Kind: JSONString, Value: time.Time{}.Format(time.RFC3339Nano)}
 	default:
 		return JSONToken{Kind: JSONNull}
 	}

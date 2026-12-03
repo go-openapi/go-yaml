@@ -1010,7 +1010,7 @@ func (b *valueBuilder) taggedWalkValue(n *ast.TagNode, value any) (any, error) {
 		}
 
 		return nil, yamlerrors.NewSyntax(
-			fmt.Sprintf("cannot read %q as %s", res.Text, res.Tag), n.Value.GetToken())
+			fmt.Sprintf("cannot read %q as %s", res.Text, res.Tag), tagErrorToken(n))
 	default:
 		// nothing to do
 	}
