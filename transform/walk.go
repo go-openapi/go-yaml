@@ -8,6 +8,7 @@ import (
 	"io"
 
 	"github.com/go-openapi/go-yaml/ast"
+	"github.com/go-openapi/go-yaml/internal/parserpool"
 	"github.com/go-openapi/go-yaml/parser"
 	"github.com/go-openapi/go-yaml/token"
 )
@@ -100,15 +101,22 @@ func Walk(w io.Writer, src []byte, t Transformer, opts ...Option) error {
 		// named by its own token.
 		parse = append(parse, parser.WithNodePaths())
 	}
-	if _, err := parser.New(parse...).Walk(src, wk); err != nil {
+	// The parser comes from a pool, and goes back when the walk returns no error. A piece hands the transform
+	// slices of src and tokens the walker copied, and its node only for the call.
+	p := parserpool.Take(parse...)
+	if _, err := p.Walk(src, wk); err != nil {
 		return err
 	}
 	wk.parsed = true
 	if wk.err != nil {
 		return wk.err
 	}
+	if err := wk.finish(); err != nil {
+		return err
+	}
+	parserpool.Put(p, src)
 
-	return wk.finish()
+	return nil
 }
 
 // label holds the node the parse opened at one offset, and the role that

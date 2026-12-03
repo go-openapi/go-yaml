@@ -80,3 +80,14 @@ func sizeName(n int) string {
 		return "10kkeys"
 	}
 }
+
+// BenchmarkSmallDocument walks a document of two lines, where building the parser costs more than the parse.
+func BenchmarkSmallDocument(b *testing.B) {
+	src := []byte("a: 1\nb: [x, y]\n")
+	b.ReportAllocs()
+	for b.Loop() {
+		if err := transform.Walk(io.Discard, src, transform.Func(transform.Copy)); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
