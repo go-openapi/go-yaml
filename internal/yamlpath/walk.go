@@ -7,6 +7,7 @@ import (
 	"reflect"
 
 	"github.com/go-openapi/go-yaml/ast"
+	"github.com/go-openapi/go-yaml/internal/parserpool"
 	"github.com/go-openapi/go-yaml/parser"
 	"github.com/go-openapi/go-yaml/token"
 )
@@ -17,15 +18,19 @@ import (
 // and a match is kept whole with [parser.ErrKeepNode] and cloned. The walk holds src and the path step of every node
 // it reads before the match.
 func (p *Path) readByWalking(src []byte) (ast.Node, error) {
-	w := &pathWalker{steps: p.steps()}
+	w := &pathWalker{steps: p.steps(), copyPaths: parserpool.Keeps(src)}
 	// The walk records no path by default, and cloneWithPaths copies the match's paths onto its clone, so that
 	// the node returned carries the paths FilterFile's does.
-	if _, err := parser.New(parser.WithNodePaths()).Walk(src, w); err != nil {
+	//
+	// The parser comes from a pool, and goes back once the match is cloned and the call returns no error.
+	parse := parserpool.Take(parser.WithNodePaths())
+	if _, err := parse.Walk(src, w); err != nil {
 		return nil, err
 	}
 	if w.found == nil {
 		return nil, p.errNotFound()
 	}
+	parserpool.Put(parse, src)
 
 	return w.found, nil
 }
@@ -122,6 +127,8 @@ type pathWalker struct {
 	steps  []pathNode
 	frames []walkFrame
 	found  ast.Node
+	// copyPaths records that the parser goes back to its pool, so a match takes copies of its paths.
+	copyPaths bool
 }
 
 func (w *pathWalker) Enter(node ast.Node, at parser.Cursor) error {
@@ -164,7 +171,7 @@ func (w *pathWalker) Leave(node ast.Node, _ parser.Closing) error {
 
 	switch top.kind {
 	case frameKeep:
-		kept := cloneWithPaths(node)
+		kept := cloneWithPaths(node, w.copyPaths)
 		if top.rec != nil {
 			top.rec.values = append(top.rec.values, kept)
 			below, err := top.rec.step.filterNode(kept)
@@ -190,7 +197,7 @@ func (w *pathWalker) Leave(node ast.Node, _ parser.Closing) error {
 
 		return nil
 	case frameAll:
-		out, _ := cloneWithPaths(node).(*ast.SequenceNode)
+		out, _ := cloneWithPaths(node, w.copyPaths).(*ast.SequenceNode)
 		out.Values = top.results
 
 		return w.deliver(out)
@@ -353,7 +360,12 @@ func (r *recursiveMatch) answer() ast.Node {
 // Clone drops the path, since a copy is usually put somewhere else. The tree filter returns the parsed node
 // itself, path and all, so the walk's copy carries the paths too. The copy has the original's shape, so
 // [ast.Walk] reaches its nodes in the same order.
-func cloneWithPaths(node ast.Node) ast.Node {
+//
+// The original's path steps live in the parser's slabs, which the next parse refills once the parser goes back to
+// its pool. Under copyPaths each path is copied as a whole path, written out with [ast.PathNode.Literal]. The copy
+// costs a string per node: on golang_source, "$.tree" took 2.2 times as long. So only a parser the pool keeps,
+// which read a small source, pays for it.
+func cloneWithPaths(node ast.Node, copyPaths bool) ast.Node {
 	cloned := ast.Clone(node)
 
 	var paths []*ast.PathNode
@@ -361,9 +373,18 @@ func cloneWithPaths(node ast.Node) ast.Node {
 		paths = append(paths, n.GetPathNode())
 	}), node)
 
+	var copies []ast.PathNode
+	if copyPaths {
+		copies = make([]ast.PathNode, len(paths))
+	}
 	next := 0
 	ast.Walk(nodeLister(func(n ast.Node) {
-		if next < len(paths) {
+		switch {
+		case next >= len(paths) || paths[next] == nil:
+		case copyPaths:
+			copies[next].Literal(paths[next].String())
+			n.SetPathNode(&copies[next])
+		default:
 			n.SetPathNode(paths[next])
 		}
 		next++
