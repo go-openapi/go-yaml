@@ -122,28 +122,43 @@ type Decoder struct {
 	// docSchema records the resolution schema the document being decoded was read under.
 	// See unmarshalableDocument.
 	docSchema token.Schema
+
+	// walkParser is the parser the stream walks with. ResetWithReader keeps it for the next stream, unless failed
+	// records that a Decode returned an error: the error points at a token in the parser's arena, which the next
+	// stream would overwrite.
+	walkParser *parser.Parser
+	failed     bool
 }
 
 // NewDecoder returns a decoder that reads the stream from r, with the given options.
 func NewDecoder(r io.Reader, opts ...DecodeOption) *Decoder {
-	return &Decoder{
-		reader:                 r,
-		anchorNodeMap:          map[string]ast.Node{},
-		referenceAnchorNodeMap: map[string]ast.Node{},
-		anchorValueMap:         map[string]reflect.Value{},
-		openAnchors:            map[string]int{},
-		customUnmarshalerMap:   map[reflect.Type]func(any, []byte) error{},
-		opts:                   opts,
-		referenceReaders:       []io.Reader{},
-		referenceFiles:         []string{},
-		referenceDirs:          []string{},
-		isRecursiveDir:         false,
-		isResolvedReference:    false,
-		disallowUnknownField:   false,
-		allowDuplicateMapKey:   false,
-		useOrderedMap:          false,
-		useStringKeys:          false,
+	d := &Decoder{}
+	d.init(r, opts)
+
+	return d
+}
+
+// ResetWithReader makes d a decoder of the stream from r, with the given options, as [NewDecoder] makes one.
+//
+// The options given to NewDecoder or to an earlier reset are dropped, so pass every option the next stream needs.
+// d keeps the parser it walked the last stream with, so a decoder reused for many small streams does not build one
+// for each. It drops the parser instead if a Decode returned an error other than io.EOF, because that error
+// points into the parser's memory.
+//
+// Values decoded before the reset stay valid. Do not call ResetWithReader while another goroutine uses d.
+func (d *Decoder) ResetWithReader(r io.Reader, opts ...DecodeOption) {
+	if d.stream != nil {
+		d.stream.close()
 	}
+	walkParser := d.walkParser
+	if d.failed {
+		walkParser = nil
+	}
+	// The arena's chunk holds the text of strings already returned, and its free tail is reused as it stands.
+	strs := d.strs
+
+	d.init(r, opts)
+	d.walkParser, d.strs = walkParser, strs
 }
 
 const (
@@ -166,6 +181,65 @@ const (
 //
 // See [Unmarshal] for how a document maps to a Go value.
 func (d *Decoder) Decode(v any) error {
+	// failed stays set if decodeNext panics, so ResetWithReader drops a parser left mid-walk.
+	failed := d.failed
+	d.failed = true
+	err := d.decodeNext(v)
+	d.failed = failed || (err != nil && !errors.Is(err, io.EOF))
+
+	return err
+}
+
+// DecodeFromNode decodes node into the value v points to, with the decoder's options. It reads nothing from the stream.
+func (d *Decoder) DecodeFromNode(node ast.Node, v any) error {
+	rv := reflect.ValueOf(v)
+	if !codecutils.IsPointer(rv) {
+		return yamlerrors.ErrDecodeRequiredPointerType
+	}
+	if !d.isInitialized() {
+		// The caller passes a tree, so this never takes the walking path.
+		if err := d.decodeInit(reflect.Value{}); err != nil {
+			return err
+		}
+	}
+	// A node has no source of its own, and decodeInit budgeted the source of the reader.
+	// Each call budgets its node and starts its count afresh.
+	d.built, d.budget = 0, codecutils.AliasBudget(astutils.CountNodes(node))
+	d.expanding, d.expanded = nil, nil
+	// Resolve references to the anchors of the same file.
+	if _, err := d.nodeToValue(node); err != nil {
+		return err
+	}
+	if err := d.decodeValue(rv.Elem(), node); err != nil {
+		return err
+	}
+	return nil
+}
+
+// init makes d a new decoder of the stream from r.
+func (d *Decoder) init(r io.Reader, opts []DecodeOption) {
+	*d = Decoder{
+		reader:                 r,
+		anchorNodeMap:          map[string]ast.Node{},
+		referenceAnchorNodeMap: map[string]ast.Node{},
+		anchorValueMap:         map[string]reflect.Value{},
+		openAnchors:            map[string]int{},
+		customUnmarshalerMap:   map[reflect.Type]func(any, []byte) error{},
+		opts:                   opts,
+		referenceReaders:       []io.Reader{},
+		referenceFiles:         []string{},
+		referenceDirs:          []string{},
+		isRecursiveDir:         false,
+		isResolvedReference:    false,
+		disallowUnknownField:   false,
+		allowDuplicateMapKey:   false,
+		useOrderedMap:          false,
+		useStringKeys:          false,
+	}
+}
+
+// decodeNext reads the next document of the stream into the value v points to. Decode records whether it failed.
+func (d *Decoder) decodeNext(v any) error {
 	rv := reflect.ValueOf(v)
 	if !codecutils.IsPointer(rv) {
 		return yamlerrors.ErrDecodeRequiredPointerType
@@ -194,32 +268,6 @@ func (d *Decoder) Decode(v any) error {
 		return yamlerrors.WithSource(d.pendingErr, d.source)
 	}
 
-	return nil
-}
-
-// DecodeFromNode decodes node into the value v points to, with the decoder's options. It reads nothing from the stream.
-func (d *Decoder) DecodeFromNode(node ast.Node, v any) error {
-	rv := reflect.ValueOf(v)
-	if !codecutils.IsPointer(rv) {
-		return yamlerrors.ErrDecodeRequiredPointerType
-	}
-	if !d.isInitialized() {
-		// The caller passes a tree, so this never takes the walking path.
-		if err := d.decodeInit(reflect.Value{}); err != nil {
-			return err
-		}
-	}
-	// A node has no source of its own, and decodeInit budgeted the source of the reader.
-	// Each call budgets its node and starts its count afresh.
-	d.built, d.budget = 0, codecutils.AliasBudget(astutils.CountNodes(node))
-	d.expanding, d.expanded = nil, nil
-	// Resolve references to the anchors of the same file.
-	if _, err := d.nodeToValue(node); err != nil {
-		return err
-	}
-	if err := d.decodeValue(rv.Elem(), node); err != nil {
-		return err
-	}
 	return nil
 }
 
@@ -3580,7 +3628,7 @@ func (d *Decoder) decodeWalking(v reflect.Value) (bool, error) {
 		}
 	}
 
-	w.stop()
+	w.close()
 	d.stream = nil
 	d.streamIndex = w.st.delivered
 

@@ -33,6 +33,15 @@ type walkStream struct {
 	next func() (struct{}, bool)
 	stop func()
 	st   *walkState
+	// cleanup stops the walk once the Decoder is collected. close cancels it, so a Decoder reset many times
+	// does not hold one cleanup, and the stream it names, for each stream it read.
+	cleanup runtime.Cleanup
+}
+
+// close stops the walk and cancels the cleanup registered for it.
+func (w *walkStream) close() {
+	w.stop()
+	w.cleanup.Stop()
 }
 
 // walkState holds the state shared by the paused walk and the Decoder that
@@ -82,9 +91,16 @@ type walkState struct {
 }
 
 // newWalkStream returns a walk over src that pauses after each document.
+//
+// The stream holds its parser while the decoder reads it. The parser is the decoder's own: the first stream builds
+// it, and a stream after [Decoder.ResetWithReader] resets it.
 func newWalkStream(d *Decoder, src []byte) *walkStream {
-	// The stream holds its parser for the decoder's life, so it builds its own.
-	st := newWalkState(d, src, parser.New(walkOptions(d)...))
+	if d.walkParser == nil {
+		d.walkParser = parser.New(walkOptions(d)...)
+	} else {
+		d.walkParser.ResetWithOptions(walkOptions(d)...)
+	}
+	st := newWalkState(d, src, d.walkParser)
 	seq := func(yield func(struct{}) bool) {
 		st.yield = yield
 		st.walk(src)
@@ -92,7 +108,7 @@ func newWalkStream(d *Decoder, src []byte) *walkStream {
 
 	next, stop := iter.Pull(seq)
 	w := &walkStream{next: next, stop: stop, st: st}
-	runtime.AddCleanup(d, func(stop func()) { stop() }, stop)
+	w.cleanup = runtime.AddCleanup(d, func(stop func()) { stop() }, stop)
 
 	return w
 }

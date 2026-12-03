@@ -449,3 +449,22 @@ func walkAndOrderedMapPaths(opts ...DecodeOption) iter.Seq[decodePath] {
 func treeOnly() DecodeOption {
 	return CustomUnmarshaler[chan int](func(*chan int, []byte) error { return nil })
 }
+
+// TestResetWithReaderKeepsTheWalkParser holds ResetWithReader to the parser it keeps: the last stream's after a
+// clean read, and none after a Decode returned an error.
+func TestResetWithReaderKeepsTheWalkParser(t *testing.T) {
+	d := NewDecoder(strings.NewReader("a: 1\n"))
+	var v any
+	require.NoError(t, d.Decode(&v))
+	walked := d.walkParser
+	require.NotNil(t, walked)
+
+	d.ResetWithReader(strings.NewReader("b: 2\n"))
+	require.NoError(t, d.Decode(&v))
+	assert.Same(t, walked, d.walkParser)
+
+	d.ResetWithReader(strings.NewReader("c: !!int x\n"))
+	require.Error(t, d.Decode(&v))
+	d.ResetWithReader(strings.NewReader("d: 4\n"))
+	assert.Nil(t, d.walkParser)
+}
