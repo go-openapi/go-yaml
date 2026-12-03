@@ -31,7 +31,7 @@ func TestTokenShape(t *testing.T) {
 		for _, tk := range toks {
 			byType[tk.Type]++
 			scalarBytes += len(tk.Value)
-			originBytes += int(tk.EndOffset() - tk.Position.Offset())
+			originBytes += tk.EndOffset() - tk.Position.Offset()
 		}
 
 		types := make([]token.Type, 0, len(byType))

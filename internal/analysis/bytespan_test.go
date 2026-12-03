@@ -27,7 +27,7 @@ func TestBytesByTokenType(t *testing.T) {
 		count := map[token.Type]int{}
 		total := 0
 		for _, tk := range toks {
-			n := int(tk.EndOffset() - tk.Position.Offset())
+			n := tk.EndOffset() - tk.Position.Offset()
 			span[tk.Type] += n
 			count[tk.Type]++
 			total += n
