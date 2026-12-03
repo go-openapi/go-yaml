@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"runtime/debug"
 	"runtime/metrics"
+	"slices"
 	"testing"
 	"time"
 )
@@ -19,11 +20,14 @@ import (
 // almost continuously makes that a fair reading of the peak. Slow on purpose.
 // peakLiveMax is the largest peak seen over several runs of the same work.
 //
-// The largest and not the average, because peakLive can only miss the peak, not
-// invent one: /gc/heap/live:bytes moves when a cycle ends, so a run reports the
-// largest live figure a collection happened to catch. One run reports where the
-// collections fell. Taking the largest of several converges on where the peak
-// actually was.
+// /gc/heap/live:bytes moves when a cycle ends, so a run reports the largest live
+// figure a collection happened to catch, and taking the largest of several runs
+// stops a run that missed the peak from setting the figure. A run can also read
+// high: a collection counts what is allocated during its mark as live, so a cycle
+// that ends while the work allocates fast counts garbage. On citm_catalog's typed
+// decode, 40 single runs read 1.18x to 1.24x the decoded value with one at 1.39x,
+// and the largest of five read up to 2.1x. Use peakLiveMedian to hold a figure to
+// a cap.
 //
 // Read one run and it lies by tens of percent in either direction. A 24% saving
 // from sizing the node arena small was read off single runs and turned out,
@@ -35,6 +39,18 @@ func peakLiveMax(runs int, work func()) uint64 {
 	}
 
 	return most
+}
+
+// peakLiveMedian is the median peak over several runs of the same work. One run
+// that missed the peak or counted garbage moves it no further than its neighbour.
+func peakLiveMedian(runs int, work func()) uint64 {
+	peaks := make([]uint64, runs)
+	for i := range runs {
+		peaks[i] = peakLive(work)
+	}
+	slices.Sort(peaks)
+
+	return peaks[runs/2]
 }
 
 // peakLiveRuns is how many runs a reported peak is taken over. Five holds the
