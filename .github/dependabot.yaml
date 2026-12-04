@@ -52,3 +52,34 @@ updates:
           - "github.com/go-openapi/*"
           - "github.com/stretchr/testify"
           - "golang.org/*"
+
+  - package-ecosystem: "npm"
+    # The playground app, the only npm package in this repo. Three groups:
+    #
+    # 1. development-dependencies (vite, vitest, svelte, ...) are auto-merged: the shared
+    #    auto-merge workflow matches this group name. update-doc.yml runs svelte-check,
+    #    vitest and a production build on them.
+    # 2. playground-dependencies (codemirror, the WASI shim) ship in the app. Only a look at
+    #    the page checks them, so they need a manual merge.
+    # 3. typescript needs a manual merge too: svelte-check accepts only some compiler
+    #    majors, and a major it does not accept makes npm ci fail to resolve.
+    directory: "/hack/doc-site/playground"
+    schedule:
+      interval: "weekly"
+      day: "friday"
+    open-pull-requests-limit: 3
+    # Bump the lock file within the ranges in package.json, never the ranges themselves.
+    # A fix above a declared range needs a hand edit of package.json.
+    versioning-strategy: "lockfile-only"
+    groups:
+      development-dependencies:
+        dependency-type: "development"
+        exclude-patterns:
+          - "typescript"
+
+      playground-dependencies:
+        dependency-type: "production"
+
+      compiler-dependencies:
+        patterns:
+          - "typescript"
