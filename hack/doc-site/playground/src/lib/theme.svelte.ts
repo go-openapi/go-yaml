@@ -26,7 +26,51 @@ function systemPrefersDark(): boolean {
   return typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches;
 }
 
-export function createTheme() {
+/** A page that hosts the app and sets its own light or dark mode. */
+export type Site = {
+  /** read returns the page's mode, or null on a page with none. */
+  read(): Theme | null;
+  /** watch calls changed each time the page may have switched mode. */
+  watch(changed: () => void): void;
+};
+
+// The doc site's Relearn theme sets --BROWSER-theme to "dark" or "light" in each variant, and its
+// variant switcher changes data-r-theme-variant on <html>. The app takes that mode and nothing else
+// from the site: no colours, no fonts.
+export const relearn: Site = {
+  read() {
+    if (typeof document === 'undefined') {
+      return null;
+    }
+    const mode = getComputedStyle(document.documentElement).getPropertyValue('--BROWSER-theme').trim();
+
+    return mode === 'dark' || mode === 'light' ? mode : null;
+  },
+  watch(changed) {
+    if (typeof MutationObserver === 'undefined') {
+      return;
+    }
+    new MutationObserver(changed).observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-r-theme-variant'],
+    });
+  },
+};
+
+/**
+ * createTheme returns the app's theme. On a page that sets its own mode, such as the doc site, the
+ * theme follows the page and the reader cannot change it: followsSite is true. Elsewhere the reader
+ * picks light, dark or auto, and the choice is saved in localStorage.
+ */
+export function createTheme(site: Site = relearn) {
+  let siteMode = $state<Theme | null>(site.read());
+  const followsSite = siteMode !== null;
+  if (followsSite) {
+    site.watch(() => {
+      siteMode = site.read() ?? siteMode;
+    });
+  }
+
   let choice = $state<ThemeChoice>(stored());
   let systemDark = $state(systemPrefersDark());
 
@@ -42,8 +86,15 @@ export function createTheme() {
       return choice;
     },
 
+    get followsSite() {
+      return followsSite;
+    },
+
     // resolved is what goes on data-theme: never "auto", because the stylesheet has no such theme.
     get resolved(): Theme {
+      if (siteMode !== null) {
+        return siteMode;
+      }
       if (choice === 'auto') {
         return systemDark ? 'dark' : 'light';
       }

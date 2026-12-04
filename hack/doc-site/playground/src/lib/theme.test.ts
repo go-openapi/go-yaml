@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { createTheme } from './theme.svelte';
+import { createTheme, type Site, type Theme } from './theme.svelte';
 
 // The store reads matchMedia and localStorage at construction, so each test states the world it
 // wants before building one.
@@ -77,5 +77,56 @@ describe('createTheme', () => {
     expect(theme.choice).toBe('auto');
     expect(() => theme.set('dark')).not.toThrow();
     expect(theme.resolved).toBe('dark');
+  });
+});
+
+// A page with a mode of its own, which the test switches by hand.
+function site(mode: Theme | null) {
+  let changed = () => {};
+  const page: Site & { mode: Theme | null; switchTo(next: Theme): void } = {
+    mode,
+    read: () => page.mode,
+    watch: (fn) => { changed = fn; },
+    switchTo(next) {
+      page.mode = next;
+      changed();
+    },
+  };
+
+  return page;
+}
+
+describe('createTheme on a page with its own mode', () => {
+  beforeEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("takes the page's mode over the system and a saved choice", () => {
+    world({ dark: false, saved: 'light' });
+    const theme = createTheme(site('dark'));
+
+    expect(theme.followsSite).toBe(true);
+    expect(theme.resolved).toBe('dark');
+  });
+
+  it('follows the page when it switches mode', () => {
+    world();
+    const page = site('light');
+    const theme = createTheme(page);
+
+    page.switchTo('dark');
+    expect(theme.resolved).toBe('dark');
+    page.switchTo('light');
+    expect(theme.resolved).toBe('light');
+  });
+
+  it('lets the reader choose on a page without a mode', () => {
+    world({ dark: true });
+    const theme = createTheme(site(null));
+
+    expect(theme.followsSite).toBe(false);
+    expect(theme.resolved).toBe('dark');
+    theme.set('light');
+    expect(theme.resolved).toBe('light');
   });
 });

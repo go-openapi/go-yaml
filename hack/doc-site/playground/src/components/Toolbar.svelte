@@ -23,7 +23,9 @@
     title="Discard your edits and reload the example"
   >Reset</button>
 
-  <ThemeToggle {theme} />
+  {#if !theme.followsSite}
+    <ThemeToggle {theme} />
+  {/if}
 
   <button
     class="yp-btn-primary"
