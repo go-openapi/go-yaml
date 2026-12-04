@@ -10,6 +10,19 @@
   // output on screen until the new one arrives.
   const booting = $derived(!result && !playground.error && playground.running);
 
+  // modeLabel names the mode yamlplay picked for the file. It shows even when the file fails to compile,
+  // so it carries no count; the summary does.
+  const modeLabel = $derived.by(() => {
+    switch (result?.mode) {
+      case 'main':
+        return 'runs func main';
+      case 'examples':
+        return 'runs each Example function, checked as go test does';
+      default:
+        return '';
+    }
+  });
+
   const summary = $derived.by(() => {
     if (!result) {
       return '';
@@ -18,7 +31,7 @@
       return 'failed';
     }
     if (result.mode === 'main') {
-      return 'main';
+      return '';
     }
     const total = result.examples?.length ?? 0;
 
@@ -31,6 +44,10 @@
 <section class="pane">
   <header class="head">
     <span class="yp-label">Output</span>
+    {#if modeLabel}
+      <span class="yp-faint mode">{modeLabel}</span>
+    {/if}
+    <span class="grow"></span>
     {#if summary}
       <span
         class="summary"
@@ -70,7 +87,7 @@
           <header class="ex-head">
             <span class="mark" aria-hidden="true">{ex.passed ? '✓' : '✗'}</span>
             <span class="yp-mono ex-name">{ex.name}</span>
-            <span class="yp-faint">{ex.passed ? 'pass' : 'FAIL'}{ex.hasOutput ? '' : ', no Output comment'}</span>
+            <span class="yp-faint">{ex.hasOutput ? (ex.passed ? 'pass' : 'FAIL') : ex.error ? 'FAIL' : 'ran, no // Output: comment to check'}</span>
             <span class="grow"></span>
             <span class="yp-faint ms">{humanDuration(ex.ms)}</span>
           </header>
@@ -84,11 +101,12 @@
           {:else}
             <div class="diff">
               <div>
-                <span class="yp-label">got</span>
+                <span class="yp-label">got</span> <span class="yp-faint yp-mono src">printed</span>
                 <pre class="out yp-mono">{ex.got}</pre>
               </div>
               <div>
-                <span class="yp-label">want{ex.unordered ? ' (unordered)' : ''}</span>
+                <span class="yp-label">want</span>
+                <span class="yp-faint yp-mono src">{ex.unordered ? '// Unordered output:' : '// Output:'}</span>
                 <pre class="out yp-mono">{ex.want}</pre>
               </div>
             </div>
@@ -119,7 +137,11 @@
     border-bottom: 1px solid var(--yp-line);
   }
 
+  .mode,
   .summary {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
     font-size: var(--yp-fs-sm);
     color: var(--yp-fg-muted);
   }
@@ -205,6 +227,10 @@
 
   .ms {
     font-variant-numeric: tabular-nums;
+  }
+
+  .src {
+    font-size: var(--yp-fs-xs);
   }
 
   .diff {
