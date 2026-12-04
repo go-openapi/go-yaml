@@ -1,0 +1,191 @@
+/*
+ * SPDX-FileCopyrightText: Copyright 2015-2025 go-swagger maintainers
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * The shared look, drawn only from tokens.css, and confined to .yp-root so an embedding page keeps
+ * its own typography and its own buttons. Layered for the same reason the tokens are: a host that
+ * wants a different control shape can say so without fighting specificity.
+ */
+
+@layer yp.base {
+  .yp-root,
+  .yp-root *,
+  .yp-root *::before,
+  .yp-root *::after {
+    box-sizing: border-box;
+  }
+
+  .yp-root {
+    font: var(--yp-fs-md) / var(--yp-lh) var(--yp-font-ui);
+    color: var(--yp-fg);
+    background: var(--yp-bg);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* One focus treatment everywhere. Keyboard only: a pointer user has a cursor to tell them where
+     they are, and a ring on every click reads as an error. */
+  .yp-root :focus-visible {
+    outline: 2px solid var(--yp-focus);
+    outline-offset: 1px;
+    border-radius: var(--yp-r1);
+  }
+
+  .yp-root :where(h1, h2, h3, h4, p, figure) {
+    margin: 0;
+  }
+
+  .yp-root :where(code, pre, textarea, .yp-mono) {
+    font-family: var(--yp-font-mono);
+    font-size: var(--yp-fs-md);
+    line-height: var(--yp-lh-code);
+    font-variant-ligatures: none;
+    tab-size: 4;
+  }
+
+  /* Text roles */
+
+  .yp-root .yp-muted { color: var(--yp-fg-muted); }
+  .yp-root .yp-faint { color: var(--yp-fg-faint); }
+  .yp-root .yp-error { color: var(--yp-error); }
+
+  /* A small uppercase label for a pane header or a group heading. */
+  .yp-root .yp-label {
+    font-size: var(--yp-fs-xs);
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--yp-fg-muted);
+  }
+
+  /* A count or a status word riding next to a label. */
+  .yp-root .yp-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--yp-s1);
+    padding: 0 var(--yp-s2);
+    height: 1.25rem;
+    font-size: var(--yp-fs-xs);
+    font-variant-numeric: tabular-nums;
+    color: var(--yp-fg-muted);
+    background: var(--yp-bg-inset);
+    border-radius: 999px;
+  }
+
+  .yp-root .yp-pill-error { color: var(--yp-error); background: var(--yp-error-soft); }
+  .yp-root .yp-pill-warning { color: var(--yp-warning); background: var(--yp-warning-soft); }
+  .yp-root .yp-pill-hint { color: var(--yp-hint); background: var(--yp-hint-soft); }
+
+  /* Scrolling regions. Every pane body is one, and none of them scrolls the page. */
+  .yp-root .yp-scroll {
+    overflow: auto;
+    flex: 1;
+    min-height: 0;
+    overscroll-behavior: contain;
+  }
+
+  .yp-root .yp-scroll pre {
+    margin: 0;
+    padding: var(--yp-s3);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .yp-root * {
+      transition-duration: 1ms !important;
+      animation-duration: 1ms !important;
+    }
+  }
+}
+
+/* The standalone page, and only it: #app is the mount point in our own index.html, and a doc-site
+   article that embeds the playground owns its page box and will size its own container.
+ *
+ * The shell is a column of flex children that each say min-height: 0, so it has no height of its own
+ * - it takes whatever its parent gives it. Give it nothing and it collapses to the height of its
+ * content, which reads as every pane being starved rather than as a missing rule. */
+@layer yp.page {
+  html, body {
+    margin: 0;
+    height: 100%;
+  }
+
+  #app {
+    height: 100vh;
+    height: 100dvh;
+  }
+
+  #app > .yp-root {
+    height: 100%;
+  }
+}
+
+/*
+ * Controls, outside any layer. A host page's unlayered rules beat layered ones at any specificity,
+ * and the Relearn theme sets `button { padding: 0 }`. Unlayered, `.yp-root :where(button)` (0,1,0)
+ * beats a bare `button` (0,0,1).
+ */
+.yp-root :where(button, .yp-btn) {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--yp-s2);
+  height: 1.85rem;
+  padding: 0 var(--yp-s3);
+  font: inherit;
+  color: var(--yp-fg);
+  background: var(--yp-bg-raised);
+  border: 1px solid var(--yp-line-strong);
+  border-radius: var(--yp-r2);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--yp-transition), border-color var(--yp-transition);
+}
+
+.yp-root :where(button, .yp-btn):hover:not(:disabled) {
+  background: var(--yp-bg-hover);
+}
+
+.yp-root :where(button, .yp-btn):active:not(:disabled) {
+  background: var(--yp-bg-active);
+}
+
+.yp-root :where(button, .yp-btn):disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.yp-root .yp-btn-primary {
+  color: var(--yp-accent-fg);
+  background: var(--yp-accent);
+  border-color: transparent;
+}
+
+.yp-root .yp-btn-primary:hover:not(:disabled) {
+  background: var(--yp-accent);
+  filter: brightness(1.08);
+}
+
+/* A control that is chrome rather than an action: no border until you reach for it. */
+.yp-root .yp-btn-quiet {
+  background: transparent;
+  border-color: transparent;
+  color: var(--yp-fg-muted);
+}
+
+.yp-root .yp-btn-quiet:hover:not(:disabled) {
+  color: var(--yp-fg);
+  background: var(--yp-bg-hover);
+}
+
+.yp-root :where(input[type="text"], select) {
+  height: 1.85rem;
+  padding: 0 var(--yp-s2);
+  font: inherit;
+  color: var(--yp-fg);
+  background: var(--yp-bg-raised);
+  border: 1px solid var(--yp-line-strong);
+  border-radius: var(--yp-r2);
+}
+
+.yp-root input[type="checkbox"] {
+  accent-color: var(--yp-accent);
+  margin: 0;
+}
