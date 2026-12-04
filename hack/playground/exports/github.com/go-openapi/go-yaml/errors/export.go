@@ -3,9 +3,9 @@
 package errors
 
 import (
-	q "github.com/go-openapi/go-yaml/errors"
-
 	"reflect"
+
+	q "github.com/go-openapi/go-yaml/errors"
 
 	"github.com/goplus/ixgo"
 )
@@ -25,8 +25,8 @@ func init() {
 		},
 		Interfaces: map[string]reflect.Type{},
 		NamedTypes: map[string]reflect.Type{
-			"Error":  reflect.TypeOf((*q.Error)(nil)).Elem(),
-			"Source": reflect.TypeOf((*q.Source)(nil)).Elem(),
+			"Error":  reflect.TypeFor[q.Error](),
+			"Source": reflect.TypeFor[q.Source](),
 		},
 		AliasTypes: map[string]reflect.Type{},
 		Vars: map[string]reflect.Value{

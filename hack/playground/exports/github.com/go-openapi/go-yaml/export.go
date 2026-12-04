@@ -3,9 +3,9 @@
 package yaml
 
 import (
-	q "github.com/go-openapi/go-yaml"
-
 	"reflect"
+
+	q "github.com/go-openapi/go-yaml"
 
 	"github.com/goplus/ixgo"
 )

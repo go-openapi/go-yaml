@@ -3,10 +3,10 @@
 package parser
 
 import (
-	q "github.com/go-openapi/go-yaml/parser"
-
 	"go/constant"
 	"reflect"
+
+	q "github.com/go-openapi/go-yaml/parser"
 
 	"github.com/goplus/ixgo"
 )
@@ -32,16 +32,16 @@ func init() {
 			"strings":                                             "strings",
 		},
 		Interfaces: map[string]reflect.Type{
-			"Closing":         reflect.TypeOf((*q.Closing)(nil)).Elem(),
-			"Cursor":          reflect.TypeOf((*q.Cursor)(nil)).Elem(),
-			"DocumentVisitor": reflect.TypeOf((*q.DocumentVisitor)(nil)).Elem(),
-			"Visitor":         reflect.TypeOf((*q.Visitor)(nil)).Elem(),
+			"Closing":         reflect.TypeFor[q.Closing](),
+			"Cursor":          reflect.TypeFor[q.Cursor](),
+			"DocumentVisitor": reflect.TypeFor[q.DocumentVisitor](),
+			"Visitor":         reflect.TypeFor[q.Visitor](),
 		},
 		NamedTypes: map[string]reflect.Type{
-			"Kind":        reflect.TypeOf((*q.Kind)(nil)).Elem(),
-			"Option":      reflect.TypeOf((*q.Option)(nil)).Elem(),
-			"Parser":      reflect.TypeOf((*q.Parser)(nil)).Elem(),
-			"YAMLVersion": reflect.TypeOf((*q.YAMLVersion)(nil)).Elem(),
+			"Kind":        reflect.TypeFor[q.Kind](),
+			"Option":      reflect.TypeFor[q.Option](),
+			"Parser":      reflect.TypeFor[q.Parser](),
+			"YAMLVersion": reflect.TypeFor[q.YAMLVersion](),
 		},
 		AliasTypes: map[string]reflect.Type{},
 		Vars: map[string]reflect.Value{

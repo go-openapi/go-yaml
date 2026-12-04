@@ -3,10 +3,10 @@
 package transform
 
 import (
-	q "github.com/go-openapi/go-yaml/transform"
-
 	"go/constant"
 	"reflect"
+
+	q "github.com/go-openapi/go-yaml/transform"
 
 	"github.com/goplus/ixgo"
 )
@@ -24,13 +24,13 @@ func init() {
 			"io":                                                "io",
 		},
 		Interfaces: map[string]reflect.Type{
-			"Transformer": reflect.TypeOf((*q.Transformer)(nil)).Elem(),
+			"Transformer": reflect.TypeFor[q.Transformer](),
 		},
 		NamedTypes: map[string]reflect.Type{
-			"Func":   reflect.TypeOf((*q.Func)(nil)).Elem(),
-			"Option": reflect.TypeOf((*q.Option)(nil)).Elem(),
-			"Piece":  reflect.TypeOf((*q.Piece)(nil)).Elem(),
-			"Role":   reflect.TypeOf((*q.Role)(nil)).Elem(),
+			"Func":   reflect.TypeFor[q.Func](),
+			"Option": reflect.TypeFor[q.Option](),
+			"Piece":  reflect.TypeFor[q.Piece](),
+			"Role":   reflect.TypeFor[q.Role](),
 		},
 		AliasTypes: map[string]reflect.Type{},
 		Vars:       map[string]reflect.Value{},

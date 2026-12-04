@@ -3,9 +3,9 @@
 package expressions
 
 import (
-	q "github.com/go-openapi/go-yaml/expressions"
-
 	"reflect"
+
+	q "github.com/go-openapi/go-yaml/expressions"
 
 	"github.com/goplus/ixgo"
 )
@@ -23,8 +23,8 @@ func init() {
 		},
 		Interfaces: map[string]reflect.Type{},
 		NamedTypes: map[string]reflect.Type{
-			"Path":        reflect.TypeOf((*q.Path)(nil)).Elem(),
-			"PathBuilder": reflect.TypeOf((*q.PathBuilder)(nil)).Elem(),
+			"Path":        reflect.TypeFor[q.Path](),
+			"PathBuilder": reflect.TypeFor[q.PathBuilder](),
 		},
 		AliasTypes: map[string]reflect.Type{},
 		Vars: map[string]reflect.Value{

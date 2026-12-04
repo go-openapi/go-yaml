@@ -3,10 +3,10 @@
 package token
 
 import (
-	q "github.com/go-openapi/go-yaml/token"
-
 	"go/constant"
 	"reflect"
+
+	q "github.com/go-openapi/go-yaml/token"
 
 	"github.com/goplus/ixgo"
 )
@@ -28,18 +28,18 @@ func init() {
 		},
 		Interfaces: map[string]reflect.Type{},
 		NamedTypes: map[string]reflect.Type{
-			"Character":          reflect.TypeOf((*q.Character)(nil)).Elem(),
-			"CharacterType":      reflect.TypeOf((*q.CharacterType)(nil)).Elem(),
-			"Extent":             reflect.TypeOf((*q.Extent)(nil)).Elem(),
-			"Indicator":          reflect.TypeOf((*q.Indicator)(nil)).Elem(),
-			"KeyKind":            reflect.TypeOf((*q.KeyKind)(nil)).Elem(),
-			"Lookback":           reflect.TypeOf((*q.Lookback)(nil)).Elem(),
-			"Position":           reflect.TypeOf((*q.Position)(nil)).Elem(),
-			"ReservedTagKeyword": reflect.TypeOf((*q.ReservedTagKeyword)(nil)).Elem(),
-			"Schema":             reflect.TypeOf((*q.Schema)(nil)).Elem(),
-			"Token":              reflect.TypeOf((*q.Token)(nil)).Elem(),
-			"Tokens":             reflect.TypeOf((*q.Tokens)(nil)).Elem(),
-			"Type":               reflect.TypeOf((*q.Type)(nil)).Elem(),
+			"Character":          reflect.TypeFor[q.Character](),
+			"CharacterType":      reflect.TypeFor[q.CharacterType](),
+			"Extent":             reflect.TypeFor[q.Extent](),
+			"Indicator":          reflect.TypeFor[q.Indicator](),
+			"KeyKind":            reflect.TypeFor[q.KeyKind](),
+			"Lookback":           reflect.TypeFor[q.Lookback](),
+			"Position":           reflect.TypeFor[q.Position](),
+			"ReservedTagKeyword": reflect.TypeFor[q.ReservedTagKeyword](),
+			"Schema":             reflect.TypeFor[q.Schema](),
+			"Token":              reflect.TypeFor[q.Token](),
+			"Tokens":             reflect.TypeFor[q.Tokens](),
+			"Type":               reflect.TypeFor[q.Type](),
 		},
 		AliasTypes: map[string]reflect.Type{},
 		Vars:       map[string]reflect.Value{},

@@ -3,9 +3,9 @@
 package colorize
 
 import (
-	q "github.com/go-openapi/go-yaml/transform/colorize"
-
 	"reflect"
+
+	q "github.com/go-openapi/go-yaml/transform/colorize"
 
 	"github.com/goplus/ixgo"
 )
@@ -21,8 +21,8 @@ func init() {
 		},
 		Interfaces: map[string]reflect.Type{},
 		NamedTypes: map[string]reflect.Type{
-			"Style": reflect.TypeOf((*q.Style)(nil)).Elem(),
-			"Theme": reflect.TypeOf((*q.Theme)(nil)).Elem(),
+			"Style": reflect.TypeFor[q.Style](),
+			"Theme": reflect.TypeFor[q.Theme](),
 		},
 		AliasTypes: map[string]reflect.Type{},
 		Vars:       map[string]reflect.Value{},

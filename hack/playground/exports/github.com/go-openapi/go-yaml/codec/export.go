@@ -3,10 +3,10 @@
 package codec
 
 import (
-	q "github.com/go-openapi/go-yaml/codec"
-
 	"go/constant"
 	"reflect"
+
+	q "github.com/go-openapi/go-yaml/codec"
 
 	"github.com/goplus/ixgo"
 )
@@ -54,29 +54,29 @@ func init() {
 			"unsafe":                                                    "unsafe",
 		},
 		Interfaces: map[string]reflect.Type{
-			"GoYAMLMarshaler":   reflect.TypeOf((*q.GoYAMLMarshaler)(nil)).Elem(),
-			"GoYAMLUnmarshaler": reflect.TypeOf((*q.GoYAMLUnmarshaler)(nil)).Elem(),
-			"IsZeroer":          reflect.TypeOf((*q.IsZeroer)(nil)).Elem(),
-			"Marshaler":         reflect.TypeOf((*q.Marshaler)(nil)).Elem(),
-			"NodeUnmarshaler":   reflect.TypeOf((*q.NodeUnmarshaler)(nil)).Elem(),
-			"Unmarshaler":       reflect.TypeOf((*q.Unmarshaler)(nil)).Elem(),
+			"GoYAMLMarshaler":   reflect.TypeFor[q.GoYAMLMarshaler](),
+			"GoYAMLUnmarshaler": reflect.TypeFor[q.GoYAMLUnmarshaler](),
+			"IsZeroer":          reflect.TypeFor[q.IsZeroer](),
+			"Marshaler":         reflect.TypeFor[q.Marshaler](),
+			"NodeUnmarshaler":   reflect.TypeFor[q.NodeUnmarshaler](),
+			"Unmarshaler":       reflect.TypeFor[q.Unmarshaler](),
 		},
 		NamedTypes: map[string]reflect.Type{
-			"Base64":          reflect.TypeOf((*q.Base64)(nil)).Elem(),
-			"Comment":         reflect.TypeOf((*q.Comment)(nil)).Elem(),
-			"CommentMap":      reflect.TypeOf((*q.CommentMap)(nil)).Elem(),
-			"CommentPosition": reflect.TypeOf((*q.CommentPosition)(nil)).Elem(),
-			"DecodeOption":    reflect.TypeOf((*q.DecodeOption)(nil)).Elem(),
-			"Decoder":         reflect.TypeOf((*q.Decoder)(nil)).Elem(),
-			"EncodeOption":    reflect.TypeOf((*q.EncodeOption)(nil)).Elem(),
-			"Encoder":         reflect.TypeOf((*q.Encoder)(nil)).Elem(),
-			"JSONToken":       reflect.TypeOf((*q.JSONToken)(nil)).Elem(),
-			"JSONTokenKind":   reflect.TypeOf((*q.JSONTokenKind)(nil)).Elem(),
-			"JSONTokens":      reflect.TypeOf((*q.JSONTokens)(nil)).Elem(),
-			"MapItem":         reflect.TypeOf((*q.MapItem)(nil)).Elem(),
-			"MapSlice":        reflect.TypeOf((*q.MapSlice)(nil)).Elem(),
-			"MapSliceSeq":     reflect.TypeOf((*q.MapSliceSeq)(nil)).Elem(),
-			"RawMessage":      reflect.TypeOf((*q.RawMessage)(nil)).Elem(),
+			"Base64":          reflect.TypeFor[q.Base64](),
+			"Comment":         reflect.TypeFor[q.Comment](),
+			"CommentMap":      reflect.TypeFor[q.CommentMap](),
+			"CommentPosition": reflect.TypeFor[q.CommentPosition](),
+			"DecodeOption":    reflect.TypeFor[q.DecodeOption](),
+			"Decoder":         reflect.TypeFor[q.Decoder](),
+			"EncodeOption":    reflect.TypeFor[q.EncodeOption](),
+			"Encoder":         reflect.TypeFor[q.Encoder](),
+			"JSONToken":       reflect.TypeFor[q.JSONToken](),
+			"JSONTokenKind":   reflect.TypeFor[q.JSONTokenKind](),
+			"JSONTokens":      reflect.TypeFor[q.JSONTokens](),
+			"MapItem":         reflect.TypeFor[q.MapItem](),
+			"MapSlice":        reflect.TypeFor[q.MapSlice](),
+			"MapSliceSeq":     reflect.TypeFor[q.MapSliceSeq](),
+			"RawMessage":      reflect.TypeFor[q.RawMessage](),
 		},
 		AliasTypes: map[string]reflect.Type{},
 		Vars:       map[string]reflect.Value{},
