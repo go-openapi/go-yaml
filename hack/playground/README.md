@@ -29,7 +29,7 @@ missing. The `selfdecode` recipe fails to load for that reason.
 |---|---|
 | `exports/` | `qexp` output for go-yaml's 9 public packages; `go generate -tags tools ./...` rewrites it |
 | `stdlib/` | the standard-library packages registered with ixgo |
-| `run/` | parses the file, picks examples or main, runs them and builds the JSON |
+| `run/` | parses the file, picks examples or main, runs them, draws its YAML documents and builds the JSON |
 | `cmd/yamlplay/` | the command: reads the file named on its command line |
 
 ## The result
@@ -40,6 +40,7 @@ missing. The `selfdecode` recipe fails to load for that reason.
   "error": {"message": "...", "line": 4, "col": 14},
   "examples": [{"name": "Example", "got": "...", "want": "...", "hasOutput": true, "passed": true, "ms": 2.2}],
   "stdout": "...",
+  "documents": [{"name": "src", "line": 17, "from": 412, "tokens": [], "tree": {}, "json": "...", "spans": []}],
   "loadMs": 106.5,
   "runMs": 7.8,
   "runtime": {"sys": 15073280, "heapAlloc": 10455528, "totalAlloc": 13667184, "collections": 2}
@@ -49,6 +50,23 @@ missing. The `selfdecode` recipe fails to load for that reason.
 `error` holds the first problem that stopped the file: a syntax or type error with its position, a panic, or a
 non-zero exit from `main`. An example that fails keeps its own `error`. The command exits 0 whenever it wrote the
 JSON.
+
+## YAML documents
+
+Every top-level `const` or `var` set to a raw string literal is a YAML document. The host draws each one with
+compiled go-yaml, not through ixgo, so the documents come back whenever the file parses, even with a type error:
+
+- `tokens`: what `parser.WithTokens` hands over, with their positions;
+- `tree`: the nodes `parser.ParseBytes` builds, with their paths;
+- `json`: `codec.ToJSON` of the stream's first document, or `jsonError`;
+- `spans`: the class `transform/colorize` gives each stretch of source;
+- `error`: the parse error, with the window `errors.FormatError` draws.
+
+Offsets count UTF-16 code units, as JavaScript strings do, from the document's first character; `from` places the
+document in the Go file. An interpreted string (`"a: 1\n"`) is not a document, because its escapes would break the
+offsets.
+
+## Temporary files
 
 The output goes through a file in `os.TempDir`, because WebAssembly has no `os.Pipe`. The host must provide a
 writable `/tmp`.

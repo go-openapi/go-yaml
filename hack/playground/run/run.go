@@ -61,6 +61,10 @@ type Envelope struct {
 
 	Examples []Example `json:"examples,omitempty"`
 
+	// Documents are the file's YAML documents, drawn by the host. They are
+	// set whenever the file parses, even if it does not type-check.
+	Documents []Document `json:"documents,omitempty"`
+
 	// LoadMs covers parsing, type-checking and building SSA. RunMs covers
 	// running main or every example.
 	LoadMs float64 `json:"loadMs"`
@@ -74,6 +78,9 @@ type Problem struct {
 	Message string `json:"message"`
 	Line    int    `json:"line,omitempty"`
 	Col     int    `json:"col,omitempty"`
+	// Window holds the lines of source around a YAML error, as
+	// errors.FormatError draws them.
+	Window string `json:"window,omitempty"`
 }
 
 // Example is the run of one Example function.
@@ -107,6 +114,12 @@ func File(name string, src []byte) Envelope {
 		env.Error = syntaxProblem(err)
 
 		return env
+	}
+
+	env.Documents = documents(fset, f)
+	units := utf16Units(src)
+	for i := range env.Documents {
+		env.Documents[i].From = units[env.Documents[i].From]
 	}
 
 	examples := doc.Examples(f)
