@@ -42,21 +42,19 @@
 </script>
 
 <section class="pane">
-  <header class="head">
-    <span class="yp-label">Output</span>
-    {#if modeLabel}
-      <span class="yp-faint mode">{modeLabel}</span>
-    {/if}
-    <span class="grow"></span>
-    {#if summary}
-      <span
-        class="summary"
-        class:bad={result?.error || (result?.mode === 'examples' && playground.passed < (result.examples?.length ?? 0))}
-      >{summary}</span>
-    {/if}
-  </header>
-
   <div class="body">
+    {#if modeLabel || summary}
+      <p class="status">
+        {#if modeLabel}<span class="yp-faint mode">{modeLabel}</span>{/if}
+        <span class="grow"></span>
+        {#if summary}
+          <span
+            class="summary"
+            class:bad={result?.error || (result?.mode === 'examples' && playground.passed < (result.examples?.length ?? 0))}
+          >{summary}</span>
+        {/if}
+      </p>
+    {/if}
     {#if booting}
       <Booting />
     {:else if playground.error}
@@ -126,15 +124,11 @@
     flex: 1;
   }
 
-  .head {
+  .status {
     display: flex;
-    align-items: center;
+    align-items: baseline;
     gap: var(--yp-s2);
-    flex: none;
-    height: var(--yp-tab-h);
-    padding: 0 var(--yp-s3);
-    background: var(--yp-bg-sunken);
-    border-bottom: 1px solid var(--yp-line);
+    margin: 0 0 var(--yp-s2);
   }
 
   .mode,

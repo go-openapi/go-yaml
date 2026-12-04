@@ -4,6 +4,7 @@
   import { EditorState, Compartment, type Extension } from '@codemirror/state';
   import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
   import { baseExtensions, setMarks, type GutterMark } from '../lib/editor';
+  import type { CursorRequest } from '../lib/store.svelte';
 
   let {
     text,
@@ -18,8 +19,8 @@
     language: Extension;
     readonly?: boolean;
     marks?: GutterMark[];
-    /** Bumped by the caller to put the cursor on a line and scroll to it. */
-    cursorTo?: { line: number; nonce: number } | null;
+    /** Bumped by the caller to move the cursor, to a line or onto a range, and scroll to it. */
+    cursorTo?: CursorRequest | null;
     onChange?: (text: string) => void;
     label: string;
   } = $props();
@@ -74,9 +75,15 @@
     if (!view || !ask) {
       return;
     }
-    const clamped = Math.max(1, Math.min(ask.line, view.state.doc.lines));
-    const pos = view.state.doc.line(clamped).from;
-    view.dispatch({ selection: { anchor: pos }, scrollIntoView: true });
+    const length = view.state.doc.length;
+    let selection: { anchor: number; head?: number };
+    if ('line' in ask) {
+      const clamped = Math.max(1, Math.min(ask.line, view.state.doc.lines));
+      selection = { anchor: view.state.doc.line(clamped).from };
+    } else {
+      selection = { anchor: Math.min(ask.from, length), head: Math.min(ask.to, length) };
+    }
+    view.dispatch({ selection, scrollIntoView: true });
     view.focus();
   });
 </script>

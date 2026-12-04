@@ -4,7 +4,7 @@
   import { createTheme } from './lib/theme.svelte';
   import Toolbar from './components/Toolbar.svelte';
   import SourcePane from './components/SourcePane.svelte';
-  import OutputPane from './components/OutputPane.svelte';
+  import ResultsPane from './components/ResultsPane.svelte';
   import SplitPane from './components/SplitPane.svelte';
   import StatusBar from './components/StatusBar.svelte';
 
@@ -40,7 +40,7 @@
 
   <SplitPane startLabel="the source pane" {stacked}>
     {#snippet start()}<SourcePane />{/snippet}
-    {#snippet end()}<OutputPane />{/snippet}
+    {#snippet end()}<ResultsPane />{/snippet}
   </SplitPane>
 
   <StatusBar />

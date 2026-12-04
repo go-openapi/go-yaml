@@ -12,6 +12,55 @@ export type Problem = {
   message: string;
   line?: number;
   col?: number;
+  /** The lines of source around a YAML error, drawn by errors.FormatError. */
+  window?: string;
+};
+
+// The offsets below count UTF-16 code units, as JavaScript strings do, from the document's first
+// character. Add YamlDocument.from to place them in the Go file.
+
+/** One token as go-yaml's scanner cut it. See hack/playground/run.Token. */
+export type YamlToken = {
+  type: string;
+  value: string;
+  line: number;
+  col: number;
+  from: number;
+  to: number;
+};
+
+/** One node of the parse. See hack/playground/run.Node. */
+export type YamlNode = {
+  type: string;
+  value?: string;
+  path?: string;
+  line?: number;
+  col?: number;
+  from: number;
+  children?: YamlNode[];
+};
+
+/** A stretch of source and the class transform/colorize gives it. */
+export type Span = {
+  class: string;
+  from: number;
+  to: number;
+};
+
+/** A YAML document of the Go file: a top-level const or var set to a raw string. See hack/playground/run.Document. */
+export type YamlDocument = {
+  name: string;
+  /** The line of the opening backquote in the Go file. */
+  line: number;
+  /** Where the document starts in the Go file, just past the backquote. */
+  from: number;
+  tokens: YamlToken[];
+  tree?: YamlNode;
+  json?: string;
+  jsonError?: Problem;
+  spans?: Span[];
+  /** The parse error. Its line and col count in the document. */
+  error?: Problem;
 };
 
 // One Example function's run. See hack/playground/run.Example.
@@ -42,6 +91,8 @@ export type Envelope = {
   stdout?: string;
   error?: Problem;
   examples?: ExampleRun[];
+  /** Set whenever the file parses, even when it does not type-check. */
+  documents?: YamlDocument[];
   /** Parsing, type-checking and building SSA, inside the guest. */
   loadMs: number;
   /** Running main or every example, inside the guest. */
