@@ -11,12 +11,14 @@ on:
     paths:
     - docs/**
     - hack/doc-site/**
+    - hack/playground/**
     - .github/workflows/update-doc.yml
 
   pull_request:
     paths:
     - docs/**
     - hack/doc-site/**
+    - hack/playground/**
     - .github/workflows/update-doc.yml
 
 concurrency:
@@ -37,9 +39,7 @@ jobs:
         with:
           fetch-depth: '1'
           submodules: recursive
-          sparse-checkout: |
-            hack/
-            docs/
+          # No sparse checkout: the playground compiles go-yaml's packages into its .wasm.
       -
         name: Get all tags [go-openapi repo]
         if: ${{ github.repository == 'go-openapi/go-yaml' }}
@@ -65,6 +65,35 @@ jobs:
           rm -rf themes/hugo-relearn
           mv "hugo-theme-relearn-${RELEARN_VERSION}" hugo-relearn
           mv hugo-relearn themes/
+      -
+        name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: hack/playground/go.mod
+          cache-dependency-path: hack/playground/go.sum
+      -
+        name: Set up node
+        # Pinned, so a new node on the runner image does not change the build.
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: hack/doc-site/playground/package-lock.json
+      -
+        name: Build the playground
+        run: |
+          cd hack/doc-site/playground
+
+          # npm ci installs the lock file as it is.
+          npm ci
+          npm run check
+          npm run test
+          # dist builds yamlplay.wasm and the app, and copies both into the Hugo static tree.
+          npm run dist
+
+          # Without the pack the shortcode renders a "not built" notice; fail instead of publishing it.
+          test -f ../hugo/themes/goyaml-static/playground/assets/playground.js
+          test -f ../hugo/themes/goyaml-static/playground/yamlplay.wasm
       -
         name: Prepare config
         run: |
