@@ -57,7 +57,7 @@ updates:
     # The playground app, the only npm package in this repo. Three groups:
     #
     # 1. development-dependencies (vite, vitest, svelte, ...) are auto-merged: the shared
-    #    auto-merge workflow matches this group name. update-doc.yml runs svelte-check,
+    #    auto-merge workflow matches this group name. front-end-test.yml runs svelte-check,
     #    vitest and a production build on them.
     # 2. playground-dependencies (codemirror, the WASI shim) ship in the app. Only a look at
     #    the page checks them, so they need a manual merge.

@@ -1,0 +1,122 @@
+name: front-end test
+
+# Checks the playground app (hack/doc-site/playground) with svelte-check, vitest and a production
+# build, on both node LTS lines. go test does not see this code, and a node upgrade or a dependabot
+# npm bump fails here instead of in the doc site deployment.
+#
+# Node only: npm run build does not need public/yamlplay.wasm. update-doc.yml runs npm run dist,
+# which builds the .wasm too.
+
+permissions:
+  contents: read
+
+# No "paths" filter: a workflow filtered out by its paths reports no status, and a required check
+# with no status blocks the pull request. The "changes" job filters instead, so "front-end tests
+# completed" reports on every run and can be pinned in the branch protection rules.
+on:
+  push:
+    branches: [ "master" ]
+
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  changes:
+    # description: |
+    #   Is there anything here for npm to check? Fails open: when unsure, it runs the tests.
+    name: Changes
+    permissions:
+      contents: read
+      # A called workflow gets no more than its caller grants, and an omitted scope is 'none'.
+      pull-requests: read
+    uses: go-openapi/ci-workflows/.github/workflows/changed-paths.yml@692da2dae8f16666dea2392b18ad73130fbf738e # v0.6.5
+    with:
+      preset: front-end
+      # The app reads the recipes at build time (src/lib/examples.ts), and its tests count them.
+      # hack/playground writes the JSON envelope the app reads.
+      extra-paths: |
+        docs/examples/**
+        hack/playground/**
+        .github/workflows/front-end-test.yml
+
+  test:
+    name: test
+    needs: [ changes ]
+    if: ${{ needs.changes.outputs.changed == 'true' }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+        # On the job, not the workflow: the gate job checks out nothing, and a missing working
+        # directory fails its shell.
+        working-directory: hack/doc-site/playground
+    strategy:
+      fail-fast: false
+      matrix:
+        # Both LTS lines. update-doc.yml builds with 24; 22 is the oldest line package.json
+        # accepts.
+        node-version: [ '22', '24' ]
+    steps:
+      -
+        name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: '1'
+          sparse-checkout: |
+            hack/doc-site/playground/
+            docs/examples/
+      -
+        name: Set up node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+          cache-dependency-path: hack/doc-site/playground/package-lock.json
+      -
+        name: Install dependencies
+        # npm ci installs the lock file as it is.
+        run: npm ci
+      -
+        name: Type-check
+        run: npm run check
+      -
+        name: Unit tests
+        run: npm run test
+      -
+        name: Build
+        run: npm run build
+
+  front-end-test-complete:
+    # description: |
+    #   The gate to pin in the branch protection rules. It reports on every run, including runs
+    #   where every other job was skipped.
+    #
+    #   always() keeps it from inheriting a skip from its dependencies. It fails on 'failure' or
+    #   'cancelled' and passes on 'skipped'. "changes" is in "needs" too: if it fails, "test" is
+    #   skipped, and the gate must still fail.
+    name: front-end tests completed
+    needs: [ changes, test ]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      -
+        name: Report upstream job results
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "::group::upstream job results"
+          printenv RESULTS
+          echo "::endgroup::"
+      -
+        name: Fail on any unsuccessful upstream job
+        if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+        run: |
+          echo "::error title=front-end-tests::at least one job failed or was cancelled"
+          exit 1
+      -
+        name: Tests completed
+        run: |
+          echo "::notice title=Success::All front-end tests passed"

@@ -84,10 +84,8 @@ jobs:
         run: |
           cd hack/doc-site/playground
 
-          # npm ci installs the lock file as it is.
+          # npm ci installs the lock file as it is. front-end-test.yml runs svelte-check and vitest.
           npm ci
-          npm run check
-          npm run test
           # dist builds yamlplay.wasm and the app, and copies both into the Hugo static tree.
           npm run dist
 
