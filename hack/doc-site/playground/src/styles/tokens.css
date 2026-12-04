@@ -2,32 +2,28 @@
  * SPDX-FileCopyrightText: Copyright 2015-2025 go-swagger maintainers
  * SPDX-License-Identifier: Apache-2.0
  *
- * Every value the app draws with, named by role rather than by colour, so a theme is a different set
- * of values and never a different set of names.
+ * The app's colours, sizes and fonts, as --yp-* variables named by role: --yp-fg, --yp-bg-raised,
+ * --yp-accent. The dark theme sets the same names to other values.
  *
- * Declared inside @layer, and that is the whole embedding contract. Unlayered declarations beat
- * layered ones no matter how specific, so a host page that sets --yp-accent on any ancestor wins
- * over the default below without !important and without us having to guess what the doc site calls
- * its own variables. Anything not overridden keeps ours.
+ * The variables sit in the yp.tokens layer and on .yp-root, so they never style the host page. An
+ * unlayered rule on the page beats a layered one at any specificity, so a page can override a
+ * variable without !important. The doc site overrides none.
  *
- * Scoped to .yp-root rather than :root for the same reason: the app is a component on somebody
- * else's page, and has no business styling the document.
- *
- * There is no prefers-color-scheme block here. The theme store resolves "follow the system" in
- * JavaScript and always stamps data-theme, so the two themes are stated once each rather than the
- * dark one twice - and an explicit choice wins in both directions by construction.
+ * The dark values apply under data-theme="dark". theme.svelte.ts sets data-theme to light or dark,
+ * from the doc site's mode, the reader's choice or the system, so this file has no
+ * prefers-color-scheme block and states each theme once.
  */
 
 @layer yp.tokens {
   .yp-root {
     color-scheme: light;
 
-    /* Ink. faint is decoration - never the only carrier of meaning. */
+    /* Text. Use --yp-fg-faint for decoration only, never as the sole sign of a state. */
     --yp-fg: #16181d;
     --yp-fg-muted: #5a616e;
     --yp-fg-faint: #838b99;
 
-    /* Surfaces, from the page backwards: sunken is chrome, raised floats above it. */
+    /* Backgrounds: sunken for toolbars and pane headers, raised for menus and buttons. */
     --yp-bg: #ffffff;
     --yp-bg-sunken: #f5f6f8;
     --yp-bg-raised: #ffffff;
@@ -55,8 +51,7 @@
     --yp-match: #fdf0c0;
     --yp-match-current: #fbe08a;
 
-    /* Syntax. One set for Go and for the rendered document, since a reader moves between the two
-       panes constantly and two palettes would read as two applications. */
+    /* Syntax colours, shared by the Go editor and the YAML views. */
     --yp-syn-keyword: #8250b0;
     --yp-syn-type: #1a6b78;
     --yp-syn-string: #1d6b3f;
@@ -65,7 +60,7 @@
     --yp-syn-property: #2f5bd8;
     --yp-syn-func: #7a4a1f;
 
-    /* Spacing. A six-step ramp covers a tool this dense; more invites inconsistency. */
+    /* Spacing, in six steps. */
     --yp-s1: 0.25rem;
     --yp-s2: 0.5rem;
     --yp-s3: 0.75rem;
@@ -89,7 +84,7 @@
     --yp-shadow-1: 0 1px 2px #0000000f;
     --yp-shadow-2: 0 4px 16px #00000014;
 
-    /* Chrome heights, shared so the panes can size themselves against them. */
+    /* Heights of the toolbar and the tab bars. The panes subtract them. */
     --yp-bar-h: 2.75rem;
     --yp-tab-h: 2.25rem;
 

@@ -12,9 +12,9 @@
   how to build it. The app fetches the 28 MB .wasm (5.6 MB gzipped) on its first
   run, so only pages that use this shortcode pay for it.
 
-  Expand and Full screen give the two editor panes room without reloading the
-  app. The script measures the scrolling ancestor to find how far the box can
-  widen; height is the gain that is always available.
+  Expand widens the box to the content area of its nearest scrolling ancestor
+  and raises it to at least 78vh; Full screen puts the box in browser full screen.
+  Neither reloads the app.
 */ -}}
 
 {{- $height := .Get "height" | default "38rem" -}}
@@ -30,7 +30,7 @@
   <link rel="stylesheet" href="{{ relURL $css }}">
 
   <div class="playground-box" data-playground-box style="--playground-height: {{ $height }}">
-    {{- /* The page owns the controls: they work while the app is still loading. */ -}}
+    {{- /* The controls are page HTML, so they work before the app loads. */ -}}
     <div class="playground-bar">
       <span class="playground-bar-hint">Room to work:</span>
       <button type="button" class="playground-ctl" data-playground-expand aria-pressed="false">
@@ -43,7 +43,7 @@
       </button>
     </div>
 
-    {{- /* The .wasm URL goes on the mount, so the pack works under any base path. */ -}}
+    {{- /* data-wasm carries the .wasm URL through relURL, so the pack works under any base path. */ -}}
     <div
       class="playground-mount"
       data-yamlplay
@@ -61,8 +61,8 @@
 
   <script>
     (() => {
-      // Every box on the page, once each. The shortcode is documented as one per page, but a second
-      // one costs nothing to survive and a double-bound button is an unpleasant way to find out.
+      // Bind each box once. data-playgroundReady guards against a second shortcode on the page,
+      // whose script would otherwise bind the first box's buttons twice.
       for (const box of document.querySelectorAll('[data-playground-box]')) {
         if (box.dataset.playgroundReady) continue;
         box.dataset.playgroundReady = '1';
@@ -70,11 +70,9 @@
         const grow = box.querySelector('[data-playground-expand]');
         const full = box.querySelector('[data-playground-full]');
 
-        // How far out it is worth breaking: to the content box of the nearest ancestor that scrolls,
-        // and no further. Going wider than that does not escape anything - it just scrolls inside it.
-        //
-        // Found by walking up rather than by naming a theme's element, and stopping at the first
-        // ancestor whose overflow is not visible, because that one is the wall.
+        // host returns the nearest ancestor whose overflow-x is not visible. Expand widens the box to
+        // that ancestor's content box: any wider and the ancestor would scroll. Walking up avoids
+        // naming a Relearn element.
         const host = () => {
           for (let el = box.parentElement; el && el !== document.body; el = el.parentElement) {
             if (getComputedStyle(el).overflowX !== 'visible') return el;
@@ -83,9 +81,10 @@
           return document.documentElement;
         };
 
-        // Measured, never computed from percentages: the box sits several nested elements deep, and
-        // each one that carries a padding or a centred max-width would have to be guessed at.
-        // clientWidth also excludes the scrollbar, which a viewport unit would have counted as room.
+        // measure sets --playground-room, the host's content width, and --playground-pull, the box's
+        // offset from the host's left padding edge. It reads the layout because the box sits under
+        // several elements with their own padding and max-width. clientWidth leaves out the
+        // scrollbar, which a vw unit would include.
         const measure = () => {
           box.classList.remove('is-expanded');
 
@@ -114,8 +113,7 @@
 
           measure();
           pressed(grow, true);
-          // Widening moves everything below it, and a reader who was looking at the playground should
-          // still be looking at it.
+          // Widening moves the content below; scroll so the box stays in view.
           box.scrollIntoView({ block: 'start', behavior: 'smooth' });
         });
 
@@ -126,8 +124,8 @@
           pending = requestAnimationFrame(measure);
         });
 
-        // Full screen is the browser's, not ours, so Escape leaves it without this page listening for
-        // a key the app itself uses - the editor and the search box both answer to Escape.
+        // The browser handles Escape in full screen, so this script does not listen for it. The
+        // editor and its search box use Escape too.
         full.addEventListener('click', () => {
           if (document.fullscreenElement === box) {
             document.exitFullscreen();
@@ -142,15 +140,14 @@
             return;
           }
           asked.catch(() => {
-            // Refused - a permissions policy, or an engine without it. Widening is still on offer,
-            // so say nothing and leave the reader with the control that does work.
+            // The browser refused full screen (a permissions policy, or no support): expand
+            // instead.
             measure();
             pressed(grow, true);
           });
         });
 
-        // The button label has to follow the state however it was reached, and Escape reaches it
-        // without going through the button.
+        // Update the button on every full-screen change, including one made with Escape.
         document.addEventListener('fullscreenchange', () => {
           pressed(full, document.fullscreenElement === box);
         });
@@ -164,8 +161,7 @@
     margin: 1.5rem 0;
   }
 
-  /* The bar reads as a caption until it is needed, which is what keeps a page of prose from looking
-     like an application. */
+  /* A small, faded bar of page controls above the app. */
   .playground-bar {
     display: flex;
     align-items: center;
@@ -203,8 +199,7 @@
     font-weight: 600;
   }
 
-  /* One button, two labels: what it will do, and how to undo it. Swapped by state rather than by
-     script, so the two can never disagree. */
+  /* Each button holds two labels; aria-pressed shows one and hides the other. */
   .playground-ctl .playground-ctl-off,
   .playground-ctl[aria-pressed="true"] .playground-ctl-on {
     display: none;
@@ -214,9 +209,8 @@
     display: inline;
   }
 
-  /* The mount is a sized box the app fills. The height is a custom property rather than an inline
-     style so that the states below can override it without !important - except where the reader has
-     dragged the resize handle, which writes an inline height and does need it. */
+  /* The app fills the mount. Its height comes from --playground-height, so the states below can
+     change it. They still need !important to beat the inline height that the resize handle writes. */
   .playground-mount {
     width: 100%;
     height: var(--playground-height, 38rem);
@@ -227,9 +221,7 @@
     min-height: 20rem;
   }
 
-  /* Expanded: as much of the scrolling ancestor's content box as it will give, and taller. Both
-     values are measured by the script; the class alone does nothing, which is what keeps a page whose
-     script did not run from rendering a box pulled halfway off its column. */
+  /* Expanded: only measure() in the script adds is-expanded, after it sets both variables. */
   .playground-box.is-expanded {
     width: var(--playground-room);
     max-width: none;
@@ -240,8 +232,7 @@
     height: max(var(--playground-height, 38rem), 78vh) !important;
   }
 
-  /* Full screen: the box is the fullscreen element, so it has to lay itself out - it is no longer
-     inside the article's flow and inherits none of its sizing. */
+  /* Full screen: the box leaves the article's flow, so it sets its own layout and background. */
   .playground-box:fullscreen {
     display: flex;
     flex-direction: column;
@@ -257,7 +248,7 @@
     resize: none;
   }
 
-  /* A reader who asked for no motion is asking about scrolling too. */
+  /* Turn off smooth scrolling under prefers-reduced-motion. */
   @media (prefers-reduced-motion: reduce) {
     .playground-box {
       scroll-behavior: auto;

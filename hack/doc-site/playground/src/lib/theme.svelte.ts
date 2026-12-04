@@ -1,8 +1,8 @@
-// Theme choice, resolved to a concrete light or dark.
+// The app's light or dark theme. App.svelte puts resolved on data-theme, and tokens.css holds the
+// values for each.
 //
-// "auto" is resolved here rather than in CSS so the stylesheet states each theme once. A
-// prefers-color-scheme block would have to repeat the dark values - once for "the system says dark"
-// and once for "you asked for dark" - and the two would drift.
+// "auto" follows the system through matchMedia here. A prefers-color-scheme block in tokens.css
+// would need the dark values twice: once for the system and once for the reader's choice.
 
 export type ThemeChoice = 'auto' | 'light' | 'dark';
 export type Theme = 'light' | 'dark';
@@ -16,7 +16,7 @@ function stored(): ThemeChoice {
       return saved;
     }
   } catch {
-    // A page with storage disabled still gets a theme; it just does not remember one.
+    // Storage is disabled: use auto, and do not remember the choice.
   }
 
   return 'auto';
@@ -74,8 +74,8 @@ export function createTheme(site: Site = relearn) {
   let choice = $state<ThemeChoice>(stored());
   let systemDark = $state(systemPrefersDark());
 
-  // Only meaningful while the choice is "auto", but subscribing unconditionally keeps systemDark
-  // honest for the moment somebody switches back to it.
+  // systemDark matters only under "auto". It is kept current anyway, so a switch back to auto shows
+  // the system's present mode.
   if (typeof matchMedia === 'function') {
     matchMedia('(prefers-color-scheme: dark)')
       .addEventListener('change', (e) => { systemDark = e.matches; });
@@ -90,7 +90,7 @@ export function createTheme(site: Site = relearn) {
       return followsSite;
     },
 
-    // resolved is what goes on data-theme: never "auto", because the stylesheet has no such theme.
+    // resolved returns light or dark, never auto: tokens.css has no auto theme.
     get resolved(): Theme {
       if (siteMode !== null) {
         return siteMode;
@@ -111,8 +111,7 @@ export function createTheme(site: Site = relearn) {
       }
     },
 
-    // cycle is what the toolbar button does: the three states in the order somebody reaching for it
-    // expects - away from whatever they are looking at, then back to following the system.
+    // cycle moves to the next choice, auto -> light -> dark -> auto. ThemeToggle calls it.
     cycle() {
       this.set(choice === 'auto' ? 'light' : choice === 'light' ? 'dark' : 'auto');
     },

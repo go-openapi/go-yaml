@@ -17,7 +17,7 @@
 
 <style>
   button {
-    /* The three glyphs have different widths; a fixed box stops the toolbar twitching as it cycles. */
+    /* ◐, ☀ and ☾ differ in width. A fixed width keeps the toolbar from shifting when the glyph changes. */
     width: 1.85rem;
     padding: 0;
     justify-content: center;

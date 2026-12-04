@@ -2,9 +2,9 @@
  * SPDX-FileCopyrightText: Copyright 2015-2025 go-swagger maintainers
  * SPDX-License-Identifier: Apache-2.0
  *
- * The shared look, drawn only from tokens.css, and confined to .yp-root so an embedding page keeps
- * its own typography and its own buttons. Layered for the same reason the tokens are: a host that
- * wants a different control shape can say so without fighting specificity.
+ * Base rules for the app: box sizing, fonts, focus rings, text roles and buttons. Every value comes
+ * from tokens.css, and every selector starts at .yp-root, so the host page keeps its own fonts and
+ * buttons. Most rules sit in the yp.base layer, where an unlayered page rule can override them.
  */
 
 @layer yp.base {
@@ -22,8 +22,7 @@
     -webkit-font-smoothing: antialiased;
   }
 
-  /* One focus treatment everywhere. Keyboard only: a pointer user has a cursor to tell them where
-     they are, and a ring on every click reads as an error. */
+  /* A focus ring for keyboard focus only: :focus-visible skips a mouse click. */
   .yp-root :focus-visible {
     outline: 2px solid var(--yp-focus);
     outline-offset: 1px;
@@ -48,7 +47,7 @@
   .yp-root .yp-faint { color: var(--yp-fg-faint); }
   .yp-root .yp-error { color: var(--yp-error); }
 
-  /* A small uppercase label for a pane header or a group heading. */
+  /* A small uppercase label for a pane header or a menu group. */
   .yp-root .yp-label {
     font-size: var(--yp-fs-xs);
     font-weight: 600;
@@ -57,7 +56,7 @@
     color: var(--yp-fg-muted);
   }
 
-  /* A count or a status word riding next to a label. */
+  /* A rounded badge for a count or a status word beside a label. */
   .yp-root .yp-pill {
     display: inline-flex;
     align-items: center;
@@ -75,7 +74,7 @@
   .yp-root .yp-pill-warning { color: var(--yp-warning); background: var(--yp-warning-soft); }
   .yp-root .yp-pill-hint { color: var(--yp-hint); background: var(--yp-hint-soft); }
 
-  /* Scrolling regions. Every pane body is one, and none of them scrolls the page. */
+  /* A pane body that scrolls on its own. overscroll-behavior stops it scrolling the page. */
   .yp-root .yp-scroll {
     overflow: auto;
     flex: 1;
@@ -96,12 +95,11 @@
   }
 }
 
-/* The standalone page, and only it: #app is the mount point in our own index.html, and a doc-site
-   article that embeds the playground owns its page box and will size its own container.
- *
- * The shell is a column of flex children that each say min-height: 0, so it has no height of its own
- * - it takes whatever its parent gives it. Give it nothing and it collapses to the height of its
- * content, which reads as every pane being starved rather than as a missing rule. */
+/* The standalone page only: #app is the mount point in index.html. On the doc site the playground
+   shortcode sizes the host element instead.
+
+   .yp-root is a flex column whose children set min-height: 0, so it has no height of its own. Its
+   parent must give it one; without it, the app shrinks to its content and every pane looks empty. */
 @layer yp.page {
   html, body {
     margin: 0;
@@ -119,9 +117,9 @@
 }
 
 /*
- * Controls, outside any layer. A host page's unlayered rules beat layered ones at any specificity,
- * and the Relearn theme sets `button { padding: 0 }`. Unlayered, `.yp-root :where(button)` (0,1,0)
- * beats a bare `button` (0,0,1).
+ * Buttons and inputs, outside any layer. The Relearn theme sets `button { padding: 0 }` unlayered,
+ * which would beat any layered rule. Unlayered here, `.yp-root :where(button)` (0,1,0) beats the bare
+ * `button` (0,0,1).
  */
 .yp-root :where(button, .yp-btn) {
   display: inline-flex;
@@ -163,7 +161,7 @@
   filter: brightness(1.08);
 }
 
-/* A control that is chrome rather than an action: no border until you reach for it. */
+/* A toolbar button with no border or background until hovered, such as the theme toggle. */
 .yp-root .yp-btn-quiet {
   background: transparent;
   border-color: transparent;

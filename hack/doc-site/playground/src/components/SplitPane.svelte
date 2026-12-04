@@ -1,15 +1,10 @@
 <script lang="ts">
   import { untrack, type Snippet } from 'svelte';
 
-  // A two-pane split with a draggable separator.
-  //
-  // Hand-rolled rather than pulled from a component library: the whole of it is a pointer capture and
-  // an arrow-key handler, and a splitter is exactly the kind of layout primitive that would have to
-  // be re-themed to sit inside a doc-site page anyway.
-  //
-  // The separator is focusable and moves with the arrow keys, because a split that can only be
-  // adjusted by dragging cannot be adjusted at all by somebody using a keyboard - and the ratio
-  // decides how much of either pane you can read.
+  // SplitPane shows two panes, side by side or stacked, with a separator between them. Drag the
+  // separator to resize, or focus it with Tab and use the arrow keys (2%, or 10% with Shift), Home,
+  // End, and Enter or a double-click to go back to initial. ratio is the first pane's share, in
+  // percent, between min and max.
 
   let {
     start,
@@ -29,8 +24,8 @@
     stacked?: boolean;
   } = $props();
 
-  // Only the starting value: `initial` is where a double-click and Enter reset to, not something
-  // that drags the split around when a parent re-renders.
+  // untrack reads initial once. A parent that re-renders with a new initial changes where Enter and
+  // a double-click reset to, not the current ratio.
   let ratio = $state(untrack(() => initial));
   let container: HTMLDivElement;
   let dragging = $state(false);
@@ -38,8 +33,7 @@
   const clamp = (v: number) => Math.min(max, Math.max(min, v));
 
   function onPointerDown(event: PointerEvent) {
-    // Capture on the separator itself: without it a fast drag outruns the pointer and the split
-    // stops following, since the events land on whatever is underneath.
+    // Pointer capture sends every move to the separator, even when a fast drag leaves it.
     (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
     dragging = true;
   }
@@ -100,9 +94,8 @@
   <div class="pane">{@render start()}</div>
 
   <!--
-    A focusable separator with arrow keys is the ARIA window-splitter pattern itself, not an
-    oversight: the rule below cannot tell that role="separator" becomes a widget the moment it is
-    given a tabindex, which is exactly what the pattern asks for.
+    The ARIA window-splitter pattern asks for a focusable role="separator". Svelte's a11y checks
+    treat separator as non-interactive, so the two warnings are silenced here.
   -->
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -148,7 +141,7 @@
     background: var(--yp-bg);
   }
 
-  /* The hit area is wider than the line, which is one pixel and impossible to grab. */
+  /* The line is 1px wide; ::after widens the area that takes the pointer to 7px. */
   .sep {
     position: relative;
     width: 1px;
@@ -178,8 +171,7 @@
     background: var(--yp-accent);
   }
 
-  /* While a drag is in flight the panes must not swallow the pointer, or a fast move over the
-     editor lands on a text selection instead of the separator. */
+  /* During a drag the panes ignore the pointer, so a move over the editor does not select text. */
   .split.dragging .pane {
     pointer-events: none;
     user-select: none;
