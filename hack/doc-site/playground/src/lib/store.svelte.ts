@@ -80,13 +80,18 @@ export class Playground {
     this.sourceCursor = { from, to, nonce: ++this.#nonce };
   }
 
-  openExample(id: string) {
+  /** load puts an example in the editor without running it. An unknown id loads the first entry. */
+  load(id: string) {
     const chosen = exampleById(id);
     this.example = chosen.id;
     this.documentName = '';
     this.file = chosen.source();
     this.result = null;
     this.error = '';
+  }
+
+  openExample(id: string) {
+    this.load(id);
     this.run();
   }
 

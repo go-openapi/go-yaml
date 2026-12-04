@@ -19,6 +19,12 @@
     playground.wasmUrl = supplied;
   }
 
+  // A "Try it in the playground" link names the example to open: ?example=decoding/anchors.
+  const asked = new URLSearchParams(location.search).get('example');
+  if (asked) {
+    playground.load(asked);
+  }
+
   // Run on arrival, so the first thing a visitor sees is a recipe beside its output.
   $effect(() => {
     if (!playground.result && !playground.error && !playground.running) {
