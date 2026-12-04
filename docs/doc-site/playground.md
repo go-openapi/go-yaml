@@ -32,12 +32,26 @@ A demonstration. The first run downloads 5.6 MB and takes about half a second; l
 The playground sends each example's standard output to a file of its own, so the output pane parses nothing and one
 example's lines never mix with another's.
 
+## The YAML tabs
+
+Beside **Output**, four tabs draw the YAML documents of the file: every top-level `const` or `var` set to a
+backquoted string. When the file holds several, pick one at the right of the tab bar.
+
+- **Tokens**: the tokens the scanner cuts, in order, each with its type.
+- **AST**: the tree the parser builds, one `Document` per document of the stream.
+- **JSON**: the first document converted by `codec.ToJSON`.
+- **Colorized**: the document as `transform/colorize` writes it.
+
+Click a token, a node or a coloured stretch to select it in the editor. The tabs parse with the defaults, YAML 1.2
+with comments kept, whatever options the Go code passes. They work even when the Go code does not compile.
+
 ## What to try
 
 The **Examples** menu holds the [recipes](../examples/) from this site, each one the `example_test.go` file that
 `go test` checks. Edit one and it runs again 0.7 s after you stop typing.
 
 - Change a value in a recipe's YAML and watch its example fail.
+- Break the YAML, then open the **AST** tab to see the parse error drawn with its source lines.
 - A compile error shows with its line and column. Click the position to put the cursor there.
 
 ## Limits
