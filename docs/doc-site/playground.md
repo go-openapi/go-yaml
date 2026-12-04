@@ -16,14 +16,28 @@ A demonstration. The first run downloads 5.6 MB and takes about half a second; l
 
 {{< playground >}}
 
+## What Run does
+
+**Run** compiles the file in the editor and runs it in one of two ways:
+
+- **A file in `package main` with `func main`** runs `main`, as `go run` does. The output pane shows what it printed.
+  **Scratch** is one to start from.
+- **Any other file** runs each of its `Example` functions, as `go test` does, and compares what each one prints with
+  its `// Output:` comment. Each example gets a card: ✓ if the two match, ✗ if they differ, with what it printed
+  beside its `// Output:` comment. An example without an `// Output:` comment runs too, but has nothing to be checked
+  against. `go test` would compile it and not run it.
+
+`Test` and `Benchmark` functions do not run. Other functions run only when `main` or an example calls them.
+
+The playground sends each example's standard output to a file of its own, so the output pane parses nothing and one
+example's lines never mix with another's.
+
 ## What to try
 
 The **Examples** menu holds the [recipes](../examples/) from this site, each one the `example_test.go` file that
 `go test` checks. Edit one and it runs again 0.7 s after you stop typing.
 
-- A file with `Example` functions runs each one and compares what it prints with its `// Output:` comment, as
-  `go test` does. A failing example shows what it printed beside what it should have printed.
-- A file in `package main` runs `main`. **Scratch** is one to start from.
+- Change a value in a recipe's YAML and watch its example fail.
 - A compile error shows with its line and column. Click the position to put the cursor there.
 
 ## Limits
