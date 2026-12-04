@@ -1,0 +1,37 @@
+{{- /*
+  playground/example-id: the playground example a code block opens, or "".
+
+  Takes a dict with "file" (relative to docs/examples) and "output" (an
+  Example name, or ""):
+    - "<section>/<recipe>/example_test.go" opens the recipe "<section>/<recipe>";
+    - "tutorial/<page>/example_test.go" with output "Example_x" opens
+      "tutorial/<page>/x";
+    - "tutorial/<page>/testdata/<file>" opens the snippet of the Example that
+      reads the file through answer.Print or answer.PrintDocuments.
+  params.playground.unsupported lists the examples to skip.
+*/ -}}
+{{- $file := .file -}}
+{{- $output := .output -}}
+{{- $id := "" -}}
+{{- with findRESubmatch `^(conversion|decoding|documents|encoding)/([^/]+)/example_test\.go$` $file 1 -}}
+  {{- $id = printf "%s/%s" (index (index . 0) 1) (index (index . 0) 2) -}}
+{{- end -}}
+{{- with findRESubmatch `^tutorial/([^/]+)/example_test\.go$` $file 1 -}}
+  {{- if $output -}}
+    {{- $id = printf "tutorial/%s/%s" (index (index . 0) 1) (strings.TrimPrefix "_" (strings.TrimPrefix "Example" $output)) -}}
+  {{- end -}}
+{{- end -}}
+{{- with findRESubmatch `^tutorial/([^/]+)/(testdata/[^/]+)$` $file 1 -}}
+  {{- $page := index (index . 0) 1 -}}
+  {{- $data := index (index . 0) 2 -}}
+  {{- with resources.Get (printf "examples/tutorial/%s/example_test.go" $page) -}}
+    {{- $pattern := printf `func Example_?(\w*)\(\) \{\n\tanswer\.\w+\("%s"` (replaceRE `([.\-])` `\$1` $data) -}}
+    {{- with findRESubmatch $pattern .Content 1 -}}
+      {{- $id = printf "tutorial/%s/%s" $page (index (index . 0) 1) -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- if in (site.Params.playground.unsupported | default slice) $id -}}
+  {{- $id = "" -}}
+{{- end -}}
+{{- return $id -}}

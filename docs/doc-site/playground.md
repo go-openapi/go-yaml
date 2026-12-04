@@ -50,6 +50,15 @@ with comments kept, whatever options the Go code passes. They work even when the
 The **Examples** menu holds the [recipes](../examples/) from this site, each one the `example_test.go` file that
 `go test` checks. Edit one and it runs again 0.7 s after you stop typing.
 
+The menu also holds one entry per section of the [YAML tutorial](../tutorial/), 88 in all. Each entry is a file of
+its own: the section's YAML in a `src` constant, and the Example that prints the JSON go-yaml reads from it, with
+its `// Output:` comment. The tutorial reads its YAML from `testdata` files through an internal package; the
+playground can load neither, so the menu inlines both.
+
+Recipe pages, tutorial pages and pages that quote a recipe carry a **Try it in the playground** link under their
+first such code block. It opens the playground on that recipe, or on the page's first section, as
+`playground/?example=<id>`.
+
 - Change a value in a recipe's YAML and watch its example fail.
 - Break the YAML, then open the **AST** tab to see the parse error drawn with its source lines.
 - A compile error shows with its line and column. Click the position to put the cursor there.

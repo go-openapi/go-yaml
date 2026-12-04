@@ -125,6 +125,12 @@ params:
     versionMessage: ''
     buildTime: ''
 
+  # The playground: the code shortcode links no page to these examples, which it cannot run.
+  # src/lib/examples.ts in hack/doc-site/playground keeps the same list.
+  playground:
+    unsupported:
+      - decoding/selfdecode
+
   # Conformance metrics (populated by metrics.yaml)
   metrics:
     buckets: 0

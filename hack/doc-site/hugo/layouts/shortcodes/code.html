@@ -22,6 +22,13 @@
               of the expected output. Mutually exclusive with `lines` and
               `region`.
     nolink    Set to "true" to suppress the "Full source" footnote.
+
+  The first block on a page that quotes a file the playground opens gets a
+  "Try it in the playground" link, even under nolink: a recipe's
+  example_test.go opens that recipe; a tutorial page's testdata file, or its
+  example_test.go with output, opens the snippet of the Example that reads
+  it. params.playground.unsupported
+  lists the examples to skip.
 */ -}}
 {{- $file := .Get "file" -}}
 {{- if not $file -}}
@@ -148,10 +155,41 @@
   {{- end -}}
   {{- $content = delimit $cleaned "\n" -}}
   {{- highlight $content $lang $opts }}
-  {{- if not $nolink }}
+  {{- $tryit := "" -}}
+  {{- $mine := partial "playground/example-id.html" (dict "file" $file "output" $output) -}}
+  {{- if $mine -}}
+    {{- /* Link the page's first block that opens an example. The page source decides which block
+           that is, so every build, a rebuild under hugo server included, decides the same. */ -}}
+    {{- $key := printf "%s|%s|%s|%s" $file $output $region $lines -}}
+    {{- $first := "" -}}
+    {{- range findRE `\{\{<\s*code\s[^>]*>\}\}` .Page.RawContent -}}
+      {{- if not $first -}}
+        {{- $call := . -}}
+        {{- $arg := dict -}}
+        {{- range slice "file" "output" "region" "lines" -}}
+          {{- $value := "" -}}
+          {{- with findRESubmatch (printf `\b%s="([^"]*)"` .) $call 1 -}}
+            {{- $value = index (index . 0) 1 -}}
+          {{- end -}}
+          {{- $arg = merge $arg (dict . $value) -}}
+        {{- end -}}
+        {{- if partial "playground/example-id.html" (dict "file" $arg.file "output" $arg.output) -}}
+          {{- $first = printf "%s|%s|%s|%s" $arg.file $arg.output $arg.region $arg.lines -}}
+        {{- end -}}
+      {{- end -}}
+    {{- end -}}
+    {{- if eq $first $key -}}
+      {{- $tryit = printf "%s?example=%s" (relURL "playground/") $mine -}}
+    {{- end -}}
+  {{- end -}}
+  {{- if or (not $nolink) $tryit }}
     {{- $repo := site.Params.sourceRepository | default "https://github.com/go-openapi/go-yaml" -}}
     {{- $sourceURL := printf "%s/blob/master/docs/examples/%s%s" $repo $file $anchor }}
 
-<p class="code-source"><em>Full source: <a href="{{ $sourceURL }}" target="_blank" rel="noopener"><code>docs/examples/{{ $file }}</code></a></em></p>
+<p class="code-source"><em>
+  {{- if not $nolink }}Full source: <a href="{{ $sourceURL }}" target="_blank" rel="noopener"><code>docs/examples/{{ $file }}</code></a>{{ end }}
+  {{- if and (not $nolink) $tryit }} · {{ end }}
+  {{- with $tryit }}<a href="{{ . }}">Try it in the playground</a>{{ end -}}
+</em></p>
   {{- end }}
 {{- end -}}
