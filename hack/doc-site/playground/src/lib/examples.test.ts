@@ -11,11 +11,24 @@ describe('examples', () => {
     }
   });
 
-  // 17 recipe files under docs/examples, less selfdecode, plus the scratch program.
-  it('carries the scratch program and 16 recipes', () => {
+  // The scratch program; 17 recipe files under docs/examples, less selfdecode; and one entry per tutorial
+  // Example: 7 + 17 + 15 + 1 + 48.
+  it('carries the scratch program, 16 recipes and 88 tutorial sections', () => {
     expect(examples[0].id).toBe('scratch');
-    expect(examples).toHaveLength(17);
+    expect(examples.filter((e) => e.group === 'Recipes')).toHaveLength(16);
+    expect(examples.filter((e) => e.group.startsWith('Tutorial: '))).toHaveLength(88);
+    expect(examples).toHaveLength(105);
     expect(examples.map((e) => e.id)).not.toContain('decoding/selfdecode');
+  });
+
+  it('lists each group in one run, so the menu shows each heading once', () => {
+    const seen = new Set<string>();
+    examples.forEach((e, i) => {
+      if (i > 0 && e.group !== examples[i - 1].group) {
+        expect(seen.has(e.group), e.group).toBe(false);
+      }
+      seen.add(e.group);
+    });
   });
 
   it('gives every recipe a blurb and an Example function', () => {

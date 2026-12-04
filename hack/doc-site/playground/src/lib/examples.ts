@@ -1,13 +1,29 @@
 import type { SourceFile } from './types';
+import { snippetsOf } from './tutorial';
 
-// What the playground opens with, and what the Examples menu offers: a scratch main program, then
-// the recipes under docs/examples, read at build time. go test checks every recipe's output, and
+// What the playground opens with, and what the Examples menu offers: a scratch main program, the
+// recipes under docs/examples, and a snippet per tutorial section, all read at build time. go test checks every recipe's output, and
 // hack/playground's TestEveryRecipeRuns checks that each one also passes under ixgo.
 
 const recipes = import.meta.glob(
   '../../../../../docs/examples/{conversion,decoding,documents,encoding}/*/example_test.go',
   { query: '?raw', import: 'default', eager: true },
 ) as Record<string, string>;
+
+const tutorialFiles = import.meta.glob('../../../../../docs/examples/tutorial/*/example_test.go', {
+  query: '?raw',
+  import: 'default',
+  eager: true,
+}) as Record<string, string>;
+
+const tutorialData = import.meta.glob('../../../../../docs/examples/tutorial/*/testdata/*', {
+  query: '?raw',
+  import: 'default',
+  eager: true,
+}) as Record<string, string>;
+
+// The tutorial pages, in the order the doc site lists them.
+export const tutorialPages = ['basic', 'intermediate', 'advanced', 'more', 'bestiary'];
 
 // selfdecode calls codec.CustomUnmarshaler, a generic function. qexp does not export generic
 // functions, so the recipe fails to load.
@@ -17,6 +33,8 @@ export type Example = {
   /** "scratch", or the recipe's directory under docs/examples: "decoding/anchors". */
   id: string;
   title: string;
+  /** The heading the Examples menu lists it under. */
+  group: string;
   /** One line from the file: the doc comment of its first Example function. */
   blurb: string;
   source: () => SourceFile;
@@ -106,18 +124,45 @@ const recipeExamples: Example[] = Object.entries(recipes)
   .map(({ id, text }) => ({
     id,
     title: id.replace('/', ' / '),
+    group: 'Recipes',
     blurb: blurbOf(text),
     source: () => fileFor(tidy(text)),
   }));
+
+// Each tutorial Example becomes a snippet of its own; see tutorial.ts.
+const tutorialExamples: Example[] = tutorialPages.flatMap((page) => {
+  const dir = `/docs/examples/tutorial/${page}/`;
+  const entry = Object.entries(tutorialFiles).find(([path]) => path.endsWith(`${dir}example_test.go`));
+  if (!entry) {
+    return [];
+  }
+  const testdata: Record<string, string> = {};
+  for (const [path, text] of Object.entries(tutorialData)) {
+    const at = path.indexOf(`${dir}testdata/`);
+    if (at >= 0) {
+      testdata[path.slice(at + dir.length)] = text;
+    }
+  }
+
+  return snippetsOf(page, entry[1], testdata).map((snippet) => ({
+    id: snippet.id,
+    title: `${page} / ${snippet.id.slice(snippet.id.lastIndexOf('/') + 1)}`,
+    group: `Tutorial: ${page}`,
+    blurb: blurbOf(`${snippet.doc}func Example`),
+    source: () => fileFor(snippet.text),
+  }));
+});
 
 export const examples: Example[] = [
   {
     id: 'scratch',
     title: 'Scratch',
+    group: '',
     blurb: 'A main program that decodes into a type with its own UnmarshalText.',
     source: () => fileFor(scratch),
   },
   ...recipeExamples,
+  ...tutorialExamples,
 ];
 
 export const firstExample = 'decoding/anchors';

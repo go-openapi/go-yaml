@@ -2,7 +2,8 @@
   import { usePlayground } from '../lib/store.svelte';
   import { examples } from '../lib/examples';
 
-  // The Examples menu: the scratch program and the recipes from docs/examples.
+  // The Examples menu: the scratch program, the recipes and the tutorial sections from docs/examples,
+  // under a heading per group. It scrolls to the loaded example when it opens.
 
   const playground = usePlayground();
 
@@ -24,11 +25,21 @@
 
   {#if openList}
     <ul id="examples-list" class="list">
-      {#each examples as example (example.id)}
+      {#each examples as example, i (example.id)}
+        {#if example.group && example.group !== examples[i - 1]?.group}
+          <li class="group yp-label">{example.group}</li>
+        {/if}
         <li>
           <button
             class="item"
             class:on={example.id === playground.example}
+            {@attach (el) => {
+              // Scroll the list alone: scrollIntoView would also scroll the page and the app.
+              const list = el.closest('ul');
+              if (list && example.id === playground.example) {
+                list.scrollTop = (el.parentElement?.offsetTop ?? 0) - list.clientHeight / 3;
+              }
+            }}
             aria-current={example.id === playground.example ? 'true' : undefined}
             onclick={() => { playground.openExample(example.id); openList = false; }}
           >
@@ -63,7 +74,8 @@
   .list {
     position: absolute;
     top: calc(100% + var(--yp-s1));
-    left: 0;
+    /* The button sits at the right of the toolbar: open leftwards, inside the app. */
+    right: 0;
     z-index: 10;
     width: min(26rem, 80vw);
     margin: 0;
@@ -73,6 +85,12 @@
     border: 1px solid var(--yp-line-strong);
     border-radius: var(--yp-r3);
     box-shadow: var(--yp-shadow-2);
+    max-height: min(32rem, 70vh);
+    overflow-y: auto;
+  }
+
+  .group {
+    padding: var(--yp-s3) var(--yp-s3) var(--yp-s1);
   }
 
   .item {
