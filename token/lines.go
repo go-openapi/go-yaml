@@ -156,6 +156,10 @@ func (l *Lookback) commentBreaksAbove(tk *Token) int32 {
 // the last line of content stands for a blank line the scalar is written on, so
 // ">+" and "|+" reach that many lines further down the document.
 //
+// A last line of content may hold nothing but spaces, as in "|2-" over "  x" over "   ", whose value is "x\n ".
+// EndLine stops at the line above it, since the token's trailing run of blanks takes in that line. The value does not
+// end on a break then, so every break in its trailing run ends a line of content.
+//
 // The value's breaks measure the source only for a literal block. Folding rewrites the line structure --
 // "  x\n\n  y\n" folds to "x\ny\n" -- so a folded scalar's value holds fewer breaks than its source has lines.
 func linesSpannedBy(tk *Token, isContent bool) int {
@@ -164,7 +168,12 @@ func linesSpannedBy(tk *Token, isContent bool) int {
 		return lines
 	}
 
-	return lines + max(TrailingBreaksIn(tk.Value)-1, 0)
+	breaks := TrailingBreaksIn(tk.Value)
+	if value := tk.Value; value != "" && value[len(value)-1] != '\n' && value[len(value)-1] != '\r' {
+		return lines + breaks
+	}
+
+	return lines + max(breaks-1, 0)
 }
 
 // originBreaksBefore counts the breaks in the whole of prev's source text. It reads the token before prev, where
