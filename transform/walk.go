@@ -22,6 +22,12 @@ type Transformer interface {
 	Piece(w io.Writer, p Piece) error
 }
 
+// Flusher is a [Transformer] that holds output back between pieces. [Walk] calls Flush once, after the last piece,
+// for the transform to write what it still holds.
+type Flusher interface {
+	Flush(w io.Writer) error
+}
+
 // Func adapts a function to [Transformer].
 type Func func(w io.Writer, p Piece) error
 
@@ -79,7 +85,8 @@ func WithParserOptions(opts ...parser.Option) Option {
 // Walk reads src through and calls t for each piece of it, writing to w.
 //
 // The pieces tile the source, so a t that calls [Copy] for every piece writes src back byte for byte. The walk
-// holds one token between pieces, and a transform keeps whatever else it needs itself.
+// holds one token between pieces, and a transform keeps whatever else it needs itself. Where t is a [Flusher], Walk
+// calls its Flush after the last piece.
 //
 // Where the parse rejects the document, Walk returns its error and whatever was
 // written up to that point stands. Write to a buffer where a partial document
@@ -113,6 +120,11 @@ func Walk(w io.Writer, src []byte, t Transformer, opts ...Option) error {
 	}
 	if err := wk.finish(); err != nil {
 		return err
+	}
+	if flusher, ok := t.(Flusher); ok {
+		if err := flusher.Flush(w); err != nil {
+			return err
+		}
 	}
 	parserpool.Put(p, src)
 
