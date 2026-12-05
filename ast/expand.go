@@ -54,8 +54,6 @@ type expansion struct {
 	expanding map[Node]bool
 	// only, where set, limits the expansion to the aliases of these targets, and keeps every anchor.
 	only map[Node]bool
-	// flow counts the flow collections around the node being expanded. A copy written in one must be in flow style.
-	flow int
 }
 
 // node expands the aliases under n and returns what stands in n's place: n itself, an alias's copy of its target, or
@@ -81,10 +79,6 @@ func (ex *expansion) node(n Node) (Node, error) {
 	case *MappingKeyNode:
 		return node, ex.slot(&node.Value)
 	case *MappingNode:
-		if node.IsFlowStyle {
-			ex.flow++
-			defer func() { ex.flow-- }()
-		}
 		for _, entry := range node.Values {
 			if err := ex.entry(entry); err != nil {
 				return nil, err
@@ -95,10 +89,6 @@ func (ex *expansion) node(n Node) (Node, error) {
 	case *MappingValueNode:
 		return node, ex.entry(node)
 	case *SequenceNode:
-		if node.IsFlowStyle {
-			ex.flow++
-			defer func() { ex.flow-- }()
-		}
 		for i, value := range node.Values {
 			expanded, err := ex.node(value)
 			if err != nil {
@@ -123,7 +113,6 @@ func (ex *expansion) anchor(anchor *AnchorNode) (Node, error) {
 	if err != nil || value == nil {
 		return value, err
 	}
-	value = ex.spelled(value)
 	if comment := takeAnchorComment(anchor); comment != nil && value.GetComment() == nil {
 		if err := value.SetComment(comment); err != nil {
 			return nil, err
@@ -131,17 +120,6 @@ func (ex *expansion) anchor(anchor *AnchorNode) (Node, error) {
 	}
 
 	return value, nil
-}
-
-// spelled returns n, or an explicit "null" for an implicit one inside a flow collection: with its anchor or alias
-// gone, an implicit null writes nothing, and "[a, , b]" does not parse.
-func (ex *expansion) spelled(n Node) Node {
-	null, isNull := n.(*NullNode)
-	if !isNull || ex.flow == 0 || null.Token == nil || null.Token.Type != token.ImplicitNullType {
-		return n
-	}
-
-	return Null(token.New("null", "null", null.Token.Position))
 }
 
 // fitsAnImplicitKey reports whether n can stand before a ":" as it is: a scalar on one line, or a flow collection.
@@ -229,9 +207,6 @@ func (ex *expansion) alias(alias *AliasNode) (Node, error) {
 	// The copy keeps the comments inside the target, and takes the alias's own at its root: a comment written beside
 	// the anchored node describes that place, not this one.
 	copied := Clone(target)
-	if ex.flow > 0 {
-		setFlowStyle(copied, true)
-	}
 	TakeComment(copied)
 	comment := alias.GetComment()
 	if comment == nil && alias.Value != nil {
@@ -243,12 +218,7 @@ func (ex *expansion) alias(alias *AliasNode) (Node, error) {
 		}
 	}
 
-	expanded, err := ex.node(copied)
-	if err != nil {
-		return nil, err
-	}
-
-	return ex.spelled(expanded), nil
+	return ex.node(copied)
 }
 
 // aliasBudget returns the nodes a tree of n nodes may expand to.

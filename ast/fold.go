@@ -51,22 +51,14 @@ type folding struct {
 	dropped map[Node]bool
 }
 
-// folder walks one subtree. inFlow marks a subtree inside a flow collection, where a merged entry is set in flow style.
+// folder walks the tree.
 type folder struct {
 	*folding
-
-	inFlow bool
 }
 
 func (f folder) Visit(n Node) Visitor {
 	if f.err != nil {
 		return nil
-	}
-	switch collection := n.(type) {
-	case *MappingNode:
-		f.inFlow = f.inFlow || collection.IsFlowStyle
-	case *SequenceNode:
-		f.inFlow = f.inFlow || collection.IsFlowStyle
 	}
 	mapping, isMapping := n.(*MappingNode)
 	if !isMapping {
@@ -90,9 +82,6 @@ func (f folder) Visit(n Node) Visitor {
 		if merged[entry] {
 			copied, _ := Clone(entry).(*MappingValueNode)
 			dropComments(copied)
-			if f.inFlow {
-				copied.SetIsFlowStyle(true)
-			}
 			entries[i] = copied
 		}
 	}

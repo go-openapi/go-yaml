@@ -1931,9 +1931,13 @@ func present(c *CommentGroupNode) *CommentGroupNode {
 //
 // An entry built in block style, such as a node an edit put there, is written in flow: inside "[...]" or "{...}" a
 // line break would end the collection. Its comments are dropped, since one would comment out the rest of the line,
-// and a block scalar is written double-quoted. A mapping of one entry standing in a flow sequence keeps the form
+// a block scalar is written double-quoted, and an implicit null "null". A mapping of one entry standing in a flow sequence keeps the form
 // "[a: 1]" it was parsed from, with its value in flow.
 func (r *Renderer) flowEntry(n Node, inSequence bool) string {
+	if null, ok := n.(*NullNode); ok && null.Token != nil && null.Token.Type == token.ImplicitNullType {
+		// "[a, , b]" does not parse, so no parse leaves an implicit null here; an edit can.
+		return "null"
+	}
 	flow := r.bare().flowing()
 	if pair, ok := n.(*MappingNode); ok && inSequence && !pair.IsFlowStyle && len(pair.Values) == 1 &&
 		pair.Comment.Blank() && pair.HeadComment.Blank() {
