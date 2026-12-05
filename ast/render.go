@@ -1557,16 +1557,15 @@ func isFolded(tk *token.Token) bool {
 // styles that discard them.
 func (r *Renderer) foldedFromSource(n *LiteralNode, indent int) string {
 	value := n.Value.Value
-	origin := n.Source
 
-	// srcBreak holds the line break the source wrote, and foldedFromSource
-	// reads the origin with it. The renderer does not write it back: it writes
-	// "\n" whatever the document used, as it does everywhere else. Copying the
-	// source's break here would render a CRLF document to a mixture of both,
-	// so it would never settle; with a lone CR the content lines would drift a
-	// column right, a fold would stop folding, and in a nested position the
-	// result would not be a block scalar at all.
-	srcBreak := token.DetectLineBreakCharacter(origin)
+	// foldedFromSource reads the origin with every line break turned into
+	// "\n", and writes "\n" whatever the document used, as the renderer does
+	// everywhere else. Copying the source's break would render a CRLF document
+	// to a mixture of both, so it would never settle. A source may also mix
+	// breaks, as in ">3-\r\n  1.5\r\n\n\r": reading it with any one of them
+	// leaves the others inside the lines, and the content drifts right.
+	origin := strings.ReplaceAll(strings.ReplaceAll(n.Source, "\r\n", "\n"), "\r", "\n")
+	const srcBreak = "\n"
 
 	var content string
 	if strings.Trim(value, "\r\n") != "" {
@@ -1575,11 +1574,6 @@ func (r *Renderer) foldedFromSource(n *LiteralNode, indent int) string {
 		// blank, and the tail below is the whole of it.
 		lead := introducedIndent(origin, value, srcBreak)
 		content = trimTrailingBlankLines(origin, srcBreak, lead)
-
-		// Before dedenting, not after: dedentBy takes the lines apart at "\n",
-		// so a document written with lone carriage returns is one line to it
-		// and only the first loses its indentation.
-		content = strings.ReplaceAll(content, srcBreak, "\n")
 		content = dedentBy(content, lead)
 	}
 
