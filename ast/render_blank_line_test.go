@@ -4,6 +4,7 @@
 package ast_test
 
 import (
+	"bytes"
 	"testing"
 
 	"github.com/go-openapi/testify/v2/assert"
@@ -47,4 +48,31 @@ func TestFixedABlockScalarEndingOnALineOfSpacesHasNoBlankLineBelow(t *testing.T)
 	file, err := parser.ParseBytes([]byte("a: |2-\n  x\n   \n\nb: 1\n"))
 	require.NoError(t, err)
 	assert.True(t, file.Docs[0].Body.(*ast.MappingNode).Values[1].Key.GetToken().BlankLineAbove())
+}
+
+// TestFixedNoBlankLineOpensARender checks a render whose first node has a blank line above it in the source.
+//
+// "# c" over a blank over "a: 1", read without comments, has a blank line above "a" and nothing written above it. The
+// renderer wrote the blank line anyway, as "\na: 1", and that read back with nothing above "a" and rendered "a: 1".
+// File, String and Render all start on the node now. A blank line after a "---" is kept.
+func TestFixedNoBlankLineOpensARender(t *testing.T) {
+	for name, tc := range map[string]struct{ src, want, body string }{
+		"a mapping":                  {"# c\n\na: 1\n", "a: 1\n", "a: 1"},
+		"a sequence":                 {"# c\n\n- a\n", "- a\n", "- a"},
+		"after a document start":     {"---\n# c\n\na: 1\n", "---\n\na: 1\n", "a: 1"},
+		"the second document stands": {"# c\n\na: 1\n---\n# d\n\nb: 2\n", "a: 1\n---\n\nb: 2\n", "a: 1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			file, err := parser.ParseBytes([]byte(tc.src))
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, file.String())
+
+			body := file.Docs[0].Body
+			assert.Equal(t, tc.body, body.String())
+
+			var out bytes.Buffer
+			require.NoError(t, ast.NewRenderer().Render(&out, body))
+			assert.Equal(t, body.String(), out.String())
+		})
+	}
 }

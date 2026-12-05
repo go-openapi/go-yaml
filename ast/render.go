@@ -123,7 +123,7 @@ func (r *Renderer) Render(w io.Writer, n Node) error {
 		return r.renderKYAML(w, n)
 	}
 	lw := lineWriter{w: w}
-	r.fromMargin(n).render(n).writeTo(&lw, 0)
+	r.fromMargin(n).render(n).withoutLead().writeTo(&lw, 0)
 
 	return lw.err
 }
@@ -137,8 +137,10 @@ func (r *Renderer) Render(w io.Writer, n Node) error {
 // The first line starts in column 0, so a plain scalar there opening with "---"
 // or "..." comes out quoted, as it does at the top of a document: written plain,
 // it reads back as a document marker.
+//
+// A blank line the author left above n is not written: nothing stands above the result for it to separate.
 func (r *Renderer) String(n Node) string {
-	return r.fromMargin(n).render(n).string()
+	return r.fromMargin(n).render(n).withoutLead().string()
 }
 
 // File renders a whole file. It is separate from String because *File is not a
@@ -154,6 +156,9 @@ func (r *Renderer) File(n *File) string {
 	if len(docs) == 0 {
 		return ""
 	}
+	// A blank line above the first node has nothing above it to separate once a comment over it is dropped: "# c"
+	// over a blank over "a: 1", read without comments, would render "\na: 1", and that renders "a: 1".
+	docs[0] = docs[0].withoutLead()
 
 	// The final line break belongs to the file: a node's rendering never ends
 	// in one, so that it can be placed anywhere.
