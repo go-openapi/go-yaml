@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"io"
 
+	"github.com/go-openapi/go-yaml/ast"
 	"github.com/go-openapi/go-yaml/token"
 )
 
@@ -45,6 +46,20 @@ func Normalize(rewrites ...Rewrite) Transformer {
 type normalizer struct {
 	stripComments bool
 	quote         Quote
+	canonical     bool
+
+	// keepNext records that a tag CanonicalScalars kept was released before its scalar, which stays as written.
+	keepNext bool
+
+	// trimLead records that a tag dropped at the start of a line leaves its column to the next piece, whose leading
+	// blanks go.
+	trimLead bool
+
+	// afterBlockHeader records that the last piece was a block scalar's "|" or ">" header.
+	afterBlockHeader bool
+
+	// tag is a tag CanonicalScalars holds until the next piece shows what it stands on.
+	tag *heldTag
 
 	// flowDepth counts the flow collections open at the piece being written.
 	flowDepth int
@@ -70,8 +85,29 @@ func (n *normalizer) Piece(w io.Writer, p Piece) error {
 	}
 	n.track(p)
 
+	var (
+		forced ast.NodeType
+		keep   bool
+	)
+	if n.canonical {
+		var (
+			done bool
+			err  error
+		)
+		if forced, keep, done, err = n.releaseHeldTag(w, p); done || err != nil {
+			return err
+		}
+	}
 	if n.stripComments && p.Role == RoleComment {
 		return n.dropComment(w, p)
+	}
+	if n.canonical {
+		// A tag written on a key comes as a key piece, and may follow a tag written on the mapping.
+		if p.Role == RoleTag || p.Role == RoleKey {
+			if done, err := n.holdTag(w, p); done {
+				return err
+			}
+		}
 	}
 
 	if err := n.writeFiller(w); err != nil {
@@ -81,6 +117,16 @@ func (n *normalizer) Piece(w io.Writer, p Piece) error {
 		return err
 	}
 
+	// A block scalar's content comes as the value piece after its header, and stays as written.
+	blockContent := n.afterBlockHeader
+	n.afterBlockHeader = p.Token != nil && (p.Token.Type == token.LiteralType || p.Token.Type == token.FoldedType)
+	if n.canonical && !keep && !blockContent && (p.Role == RoleKey || p.Role == RoleValue) {
+		if text := n.canonicalText(p, forced); text != nil {
+			filler := p.Text[len(bytes.TrimRight(p.Text, " \t\r\n")):]
+
+			return n.writeText(w, append(text, filler...))
+		}
+	}
 	if n.quote != 0 && (p.Role == RoleKey || p.Role == RoleValue) {
 		if line, block := n.requote(p); line != nil {
 			filler := p.Text[len(bytes.TrimRight(p.Text, " \t\r\n")):]
@@ -99,6 +145,11 @@ func (n *normalizer) Piece(w io.Writer, p Piece) error {
 
 // Flush writes what the last piece left held: a scalar waiting on its form, and the blanks it ended with.
 func (n *normalizer) Flush(w io.Writer) error {
+	if n.tag != nil {
+		if _, _, err := n.releaseTag(w, Piece{}); err != nil {
+			return err
+		}
+	}
 	if n.held != nil {
 		if err := n.release(w, nil); err != nil {
 			return err
@@ -189,6 +240,10 @@ func (n *normalizer) writeFiller(w io.Writer) error {
 
 // writeLead writes the source before a piece. Line breaks that would open the output are left out.
 func (n *normalizer) writeLead(w io.Writer, lead []byte) error {
+	if n.trimLead {
+		n.trimLead = false
+		lead = bytes.TrimLeft(lead, " \t")
+	}
 	if !n.written {
 		lead = lead[lastBreakEnd(lead):]
 	}
@@ -216,7 +271,7 @@ func (n *normalizer) write(w io.Writer, b []byte) error {
 	}
 	last := b[len(b)-1]
 	n.atLineStart = last == '\n' || last == '\r'
-	if len(bytes.TrimLeft(b, " \t\r\n")) > 0 {
+	if len(bytes.TrimLeft(b, " \t\r\n\ufeff")) > 0 {
 		n.written = true
 	}
 
