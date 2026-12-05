@@ -413,6 +413,13 @@ func jsonTokensCloseWhereTheCollectionEndsCases() iter.Seq[jsonTokensCloseWhereT
 		{"an alias", "a: &x 1\nb: *x\n", "L2C6"},
 		{"a flow mapping", "{a: 1}\n", "L1C6"},
 		{"a flow sequence", "[1, 2]\n", "L1C6"},
+		{"a nested mapping before a key", "a:\n  b: 1\nc: 2\n", "L2C7 L3C5"},
+		{"a nested sequence before a key", "a:\n  - 1\nc: 2\n", "L2C6 L3C5"},
+		{"blanks after the last value", "a:\n  b: x y  \nc: 2\n", "L2C9 L3C5"},
+		{"a comment after the last value", "a:\n  b: 1 # n\n\nc: 2\n", "L2C7 L4C5"},
+		{"a kept literal block before a key", "a:\n  b: |+\n    x\n\nc: 2\n", "L3C6 L5C5"},
+		{"a folded block before a key", "a:\n  b: >\n    x\n    y\nc: 2\n", "L4C6 L5C5"},
+		{"an empty literal block before a key", "a:\n  b: |\nc: 2\n", "L2C7 L3C5"},
 	})
 }
 

@@ -335,11 +335,7 @@ func (t *jsonTokener) Enter(node ast.Node, at parser.Cursor) error {
 		return t.halted()
 	}
 
-	t.reach(node.GetToken())
-	if alias, ok := node.(*ast.AliasNode); ok && alias.Value != nil {
-		// The alias's own token is the "*". The walk does not enter the name under it.
-		t.reach(alias.Value.GetToken())
-	}
+	t.reachNode(node)
 
 	if _, isDirective := node.(*ast.DirectiveNode); isDirective && at.IsRoot() {
 		// A "%YAML" or "%TAG" line opens a document of its own, ahead of the
@@ -444,35 +440,6 @@ func (t *jsonTokener) Enter(node ast.Node, at parser.Cursor) error {
 	return t.halted()
 }
 
-// nodeAt returns the position of a node the walk hands over.
-//
-// An implicit null, as in "a:" or "- ", has no text. The parser gives its token the offset of the indicator that
-// implies it, the ":" or the "-", and a column one or two past that indicator. The column then disagrees with the
-// offset, and the closer after the null came out at a lower column than the null: "c:" gave null at 1:4 and "}" at
-// 1:2. nodeAt recounts the column from the offset, so the null points at its indicator.
-func (t *jsonTokener) nodeAt(node ast.Node) token.Position {
-	at := astutils.NodeAt(node)
-	tk := node.GetToken()
-	if tk == nil || tk.Type != token.ImplicitNullType {
-		return at
-	}
-
-	src := t.state.src
-	offset := at.Offset()
-	if offset >= len(src) {
-		return at
-	}
-	start := bytes.LastIndexByte(src[:offset], '\n') + 1
-	column := 1
-	for _, c := range src[start:offset] {
-		if utf8.RuneStart(c) {
-			column++
-		}
-	}
-
-	return token.At(int(at.Line), column, offset, at.IndentNum())
-}
-
 // tokenMapFrame records the state of one mapping being handed over.
 type tokenMapFrame struct {
 	// brought holds the names that earlier "<<" runs put into this mapping. closeMapping checks a later run
@@ -567,6 +534,54 @@ type tokenTagMark struct {
 	peeking bool
 	held    JSONToken
 	heldSet bool
+}
+
+// nodeAt returns the position of a node the walk hands over.
+//
+// An implicit null, as in "a:" or "- ", has no text. The parser gives its token the offset of the indicator that
+// implies it, the ":" or the "-", and a column one or two past that indicator. The column then disagrees with the
+// offset, and the closer after the null came out at a lower column than the null: "c:" gave null at 1:4 and "}" at
+// 1:2. nodeAt recounts the column from the offset, so the null points at its indicator.
+func (t *jsonTokener) nodeAt(node ast.Node) token.Position {
+	at := astutils.NodeAt(node)
+	tk := node.GetToken()
+	if tk == nil || tk.Type != token.ImplicitNullType {
+		return at
+	}
+
+	src := t.state.src
+	offset := at.Offset()
+	if offset >= len(src) {
+		return at
+	}
+	start := bytes.LastIndexByte(src[:offset], '\n') + 1
+	column := 1
+	for _, c := range src[start:offset] {
+		if utf8.RuneStart(c) {
+			column++
+		}
+	}
+
+	return token.At(int(at.Line), column, offset, at.IndentNum())
+}
+
+// reachNode records how far node reaches into the source. The walk does not enter the token under an alias or a
+// block scalar, so reachNode reaches it here.
+func (t *jsonTokener) reachNode(node ast.Node) {
+	t.reach(node.GetToken())
+	switch n := node.(type) {
+	case *ast.AliasNode:
+		// The alias's own token is the "*", and the name is the token under it.
+		if n.Value != nil {
+			t.reach(n.Value.GetToken())
+		}
+	case *ast.LiteralNode:
+		// A "|" or ">" scalar's own token is its header, and the text is the token under it.
+		if n.Value != nil {
+			t.reach(n.Value.GetToken())
+		}
+	default:
+	}
 }
 
 // pushMap opens the frame of a mapping being handed over. It reuses the brought slice grown by the last frame at
@@ -893,12 +908,22 @@ func (t *jsonTokener) closeAt(end *token.Token) token.Position {
 
 // reach records tk as the token reaching furthest into the source, when tk was cut from the source and ends
 // beyond the token recorded so far. It runs on every node, so it records offsets only, and endPosition counts.
+//
+// A token's extent runs on over the blanks and line breaks after its text, so the extents of a document's tokens
+// leave no gap between them. reach drops those, so a block closer stands just past "1" in "a:\n  b: 1\nc: 2\n",
+// and not on the line below.
 func (t *jsonTokener) reach(tk *token.Token) {
 	if tk == nil || !tk.FromSource() {
 		return
 	}
-	end := tk.EndOffset()
-	if end <= t.lastEndOffset || end <= tk.Position.Offset() || end > len(t.state.src) {
+	start, end := tk.Position.Offset(), tk.EndOffset()
+	if end > len(t.state.src) {
+		return
+	}
+	for end > start && isBlank(t.state.src[end-1]) {
+		end--
+	}
+	if end <= t.lastEndOffset || end <= start {
 		return
 	}
 
@@ -924,6 +949,11 @@ func (t *jsonTokener) endPosition() token.Position {
 	}
 
 	return token.At(line, column, t.lastEndOffset, 0)
+}
+
+// isBlank reports whether c is a space, a tab or a line break.
+func isBlank(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r'
 }
 
 // lineBreak is the separator endPosition counts.
