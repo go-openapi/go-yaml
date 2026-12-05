@@ -542,6 +542,10 @@ func (e *Encoder) encodeV3Scalar(text, tag string, style uint64, explicit bool, 
 	}
 
 	switch {
+	case e.layout != ast.LayoutDefault &&
+		(style&(v3DoubleQuotedStyle|v3SingleQuotedStyle|v3LiteralStyle|v3FoldedStyle) != 0 || forceQuote):
+		// The KYAML layout writes every string double-quoted, whatever style the node asked for.
+		return e.encodeString(text, column), tag
 	case style&v3DoubleQuotedStyle != 0 || forceQuote:
 		quotedText := strconv.Quote(text)
 

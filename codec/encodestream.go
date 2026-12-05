@@ -22,7 +22,8 @@ var errStreamFallback = errors.New("codec: value needs the tree encoder")
 // The tree stays for a comment map, which filters the tree by path; for smart anchors, which encode twice; for an
 // anchor callback, which receives the anchor nodes; and for a flow document, which the stream does not write.
 func (e *Encoder) streams() bool {
-	return !e.treeOnly && e.commentMap == nil && !e.enableSmartAnchor && e.anchorCallback == nil && !e.isFlowStyle
+	return !e.treeOnly && e.commentMap == nil && !e.enableSmartAnchor && e.anchorCallback == nil && !e.isFlowStyle &&
+		e.layout == ast.LayoutDefault
 }
 
 // encodeStream writes v as one document through s.

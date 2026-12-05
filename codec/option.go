@@ -349,6 +349,27 @@ func JSON() EncodeOption {
 	}
 }
 
+// KYAML writes each document as KYAML, the subset of YAML that kubectl writes with "-o kyaml": "---" above every
+// document, every mapping and sequence in flow style with one entry per line and a trailing comma, every string value
+// double-quoted, and a key quoted only where a reader could take it for another type. Anchors are expanded.
+//
+// KYAML fixes the layout, so [Encode] returns an error alongside [Indent], [IndentSequence], [Flow], [JSON],
+// [UseSingleQuote] or [UseLiteralStyleIfMultiline].
+func KYAML() EncodeOption {
+	return func(e *Encoder) error {
+		e.layout = ast.LayoutKYAML
+		return nil
+	}
+}
+
+// KYAMLCompact writes each document as KYAML on one line, as [KYAML] does with every line break removed.
+func KYAMLCompact() EncodeOption {
+	return func(e *Encoder) error {
+		e.layout = ast.LayoutKYAMLCompact
+		return nil
+	}
+}
+
 // MarshalAnchor calls callback for each anchor the encoder writes, with the anchor node and the value it anchors.
 //
 // The encoder finds an anchor by the address of its value. A decoded document encoded again therefore keeps its

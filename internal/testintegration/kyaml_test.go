@@ -7,12 +7,15 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-openapi/testify/v2/assert"
 	"github.com/go-openapi/testify/v2/require"
+	v3 "go.yaml.in/yaml/v3"
 	"sigs.k8s.io/yaml/kyaml"
 
 	"github.com/go-openapi/go-yaml/ast"
+	"github.com/go-openapi/go-yaml/codec"
 	"github.com/go-openapi/go-yaml/parser"
 )
 
@@ -102,4 +105,80 @@ func TestKYAMLMatchesTheReference(t *testing.T) {
 			})
 		}
 	}
+}
+
+type kyamlPort struct {
+	Name     string `json:"name"               yaml:"name"`
+	Port     int    `json:"port"               yaml:"port"`
+	Protocol string `json:"protocol,omitempty" yaml:"protocol,omitempty"`
+}
+
+type kyamlService struct {
+	APIVersion string            `json:"apiVersion"       yaml:"apiVersion"`
+	Kind       string            `json:"kind"             yaml:"kind"`
+	Labels     map[string]string `json:"labels,omitempty" yaml:"labels,omitempty"`
+	Ports      []kyamlPort       `json:"ports"            yaml:"ports"`
+	Note       string            `json:"note,omitempty"   yaml:"note,omitempty"`
+	Weight     float64           `json:"weight"           yaml:"weight"`
+	Enabled    *bool             `json:"enabled"          yaml:"enabled"`
+	Created    time.Time         `json:"created"          yaml:"created"`
+	Extra      map[string]any    `json:"extra,omitempty"  yaml:"extra,omitempty"`
+}
+
+// kyamlValues holds Go values whose YAML and JSON encodings agree on names and types, so the encoder and the
+// reference, which goes through encoding/json, can be compared byte for byte.
+var kyamlValues = map[string]any{
+	"map":       map[string]any{"b": 1, "a": "x", "no": true, "f": nil, "list": []any{1, "two", 3.5}},
+	"nested":    map[string]any{"a": map[string]any{"b": []any{map[string]any{"c": 1}, map[string]any{"d": 2}}}},
+	"empty":     map[string]any{"m": map[string]any{}, "s": []any{}},
+	"multiline": map[string]any{"s": "line one\nline two\n", "t": "  lead\nx"},
+	"list":      []any{"a", 1, false},
+	"bytes":     map[string]any{"b": []byte("hi")},
+	"any time":  map[string]any{"t": time.Date(2001, 12, 14, 21, 59, 43, 100, time.UTC)},
+	"service": kyamlService{
+		APIVersion: "v1",
+		Kind:       "Service",
+		Labels:     map[string]string{"app": "web", "kubernetes.io/name": "web", "1": "one"},
+		Ports:      []kyamlPort{{Name: "http", Port: 80}, {Name: "https", Port: 443, Protocol: "TCP"}},
+		Note:       "first line\nsecond line",
+		Weight:     0.25,
+		Created:    time.Date(2025, 12, 5, 10, 30, 0, 0, time.UTC),
+		Extra:      map[string]any{"yes": "on", "2001-12-14": 1},
+	},
+}
+
+func TestKYAMLMarshalMatchesTheReference(t *testing.T) {
+	for _, compact := range []bool{false, true} {
+		opt := codec.KYAML()
+		if compact {
+			opt = codec.KYAMLCompact()
+		}
+		for name, value := range kyamlValues {
+			t.Run(name, func(t *testing.T) {
+				var want bytes.Buffer
+				require.NoError(t, (&kyaml.Encoder{Compact: compact}).FromObject(value, &want))
+
+				got, err := codec.Marshal(value, opt)
+				require.NoError(t, err)
+
+				assert.Equal(t, want.String(), string(got))
+			})
+		}
+	}
+}
+
+func TestKYAMLWritesAYAMLv3NodeWithoutItsStyles(t *testing.T) {
+	str := func(value string, style v3.Style) *v3.Node {
+		return &v3.Node{Kind: v3.ScalarNode, Tag: "!!str", Value: value, Style: style}
+	}
+	node := &v3.Node{Kind: v3.MappingNode, Tag: "!!map", Content: []*v3.Node{
+		str("a", 0), str("x\ny\n", v3.LiteralStyle),
+		str("b", 0), str("no", v3.DoubleQuotedStyle),
+		str("c", 0), str("it's", v3.SingleQuotedStyle),
+	}}
+
+	got, err := codec.Marshal(node, codec.KYAMLCompact())
+	require.NoError(t, err)
+
+	assert.Equal(t, "---\n{a: \"x\\ny\\n\", b: \"no\", c: \"it's\"}\n", string(got))
 }

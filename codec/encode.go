@@ -63,6 +63,9 @@ type Encoder struct {
 	skipDuplicateMapKey        bool
 	commentMap                 map[nodeFilter][]*Comment
 	written                    bool
+	// layout is set by [KYAML] and [KYAMLCompact]. Under it every document opens with "---", and the indentation and
+	// style options are refused.
+	layout ast.Layout
 
 	line           int
 	column         int
@@ -104,6 +107,7 @@ func (e *Encoder) Encode(v any) error {
 	renderer := ast.NewRenderer(
 		ast.WithIndent(e.indentNum),
 		ast.WithIndentSequence(e.indentSequence),
+		ast.WithLayout(e.layout),
 	)
 
 	if e.streams() {
@@ -152,9 +156,9 @@ func (e *Encoder) EncodeToNode(v any) (ast.Node, error) {
 	return e.encodeTree(v)
 }
 
-// separate writes the "---" that opens every document after the first.
+// separate writes the "---" that opens every document after the first, and every document under [KYAML].
 func (e *Encoder) separate() error {
-	if e.written {
+	if e.written || e.layout != ast.LayoutDefault {
 		if _, err := io.WriteString(e.writer, "---\n"); err != nil {
 			return err
 		}
@@ -171,8 +175,26 @@ func (e *Encoder) prepare() error {
 			return err
 		}
 	}
+	if err := e.checkLayout(); err != nil {
+		return err
+	}
 	// Read once per call, never cached across calls: a RegisterCustomMarshaler between two calls takes effect.
 	e.noCustomMarshalers = len(e.customMarshalerMap) == 0 && !hasCustomMarshalers()
+
+	return nil
+}
+
+// checkLayout refuses an option KYAML fixes for itself: the indentation, flow or JSON style, the quote style and
+// block scalars.
+func (e *Encoder) checkLayout() error {
+	if e.layout == ast.LayoutDefault {
+		return nil
+	}
+	if e.indentNum != DefaultIndentSpaces || e.indentSequence || e.isFlowStyle || e.isJSONStyle || e.singleQuote ||
+		e.useLiteralStyleIfMultiline {
+		return errors.New("KYAML fixes its own indentation and style: drop Indent, IndentSequence, Flow, JSON, " +
+			"UseSingleQuote and UseLiteralStyleIfMultiline")
+	}
 
 	return nil
 }
@@ -531,8 +553,8 @@ func (e *Encoder) encodeValue(v reflect.Value, column int) (ast.Node, error) {
 		// "!!binary". A plain string cannot carry the tag, and that is half the
 		// reason the decoder builds a [Base64]. JSON has no tags and no binary
 		// type, so JSON output holds the base64 string alone, as ToJSON writes
-		// for the same document.
-		if e.isJSONStyle {
+		// for the same document. KYAML writes no tags either.
+		if e.isJSONStyle || e.layout != ast.LayoutDefault {
 			return e.encodeString(b.Canonical(), column), nil
 		}
 
@@ -693,6 +715,11 @@ func (e *Encoder) encodeBigFloat(v *big.Float, column int) ast.Node {
 }
 
 func (e *Encoder) isNeedQuoted(v string) bool {
+	if e.layout != ast.LayoutDefault {
+		// The KYAML layout quotes every string value and decides each key itself, from the string. Quoted here,
+		// the node's Value would hold the quotes.
+		return false
+	}
 	if e.isJSONStyle {
 		return true
 	}
