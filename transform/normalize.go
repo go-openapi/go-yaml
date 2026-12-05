@@ -6,6 +6,8 @@ package transform
 import (
 	"bytes"
 	"io"
+
+	"github.com/go-openapi/go-yaml/token"
 )
 
 // Rewrite is one rewrite [Normalize] applies. Pass [StripComments] and the others to Normalize.
@@ -42,6 +44,14 @@ func Normalize(rewrites ...Rewrite) Transformer {
 // first.
 type normalizer struct {
 	stripComments bool
+	quote         Quote
+
+	// flowDepth counts the flow collections open at the piece being written.
+	flowDepth int
+	// parentColumn is the column of the last key or "-" written, which a block scalar written after it indents past.
+	parentColumn int
+	// held is a scalar waiting for the next piece to choose between its block and one-line forms.
+	held *heldScalar
 
 	// filler holds the blanks the last piece written ended with.
 	filler []byte
@@ -53,6 +63,13 @@ type normalizer struct {
 
 // Piece writes p, rewritten.
 func (n *normalizer) Piece(w io.Writer, p Piece) error {
+	if n.held != nil {
+		if err := n.release(w, &p); err != nil {
+			return err
+		}
+	}
+	n.track(p)
+
 	if n.stripComments && p.Role == RoleComment {
 		return n.dropComment(w, p)
 	}
@@ -64,12 +81,55 @@ func (n *normalizer) Piece(w io.Writer, p Piece) error {
 		return err
 	}
 
+	if n.quote != 0 && (p.Role == RoleKey || p.Role == RoleValue) {
+		if line, block := n.requote(p); line != nil {
+			filler := p.Text[len(bytes.TrimRight(p.Text, " \t\r\n")):]
+			if block != nil {
+				n.held = &heldScalar{line: line, block: block, filler: filler}
+
+				return nil
+			}
+
+			return n.writeText(w, append(line, filler...))
+		}
+	}
+
 	return n.writeText(w, p.Text)
 }
 
-// Flush writes the blanks the last piece ended with.
+// Flush writes what the last piece left held: a scalar waiting on its form, and the blanks it ended with.
 func (n *normalizer) Flush(w io.Writer) error {
+	if n.held != nil {
+		if err := n.release(w, nil); err != nil {
+			return err
+		}
+	}
+
 	return n.writeFiller(w)
+}
+
+// track records the flow collections open and the column of the last key or "-".
+func (n *normalizer) track(p Piece) {
+	if p.Token == nil {
+		return
+	}
+	switch p.Role {
+	case RoleKey:
+		n.parentColumn = int(p.Token.Position.Column) - 1
+	case RoleIndicator:
+		switch p.Token.Type {
+		case token.SequenceStartType, token.MappingStartType:
+			n.flowDepth++
+		case token.SequenceEndType, token.MappingEndType:
+			n.flowDepth--
+		case token.SequenceEntryType:
+			n.parentColumn = int(p.Token.Position.Column) - 1
+		default:
+			// nothing to track
+		}
+	default:
+		// nothing to track
+	}
 }
 
 // dropComment leaves out a comment.
