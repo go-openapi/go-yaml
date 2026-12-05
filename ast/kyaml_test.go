@@ -117,3 +117,14 @@ func assertReadsAs(t *testing.T, doc, want string) {
 	require.NoError(t, err)
 	assert.JSONEq(t, want, string(got))
 }
+
+func TestKYAMLStopsAtTheAliasBudget(t *testing.T) {
+	file, err := parser.ParseBytes(laughs())
+	require.NoError(t, err)
+
+	var out bytes.Buffer
+	err = ast.NewRenderer(ast.WithLayout(ast.LayoutKYAML)).RenderFile(&out, file)
+	require.ErrorIs(t, err, ast.ErrKYAML)
+	require.ErrorIs(t, err, ast.ErrAliasBudget)
+	assert.Zero(t, out.Len())
+}

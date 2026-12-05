@@ -64,11 +64,14 @@ type kyamlWriter struct {
 	quiet int
 	// merging holds the merge sources being expanded, to stop a merge that reaches back into itself.
 	merging map[MapNode]bool
+	// budget counts down the nodes left to write. An alias or a merge writes its target again, so a chain of them
+	// multiplies the output; the budget follows the ExpandAliases rule.
+	budget int
 }
 
 // renderKYAML writes n to w. It builds the text first, so a tree KYAML cannot write leaves w untouched.
 func (r *Renderer) renderKYAML(w io.Writer, n Node) error {
-	kw := kyamlWriter{compact: r.layout == LayoutKYAMLCompact}
+	kw := kyamlWriter{compact: r.layout == LayoutKYAMLCompact, budget: aliasBudget(countNodes(n))}
 	if err := kw.node(n, 0, kw.compact); err != nil {
 		return err
 	}
@@ -85,6 +88,7 @@ func (r *Renderer) fileKYAML(w io.Writer, f *File) error {
 		if doc.Body == nil {
 			continue
 		}
+		kw.budget = aliasBudget(countNodes(doc))
 		kw.buf.WriteString("---\n")
 		if err := kw.document(doc); err != nil {
 			return err
@@ -242,6 +246,13 @@ func (kw *kyamlWriter) indent(level int) {
 }
 
 func (kw *kyamlWriter) node(n Node, level int, compact bool) error {
+	if n == nil {
+		return nil
+	}
+	if kw.budget--; kw.budget < 0 {
+		return fmt.Errorf("%w: %w", ErrKYAML, ErrAliasBudget)
+	}
+
 	switch node := n.(type) {
 	case nil:
 		return nil

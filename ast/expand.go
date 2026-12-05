@@ -10,9 +10,10 @@ import (
 	"github.com/go-openapi/go-yaml/token"
 )
 
-// ErrAliasBudget is returned by [ExpandAliases] for a tree whose aliases expand to more nodes than its budget: 1024,
-// and 32 for each node of the tree. A chain of aliases multiplies what it names, so a few hundred bytes of YAML can
-// name hundreds of millions of nodes. The decoder bounds a decode by the same rule, counted in bytes.
+// ErrAliasBudget is returned by [ExpandAliases], and with [ErrKYAML] by a KYAML render, for a tree whose aliases
+// expand to more nodes than its budget: 1024, and 32 for each node of the tree. A chain of aliases multiplies what it
+// names, so a few hundred bytes of YAML can name hundreds of millions of nodes. The decoder bounds a decode by the
+// same rule, counted in bytes.
 var ErrAliasBudget = errors.New("the aliases expand to more nodes than the tree accounts for")
 
 // ErrAliasCycle is returned by [ExpandAliases] for an alias inside the node it names, as in "&x [ *x ]": the
