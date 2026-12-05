@@ -94,6 +94,8 @@ func init() {
 			"Indent":                     reflect.ValueOf(q.Indent),
 			"IndentSequence":             reflect.ValueOf(q.IndentSequence),
 			"JSON":                       reflect.ValueOf(q.JSON),
+			"KYAML":                      reflect.ValueOf(q.KYAML),
+			"KYAMLCompact":               reflect.ValueOf(q.KYAMLCompact),
 			"LineComment":                reflect.ValueOf(q.LineComment),
 			"Marshal":                    reflect.ValueOf(q.Marshal),
 			"MarshalAnchor":              reflect.ValueOf(q.MarshalAnchor),
