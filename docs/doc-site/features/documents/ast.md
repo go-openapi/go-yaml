@@ -113,9 +113,38 @@ if err := r.Render(&buf, f.Docs[0].Body); err != nil {
 }
 ```
 
-The options are `WithComments`, `WithIndent`, `WithIndentSequence` and
-`WithAliasTargets`. The encoder drives this same renderer, which is why encoding
-and rendering a tree agree.
+The options are `WithComments`, `WithIndent`, `WithIndentSequence`,
+`WithAliasTargets` and `WithLayout`. The encoder drives this same renderer, which
+is why encoding and rendering a tree agree.
+
+`WithLayout` rewrites the punctuation and indentation of every node:
+
+| layout | output |
+|---|---|
+| `LayoutDefault` | each collection in the style it was parsed or built in |
+| `LayoutBlock` | every non-empty collection in block style; see [Turn flow collections into blocks](../../../examples/documents/block-layout/) |
+| `LayoutKYAML` | KYAML, the subset of YAML that `kubectl get -o kyaml` writes; see [Write KYAML](../../../examples/encoding/kyaml/) |
+| `LayoutKYAMLCompact` | KYAML on one line, without comments |
+
+A layout applies to `Render` and `RenderFile`. The KYAML layouts return
+`ast.ErrKYAML` for a tree KYAML cannot hold. `Verbatim` and `VerbatimFile` copy
+the source, and return `ast.ErrVerbatimLayout` under any layout but
+`LayoutDefault`.
+
+## Sorting and expanding
+
+Three functions edit a tree in place, before it is rendered. Call them on a
+`Clone` to keep the parsed tree as it was.
+
+| function | edit |
+|---|---|
+| `SortKeys(n)` | sorts every mapping under `n` by key; comments move with their entries, and an alias that sorts above its anchor changes places with it. See [Sort a document's keys](../../../examples/documents/sort-keys/). |
+| `ExpandAliases(n)` | replaces every alias with a copy of the node it names, and removes the anchors. |
+| `FoldMerges(n)` | replaces each `<<` entry that merges with the entries it brings in, after the mapping's own. |
+
+`ExpandAliases` returns `ErrAliasBudget` for a document whose aliases name too
+much, and both expansions return `ErrAliasCycle` for a node that holds an alias
+to itself. See [Expand aliases and merges](../../../examples/documents/expand/).
 
 ## Writing a document back as it was
 

@@ -137,6 +137,29 @@ transformer as a piece without it, and with it a directive written after a
 comment reaches the transformer twice. `parser.WithOmitNodePaths` is already
 passed; use `WithNodePaths` to turn the paths on.
 
+## Normalize
+
+`transform.Normalize` returns a transformer that rewrites a document token by
+token, and copies everything else. Each option adds one rewrite, and all of
+them run in one pass:
+
+| option | effect |
+|---|---|
+| `StripComments()` | drops each comment, with its line where it stood alone and with the spaces before it after a value |
+| `QuoteStyle(DoubleQuote)`, `QuoteStyle(SingleQuote)` | writes each quoted scalar in one style; a value single quotes cannot hold stays double-quoted, and a quoted scalar written over several lines becomes a `>-` block where the block reads back the same value |
+| `CanonicalScalars()` | writes each plain scalar so that YAML 1.1 and YAML 1.2 read it alike: `yes` as `true`, `0x1F` as `31`, a 1.1 timestamp with `!!timestamp`, a string another version would read as something else quoted; drops the tags this makes redundant |
+
+```go
+err := transform.Walk(os.Stdout, src, transform.Normalize(
+	transform.StripComments(),
+	transform.QuoteStyle(transform.DoubleQuote),
+	transform.CanonicalScalars(),
+))
+```
+
+The recipe [Normalize a document for YAML 1.2](../../../examples/documents/normalize/)
+shows each rewrite on a YAML 1.1 file.
+
 ## Color
 
 `transform/colorize` writes a document with ANSI colors. It does not run on
