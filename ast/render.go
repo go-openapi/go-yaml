@@ -352,6 +352,11 @@ func (r *Renderer) renderNode(n Node) rendered {
 	case *TagNode:
 		return leaf(r.tag(node))
 	case *LiteralNode:
+		if r.forceFlow {
+			// A block scalar cannot stand inside a flow collection.
+			return leaf(strconv.Quote(node.Value.Value))
+		}
+
 		return leaf(r.literal(node))
 	case *StringNode:
 		return leaf(r.stringNode(node))
@@ -404,7 +409,7 @@ func (r *Renderer) mapping(n *MappingNode) rendered {
 
 		entries := make([]string, 0, len(n.Values))
 		for _, value := range n.Values {
-			entries = append(entries, r.inline(value))
+			entries = append(entries, r.flowEntry(value, false))
 		}
 
 		return r.withComment(leaf("{"+strings.Join(entries, ", ")+"}"), n.Comment)
@@ -945,7 +950,7 @@ func (r *Renderer) sequence(n *SequenceNode) rendered {
 
 		entries := make([]string, 0, len(n.Values))
 		for _, value := range n.Values {
-			entries = append(entries, r.inline(value))
+			entries = append(entries, r.flowEntry(value, true))
 		}
 
 		return r.withComment(leaf("["+strings.Join(entries, ", ")+"]"), n.Comment)
@@ -1870,7 +1875,7 @@ func (r *Renderer) flowBlock(open, closing string, values []Node, comments flowC
 
 		// The ',' separates the entries, so it goes before the comment: after
 		// it, it would be commented out along with the rest of the line.
-		entry := bare.inline(value)
+		entry := bare.flowEntry(value, open == "[" || strings.HasPrefix(open, "[ "))
 		if i < len(values)-1 {
 			entry += ","
 		}
@@ -1922,6 +1927,22 @@ func present(c *CommentGroupNode) *CommentGroupNode {
 }
 
 // inline renders a node for a context that cannot hold a line break.
+// flowEntry writes n as an entry of a flow collection, on one line.
+//
+// An entry built in block style, such as a node an edit put there, is written in flow: inside "[...]" or "{...}" a
+// line break would end the collection. Its comments are dropped, since one would comment out the rest of the line,
+// and a block scalar is written double-quoted. A mapping of one entry standing in a flow sequence keeps the form
+// "[a: 1]" it was parsed from, with its value in flow.
+func (r *Renderer) flowEntry(n Node, inSequence bool) string {
+	flow := r.bare().flowing()
+	if pair, ok := n.(*MappingNode); ok && inSequence && !pair.IsFlowStyle && len(pair.Values) == 1 &&
+		pair.Comment.Blank() && pair.HeadComment.Blank() {
+		return flow.inline(pair.Values[0])
+	}
+
+	return flow.inline(n)
+}
+
 func (r *Renderer) inline(n Node) string {
 	return strings.TrimLeft(strings.ReplaceAll(r.text(n), "\n", " "), " ")
 }
