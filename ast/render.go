@@ -119,7 +119,7 @@ func NewRenderer(opts ...RenderOption) *Renderer {
 
 // Render writes n to w.
 func (r *Renderer) Render(w io.Writer, n Node) error {
-	if r.layout != LayoutDefault {
+	if r.layout.kyaml() {
 		return r.renderKYAML(w, n)
 	}
 	lw := lineWriter{w: w}
@@ -168,7 +168,7 @@ func (r *Renderer) File(n *File) string {
 // RenderFile writes every document of f to w. Under [LayoutKYAML] each document opens with "---" and ends with a
 // line break.
 func (r *Renderer) RenderFile(w io.Writer, f *File) error {
-	if r.layout != LayoutDefault {
+	if r.layout.kyaml() {
 		return r.fileKYAML(w, f)
 	}
 	_, err := io.WriteString(w, r.File(f))
@@ -230,7 +230,7 @@ func (r *Renderer) flowing() *Renderer {
 
 // flowsInline reports whether a collection is written on one line.
 func (r *Renderer) flowsInline(flowStyle bool) bool {
-	return r.forceFlow || flowStyle
+	return r.forceFlow || flowStyle && r.layout != LayoutBlock
 }
 
 // endsOnAComment reports whether n renders with a comment at the end of its
@@ -420,9 +420,9 @@ func (r *Renderer) mapping(n *MappingNode) rendered {
 		return r.withComment(leaf("{"+strings.Join(entries, ", ")+"}"), n.Comment)
 	}
 
-	lines := make([]rendered, 0, len(n.Values)+1)
-	if r.comments && !n.Comment.Blank() {
-		lines = append(lines, r.render(n.Comment))
+	lines := make([]rendered, 0, len(n.Values)+2)
+	if r.comments {
+		lines = append(lines, r.commentsAbove(n.IsFlowStyle, n.Comment, n.StartComment)...)
 	}
 	for _, value := range n.Values {
 		lines = append(lines, r.render(value))
@@ -543,7 +543,9 @@ func (r *Renderer) implicitKey(key Node) string {
 		return strconv.Quote(s.Value)
 	}
 
-	return r.bare().inline(key)
+	// A collection key stays in flow style whatever the layout: on one line, a block collection reads as something
+	// else ("- a - b:").
+	return r.bare().flowing().inline(key)
 }
 
 // maxImplicitKey is the most characters YAML 1.2 lets an implicit key take, the key as written and the space before
@@ -610,20 +612,26 @@ func (r *Renderer) hoistBlockComment(key, n Node, value rendered) (string, rende
 		return "", value
 	}
 
-	var comment *CommentGroupNode
+	var (
+		comment   *CommentGroupNode
+		wasInFlow bool
+	)
 	switch node := n.(type) {
 	case *MappingNode:
 		if r.flowsInline(node.IsFlowStyle) || len(node.Values) == 0 {
 			return "", value
 		}
-		comment = node.Comment
+		comment, wasInFlow = firstAbove(node.IsFlowStyle, node.Comment, node.StartComment), node.IsFlowStyle
 	case *SequenceNode:
 		if r.flowsInline(node.IsFlowStyle) || len(node.Values) == 0 {
 			return "", value
 		}
-		comment = node.Comment
+		comment, wasInFlow = firstAbove(node.IsFlowStyle, node.Comment, node.StartComment), node.IsFlowStyle
 	}
-	if comment.Blank() || !sameLine(comment, key) {
+	// A flow collection written in block style by LayoutBlock: its first comment goes on the key's line wherever the
+	// source had it, "a: [" over "x" over "] # c" as "a: # c". A group of several comments stays above the entries.
+	toKeyLine := wasInFlow && !comment.Blank() && len(comment.Comments) == 1
+	if !toKeyLine && (comment.Blank() || !sameLine(comment, key)) {
 		// Written on its own line above the block, it is a comment on the block
 		// and stays there.
 		return "", value
@@ -939,6 +947,34 @@ func (r *Renderer) sequenceEntry(n Node) (rendered, bool) {
 	return piece.hangingBy(markerWidth), false
 }
 
+// commentsAbove returns the comments a block collection writes above its entries. A collection parsed in flow style
+// and written in block style by [LayoutBlock] has two: start, written after its opening bracket, then comment,
+// written after its closing one. They keep that order.
+func (r *Renderer) commentsAbove(flowStyle bool, comment, start *CommentGroupNode) []rendered {
+	groups := []*CommentGroupNode{comment, start}
+	if flowStyle {
+		groups[0], groups[1] = start, comment
+	}
+
+	var lines []rendered
+	for _, group := range groups {
+		if !group.Blank() {
+			lines = append(lines, r.render(group))
+		}
+	}
+
+	return lines
+}
+
+// firstAbove returns the first comment group [Renderer.commentsAbove] writes for a collection.
+func firstAbove(flowStyle bool, comment, start *CommentGroupNode) *CommentGroupNode {
+	if flowStyle && !start.Blank() {
+		return start
+	}
+
+	return comment
+}
+
 // markerWidth is the width of the "- " and "? " markers, after which an entry
 // starts on the marker's line.
 const markerWidth = 2
@@ -961,9 +997,9 @@ func (r *Renderer) sequence(n *SequenceNode) rendered {
 		return r.withComment(leaf("["+strings.Join(entries, ", ")+"]"), n.Comment)
 	}
 
-	lines := make([]rendered, 0, len(n.Values)+1)
-	if r.comments && !n.Comment.Blank() {
-		lines = append(lines, r.render(n.Comment))
+	lines := make([]rendered, 0, len(n.Values)+2)
+	if r.comments {
+		lines = append(lines, r.commentsAbove(n.IsFlowStyle, n.Comment, n.StartComment)...)
 	}
 	for i, value := range n.Values {
 		// A comment group on a block scalar has no room on the "- " line.

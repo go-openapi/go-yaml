@@ -35,11 +35,19 @@ const (
 	LayoutKYAML
 	// LayoutKYAMLCompact writes KYAML on one line, without comments.
 	LayoutKYAMLCompact
+	// LayoutBlock writes every non-empty collection in block style. An empty one stays "{}" or "[]", and a
+	// collection used as a key stays in flow style.
+	LayoutBlock
 )
 
 // WithLayout sets the layout of the rendered text.
 func WithLayout(l Layout) RenderOption {
 	return func(r *Renderer) { r.layout = l }
+}
+
+// kyaml reports whether the layout writes KYAML.
+func (l Layout) kyaml() bool {
+	return l == LayoutKYAML || l == LayoutKYAMLCompact
 }
 
 // ErrKYAML is returned for a tree that KYAML cannot write: a key that is a collection, a tag outside the core

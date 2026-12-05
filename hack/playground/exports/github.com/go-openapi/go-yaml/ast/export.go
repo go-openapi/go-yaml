@@ -177,6 +177,7 @@ func init() {
 			"Folds":              {Typ: reflect.TypeOf(q.Folds), Value: constant.MakeInt64(int64(q.Folds))},
 			"InfinityType":       {Typ: reflect.TypeOf(q.InfinityType), Value: constant.MakeInt64(int64(q.InfinityType))},
 			"IntegerType":        {Typ: reflect.TypeOf(q.IntegerType), Value: constant.MakeInt64(int64(q.IntegerType))},
+			"LayoutBlock":        {Typ: reflect.TypeOf(q.LayoutBlock), Value: constant.MakeInt64(int64(q.LayoutBlock))},
 			"LayoutDefault":      {Typ: reflect.TypeOf(q.LayoutDefault), Value: constant.MakeInt64(int64(q.LayoutDefault))},
 			"LayoutKYAML":        {Typ: reflect.TypeOf(q.LayoutKYAML), Value: constant.MakeInt64(int64(q.LayoutKYAML))},
 			"LayoutKYAMLCompact": {Typ: reflect.TypeOf(q.LayoutKYAMLCompact), Value: constant.MakeInt64(int64(q.LayoutKYAMLCompact))},
