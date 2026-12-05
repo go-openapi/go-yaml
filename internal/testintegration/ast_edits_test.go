@@ -103,3 +103,28 @@ func TestFoldMergesKeepsTheCorpusValue(t *testing.T) {
 	t.Logf("%d documents with a merge", checked)
 	assert.Greater(t, checked, 10)
 }
+
+func TestSortKeysKeepsTheCorpusValue(t *testing.T) {
+	sortKeys := func(n ast.Node) error {
+		ast.SortKeys(n)
+
+		return nil
+	}
+	// Sorting the rendered document again moves nothing. The check compares two renders of the second parse, so a
+	// render that changes on a second pass for its own reasons does not count as unsorted.
+	unsorted := func(f *ast.File) bool {
+		again, err := parser.ParseBytes([]byte(f.String()), parser.WithMergeKeys())
+		if err != nil {
+			return true
+		}
+		before := again.String()
+		for _, doc := range again.Docs {
+			ast.SortKeys(doc)
+		}
+
+		return again.String() != before
+	}
+	checked := checkEdit(t, editCases(t, ""), sortKeys, unsorted)
+	t.Logf("%d documents", checked)
+	assert.Greater(t, checked, 1000)
+}
