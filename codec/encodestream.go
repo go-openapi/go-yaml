@@ -130,7 +130,7 @@ func (e *Encoder) streamTarget(v reflect.Value) (reflect.Value, streamKind) {
 		if _, layout := v3NodeValue(v); layout != nil {
 			return v, streamNone
 		}
-		if e.canEncodeByMarshaler(v) || v.Type() == reflect.TypeFor[Base64]() {
+		if e.canEncodeByMarshaler(v) || v.Type() == reflect.TypeFor[Base64]() || isByteSlice(v.Type()) {
 			return v, streamNone
 		}
 

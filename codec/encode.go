@@ -6,6 +6,7 @@ package codec
 import (
 	"bytes"
 	"encoding"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -525,8 +526,7 @@ func (e *Encoder) encodeValue(v reflect.Value, column int) (ast.Node, error) {
 	// Compare the value's type instead of reading it through
 	// reflect.Value.Interface. Interface panics on an unexported field, and the
 	// encoder writes a struct holding one like any other.
-	if v.Type() == reflect.TypeFor[Base64]() {
-		b := Base64(v.String())
+	if b, binary := binaryOf(v); binary {
 		// The tag goes back on, so a document read and written again keeps its
 		// "!!binary". A plain string cannot carry the tag, and that is half the
 		// reason the decoder builds a [Base64]. JSON has no tags and no binary
@@ -542,8 +542,27 @@ func (e *Encoder) encodeValue(v reflect.Value, column int) (ast.Node, error) {
 	return e.encodeKind(v, column)
 }
 
+// binaryOf returns the base64 text of a [Base64] or of a byte slice, and reports whether v is one.
+//
+// A byte slice is written as YAML's "!!binary", where go.yaml.in/yaml/v3 writes a sequence of integers, one per byte.
+// encoding/json writes the same base64 text as a string. A byte array stays a sequence, as in encoding/json.
+func binaryOf(v reflect.Value) (Base64, bool) {
+	switch {
+	case v.Type() == reflect.TypeFor[Base64]():
+		return Base64(v.String()), true
+	case isByteSlice(v.Type()):
+		return Base64(base64.StdEncoding.EncodeToString(v.Bytes())), true
+	default:
+		return "", false
+	}
+}
+
+func isByteSlice(t reflect.Type) bool {
+	return t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.Uint8
+}
+
 // encodeKind writes v by its kind, once encodeValue has ruled out a null, a tagged time, a node, a go.yaml.in/yaml/v3
-// Node, a marshaler and a Base64. A streamed encode calls it for a scalar it has run those checks on.
+// Node, a marshaler, a Base64 and a byte slice. A streamed encode calls it for a scalar it has run those checks on.
 func (e *Encoder) encodeKind(v reflect.Value, column int) (ast.Node, error) {
 	switch v.Type().Kind() {
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:

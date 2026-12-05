@@ -49,6 +49,12 @@ v3's rule. See [Struct tags](../../values/struct-tags/).
 
 A repeated key is an error in both: `mapping key "a" already defined`.
 
+**A `[]byte` is written as `!!binary`.** `[]byte("hi")` becomes `!!binary aGk=`,
+where v3 writes a sequence of integers, `- 104` and `- 105`. Both forms decode
+into a `[]byte` here, and v3 cannot read `!!binary` into one. Under
+`codec.JSON()` the value is the base64 string `"aGk="`, as `encoding/json`
+writes it. A byte array, `[N]byte`, stays a sequence.
+
 **The document tree is `ast`, not `yaml.Node`.** Parse with `parser.ParseBytes`
 to get an `*ast.File`, and see [Documents](../../documents/). A v3 `yaml.Node`
 still works as a field or in a hook, as below.

@@ -74,6 +74,7 @@ func encoderCases() iter.Seq[encodeCase] {
 		encodeOmitOptionCases(),
 		encodeFlowCases(),
 		encodeMarshalerCases(),
+		encodeBytesCases(),
 	)
 }
 
