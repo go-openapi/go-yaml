@@ -301,10 +301,9 @@ type jsonTokener struct {
 	// expanding names the anchors being written out again.
 	// aliasTarget rejects an alias that reaches back into its own anchor, instead of following it.
 	expanding []string
-	// bufDepth holds the depth of the mapping written out by a "<<", whose tokens are being collected.
-	// bufOwner indexes the mapping in maps they will be merged into.
-	bufDepth int
-	bufOwner int
+	// inPlace holds the "<<" sources written in place whose tokens are being collected, innermost last. A source can
+	// merge in turn, as in "<<: {<<: {x: 1}, y: 2}", so the sources nest.
+	inPlace []inPlaceSource
 	// keys holds the wrappers that a mapping key opened with, innermost last.
 	// The walk hands over a "?", an anchor and a tag before it parses the node under them,
 	// so closeKey names the key when its wrapper closes.
@@ -1640,9 +1639,8 @@ func (t *jsonTokener) collectMerge(node ast.Node, at parser.Cursor) error {
 		if frame.mergeSeq < 0 {
 			frame.mergeValue = false
 		}
+		t.inPlace = append(t.inPlace, inPlaceSource{held: t.buffer, depth: at.Depth(), owner: len(t.maps) - 1})
 		t.buffer = new([]JSONToken)
-		t.bufDepth = at.Depth()
-		t.bufOwner = len(t.maps) - 1
 		t.open(JSONObjectStart, astutils.NodeAt(n))
 		t.pushMap(nil)
 
@@ -1780,13 +1778,23 @@ func (t *jsonTokener) closeMapping(at parser.Closing, end *token.Token) {
 
 	t.close(JSONObjectEnd, t.closeAt(end))
 
-	if t.buffer != nil && at.Depth() == t.bufDepth {
+	if n := len(t.inPlace); n > 0 && at.Depth() == t.inPlace[n-1].depth {
+		source := t.inPlace[n-1]
+		t.inPlace = t.inPlace[:n-1]
 		run := *t.buffer
-		t.buffer = nil
-		if t.bufOwner >= 0 && t.bufOwner < len(t.maps) && !t.stopped {
-			t.maps[t.bufOwner].merged = append(t.maps[t.bufOwner].merged, run)
+		t.buffer = source.held
+		if source.owner >= 0 && source.owner < len(t.maps) && !t.stopped {
+			t.maps[source.owner].merged = append(t.maps[source.owner].merged, run)
 		}
 	}
+}
+
+// inPlaceSource records a "<<" source written in place while its tokens are collected: the buffer it replaced, its
+// depth, and the index in maps of the mapping it merges into.
+type inPlaceSource struct {
+	held  *[]JSONToken
+	depth int
+	owner int
 }
 
 // jsonTokenMember describes one member of a collected object run. It holds the member's name key, and the range

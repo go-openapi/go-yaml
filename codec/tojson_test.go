@@ -1683,3 +1683,34 @@ func TestFixedAnAliasedMergeAppliesTheMergesOfWhatItMerges(t *testing.T) {
 		assert.JSONEqf(t, tc.want, string(out), "%q", tc.src)
 	}
 }
+
+// TestFixedAnInPlaceMergeAppliesTheMergesOfWhatItMerges writes a "<<" whose mapping, written in place, has a "<<" of
+// its own, and compares the JSON with what the decoder reads.
+//
+// The converter collects an in-place source into one buffer. The inner source replaced that buffer, so the outer
+// source lost its tokens up to the inner "<<": "<<: {<<: {x: 1}, y: 2}" over "z: 3" gave {"y":2,"x":1},"z":3}.
+func TestFixedAnInPlaceMergeAppliesTheMergesOfWhatItMerges(t *testing.T) {
+	for _, tc := range []struct{ src, want string }{
+		{"!!merge <<: {!!merge <<: {x: 1}, y: 2}\nz: 3\n", `{"z":3,"y":2,"x":1}`},
+		{"- !!merge <<: {!!merge <<: {x: 1}, y: 2}\n  z: 3\n", `[{"z":3,"y":2,"x":1}]`},
+		{"a: {!!merge <<: {!!merge <<: {x: 1}, y: 2}, z: 3}\n", `{"a":{"z":3,"y":2,"x":1}}`},
+		{"!!merge <<:\n  !!merge <<:\n    x: 1\n  y: 2\nz: 3\n", `{"z":3,"y":2,"x":1}`},
+		{"!!merge <<: {!!merge <<: {!!merge <<: {w: 0}, x: 1}, y: 2}\nz: 3\n", `{"z":3,"y":2,"x":1,"w":0}`},
+		{"!!merge <<: {!!merge <<: {x: 1, y: 1}, y: 2, z: 2}\nz: 3\n", `{"z":3,"y":2,"x":1}`},
+		{"!!merge <<: {!!merge <<: [{x: 1}, {x: 2, w: 2}], y: 2}\nz: 3\n", `{"z":3,"y":2,"x":1,"w":2}`},
+		{"m: &m {x: 1}\nd:\n  !!merge <<: {!!merge <<: *m, y: 2}\n  z: 3\n", `{"m":{"x":1},"d":{"z":3,"y":2,"x":1}}`},
+		{"!!merge <<: [{!!merge <<: {x: 1}, y: 2}, {w: 0}]\nz: 3\n", `{"z":3,"y":2,"x":1,"w":0}`},
+		{"!!merge <<: {a: {!!merge <<: {x: 1}}, y: 2}\nz: 3\n", `{"z":3,"a":{"x":1},"y":2}`},
+	} {
+		out, err := codec.ToJSON([]byte(tc.src))
+		require.NoErrorf(t, err, "%q", tc.src)
+		require.Truef(t, json.Valid(out), "%q gave %s", tc.src, out)
+		assert.JSONEqf(t, tc.want, string(out), "%q", tc.src)
+
+		var decoded any
+		require.NoError(t, codec.Unmarshal([]byte(tc.src), &decoded))
+		fromDecoder, err := json.Marshal(decoded)
+		require.NoError(t, err)
+		assert.JSONEqf(t, string(fromDecoder), string(out), "%q: the decoder reads otherwise", tc.src)
+	}
+}
