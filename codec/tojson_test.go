@@ -794,7 +794,7 @@ func toJSONReadsTheTagsItKnowsCases() iter.Seq[toJSONReadsTheTagsItKnowsCase] {
 		// Not transparent: the tag names an ordered map, and JSON has no
 		// ordering to lose, so the entries are written as one object holding
 		// the order the sequence gave them.
-		{"omap", "a: !!omap [{x: 1},{y: 2}]\n", `{"a":{"x":1,"y":2}}`},
+		{"omap", "a: !!omap [{x: 1},{y: 2}]\n", `{"a":[{"x":1},{"y":2}]}`},
 
 		// A timestamp is written as the instant it names, in RFC 3339, which is
 		// what the value converter writes for the time.Time the decoder builds.

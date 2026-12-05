@@ -75,37 +75,25 @@ func NewAllowedRepeat(node *ast.MappingNode, seen *int) bool {
 //
 // Each entry is a mapping of its own, so the parse records a repeat across
 // entries on the sequence, and every load reads it there.
+//
+// Two keys that share only a name, as 1 and "1" do, are distinct keys and no
+// repeat, whatever the parse ran under. JSON writes an "!!omap" as an array of
+// one-member objects, so the two names never meet in one JSON object.
 func RefuseOrderedMapDuplicates(seq *ast.SequenceNode) error {
 	if seq == nil {
 		return nil
 	}
-	d, refused := ast.FirstRefused(seq.Duplicates, false)
-	if !refused {
-		return nil
-	}
-
-	// A walk hands the sequence over without its entries, so the key's token
-	// is not to hand. See keyTokenAt.
-	return yamlerrors.NewDuplicateKeyOf(d, token.New(d.Name, d.Name, d.At))
-}
-
-// AllowedRepeatEntries returns the index of each "!!omap" entry that repeats the key of an earlier entry,
-// where the parser allowed the repeat. A converter writing
-// JSON drops these entries and keeps the first. It is nil for nearly every
-// ordered map.
-func AllowedRepeatEntries(seq *ast.SequenceNode) []int {
-	if seq == nil {
-		return nil
-	}
-
-	var drop []int
 	for _, d := range seq.Duplicates {
-		if d.Allowed {
-			drop = append(drop, d.Index)
+		if d.NameOnly || d.Allowed {
+			continue
 		}
+
+		// A walk hands the sequence over without its entries, so the key's token
+		// is not to hand. See keyTokenAt.
+		return yamlerrors.NewDuplicateKeyOf(d, token.New(d.Name, d.Name, d.At))
 	}
 
-	return drop
+	return nil
 }
 
 // keyTokenAt returns the key the mapping wrote at pos for the complaint to

@@ -258,8 +258,8 @@ func (s MapSlice) ToMap() map[any]any {
 // MarshalJSON writes the entries as a JSON object, in entry order.
 //
 // JSON gives an object no order, so a reader that loads the object into a map loses it. The bytes keep it, for a
-// reader that reads them in order or compares them. A [MapSliceSeq] writes the same object, because JSON cannot write
-// the "!!omap" tag.
+// reader that reads them in order or compares them. A [MapSliceSeq] writes an array of one-member objects instead,
+// as [ToJSON] writes an "!!omap".
 //
 // The encoder names the keys as [Marshal] with [JSON] does, so a MapSlice writes the same JSON as [ToJSON] writes for
 // the document it was read from.
@@ -364,12 +364,60 @@ func (s MapSliceSeq) All() iter.Seq2[any, any] { return MapSlice(s).All() }
 // ToMap returns the entries as a Go map, dropping the order.
 func (s MapSliceSeq) ToMap() map[any]any { return MapSlice(s).ToMap() }
 
-// MarshalJSON writes the entries as a JSON object, as [MapSlice.MarshalJSON] does, because JSON cannot write the
-// "!!omap" tag that tells the two types apart.
-func (s MapSliceSeq) MarshalJSON() ([]byte, error) { return MapSlice(s).MarshalJSON() }
+// MarshalJSON writes the entries as a JSON array of one-member objects, in entry order: [{"x":1},{"y":2}].
+//
+// JSON has no ordered map, and a JSON object gives its members no order. yaml.org/type/omap.html loads an "!!omap"
+// into an array of one-key hash tables where no ordered map type is available, and MarshalJSON writes that array.
+// [ToJSON] writes the same array for the "!!omap" the value was read from.
+func (s MapSliceSeq) MarshalJSON() ([]byte, error) {
+	entries := make([]MapSlice, len(s.items))
+	for i, item := range s.items {
+		entries[i] = MapSlice{items: []MapItem{item}}
+	}
 
-// UnmarshalJSON reads a JSON object, as [MapSlice.UnmarshalJSON] does.
-func (s *MapSliceSeq) UnmarshalJSON(b []byte) error { return (*MapSlice)(s).UnmarshalJSON(b) }
+	return json.Marshal(entries)
+}
+
+// UnmarshalJSON reads the JSON array of one-member objects that [MapSliceSeq.MarshalJSON] writes.
+//
+// It also reads a JSON object, as [MapSlice.UnmarshalJSON] does, as the decoder converts a plain mapping read into a
+// MapSliceSeq. A member name written in two of the array's objects returns an error matching
+// [github.com/go-openapi/go-yaml/errors.ErrDuplicateKey], because an "!!omap" holds each key once.
+func (s *MapSliceSeq) UnmarshalJSON(b []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+
+	v, err := jsonOrdered(dec)
+	if err != nil {
+		return err
+	}
+
+	switch t := v.(type) {
+	case MapSlice:
+		*s = MapSliceSeq(t)
+
+		return nil
+	case []any:
+		var out MapSlice
+		for _, element := range t {
+			one, isOne := element.(MapSlice)
+			if !isOne || one.Len() != 1 {
+				return fmt.Errorf("cannot read %s into a MapSliceSeq, which reads objects of one member: %w",
+					jsonKindOf(element), yamlerrors.ErrNotAJSONObject)
+			}
+			item := one.items[0]
+			if out.index(item.Key) >= 0 {
+				return fmt.Errorf("the key %q is written twice: %w", item.Key, yamlerrors.ErrDuplicateKey)
+			}
+			out.items = append(out.items, item)
+		}
+		*s = MapSliceSeq(out)
+
+		return nil
+	default:
+		return fmt.Errorf("cannot read %s into a MapSliceSeq: %w", jsonKindOf(v), yamlerrors.ErrNotAJSONObject)
+	}
+}
 
 // jsonOrdered reads one JSON value, building a MapSlice for every object.
 func jsonOrdered(dec *json.Decoder) (any, error) {

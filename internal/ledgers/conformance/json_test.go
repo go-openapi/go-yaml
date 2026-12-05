@@ -18,23 +18,17 @@ import (
 
 // jsonLedger records the cases whose JSON departs from the fixture's on purpose, with why.
 //
-// Both are settled, not defects. The fixture's in.json ignores the tag, and ToJSON honours it:
+// The one entry is settled, not a defect. The fixture's in.json ignores the tag, and ToJSON honours it:
+// construct-binary keeps the line breaks of a "!!binary" written as a literal block, and ToJSON writes the canonical
+// base64 through [token.CanonicalBase64]. Both texts encode the same bytes.
 //
-//   - construct-binary: the fixture keeps the line breaks of a "!!binary" written as a literal block, and ToJSON writes
-//     the canonical base64 through [token.CanonicalBase64]. Both texts encode the same bytes.
-//   - spec-example-2-26-ordered-mappings: the fixture writes an "!!omap" as the array of one-entry objects the document
-//     spells it with, and ToJSON writes the ordered object the tag names. An "!!omap" holds no repeated key, so the
-//     object keeps everything the array held.
-//
-// The decoder answers both cases the same way (reasonBinaryCanonical and reasonOrderedMap in decode_test.go), and
-// jsonTokenLedger carries the same two for ToJSONTokens.
+// The decoder answers the case the same way (reasonBinaryCanonical in decode_test.go), and jsonTokenLedger carries
+// the same entry for ToJSONTokens.
 //
 // The ledger is a two-way ratchet, as the others in this package are. A case that starts departing fails as a
 // regression, and one that stops departing fails too, so a change of answer is recorded by editing its entry.
 var jsonLedger = map[string]string{
 	"construct-binary": "!!binary resolves to the bytes it encodes, where the fixture records the text",
-
-	"spec-example-2-26-ordered-mappings": "an !!omap writes the ordered map the tag names, where the fixture writes the array that spells it",
 }
 
 // TestSuiteToJSON converts every case of the YAML Test Suite and compares the

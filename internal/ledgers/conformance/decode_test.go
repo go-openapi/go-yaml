@@ -62,29 +62,21 @@ const (
 	// it, so the two sides describe different things rather than disagreeing.
 	// reasonTagResolved = "the fixture records the text and the decoder resolves the tag".
 
-	// The fixture writes an "!!omap" as the array of one-entry objects the
-	// document spells it with, and the decoder reads it as the ordered map the
-	// tag names.
-	reasonOrderedMap = "an !!omap decodes to an ordered map, not to the array that spells it"
 	// The fixture keeps the line breaks RFC 2045 permits inside an encoded
 	// stream, and a Base64 writes the canonical text.
 	reasonBinaryCanonical = "a !!binary writes canonical base64, where the fixture keeps its line breaks"
 )
 
-// The two fixtures the decoder does not match, neither of them a defect. ToJSON
-// and ToJSONTokens diverge on the same two, scored by jsonLedger and
+// The one fixture the decoder does not match, which is no defect. ToJSON and
+// ToJSONTokens diverge on the same one, scored by jsonLedger and
 // jsonTokenLedger.
 //
-//  1. construct-binary. A "!!binary" reads into a [codec.Base64] -- the
+// construct-binary. A "!!binary" reads into a [codec.Base64] -- the
 //     encoded text, canonical -- where the fixture's in.json keeps the line
 //     breaks RFC 2045 permits inside an encoded stream. The characters are the
 //     same and the breaks are not, so the bytes agree and the JSON text does
 //     not. It resolved to []byte before, and json.Marshal wrote those bytes
 //     back as base64 with no breaks either, so the case has never matched.
-//
-//  2. spec-example-2-26-ordered-mappings. The fixture writes an "!!omap" as
-//     the array of one-entry objects the document spells it with, and the
-//     decoder reads it as the ordered map the tag names.
 
 // decodeLedger records every case that does not decode to its expected JSON,
 // with why.
@@ -137,14 +129,6 @@ var decodeLedger = map[string]string{
 	"syntax-character-edge-cases/00":                   reasonNoExpectation,
 	"syntax-character-edge-cases/02":                   reasonNoExpectation,
 	"zero-indented-sequences-in-explicit-mapping-keys": reasonNoExpectation,
-
-	// "!!omap" reads into a codec.MapSliceSeq, which holds the entries of the
-	// sequence's one-entry mappings under the order they stood in. in.json
-	// states the array the document is written as -- [{"Mark McGwire":65},...]
-	// -- where ToJSON and the encoder both write the object {"Mark
-	// McGwire":65,...}. JSON specifies no ordering, so neither spelling is the
-	// JSON of an ordered map and the tag's meaning decides which we write.
-	"spec-example-2-26-ordered-mappings": reasonOrderedMap,
 
 	// The value decodes to a codec.Base64, which holds the base64 the document
 	// wrote and writes it back with the line breaks taken out. in.json keeps

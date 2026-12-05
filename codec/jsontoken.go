@@ -316,7 +316,7 @@ type jsonTokener struct {
 	lastEndFrom   token.Position
 	lastEndOffset int
 	// omaps holds the "!!omap" nodes being handed over, innermost last.
-	// foldOrderedMapTokens rewrites their tokens on the way out.
+	// checkOrderedMap checks each token against the shape the tag names.
 	omaps []omapMark
 	// peek indexes the tag in tags whose first token decides whether it holds a scalar or a collection.
 	// It is -1 when no tag waits on that token.
@@ -663,13 +663,7 @@ func (t *jsonTokener) emit(tok JSONToken) {
 
 		return
 	}
-	if len(t.omaps) > 0 {
-		// The token is held until the tag closes and the shape is known. A
-		// "<<" inside an "!!omap" collects into t.buffer first and then hands
-		// its run over here, so the two captures compose.
-		m := &t.omaps[len(t.omaps)-1]
-		m.toks = append(m.toks, tok)
-
+	if !t.checkOrderedMaps(tok) {
 		return
 	}
 
@@ -694,69 +688,81 @@ func (t *jsonTokener) emit(tok JSONToken) {
 	}
 }
 
-// omapMark records one "!!omap" whose tokens are held back to be rewritten.
+// omapMark records one "!!omap" being handed over, and where its tokens stand in the shape the tag names.
+//
+// JSON has no ordered map, so an "!!omap" goes over as the sequence of one-entry mappings it is written as. This
+// follows yaml.org/type/omap.html, which loads an "!!omap" into an array of one-key hash tables where no ordered map
+// type is available. A JSON object would give its members no order.
 type omapMark struct {
 	// node holds the tag, so closeTag can tell its own mark from an inner one.
 	node ast.Node
-	// toks holds the tokens handed over by the tagged node until the tag closes and the shape is known.
-	toks []JSONToken
+	// depth counts the collections open inside the tagged node: 1 inside the sequence, 2 inside one of its
+	// mappings. keys counts the members of the mapping being read at depth 2.
+	depth, keys int
+	// started records that the tagged node handed its "[" over.
+	started bool
 }
 
-// foldOrderedMapTokens rewrites the tokens handed over by an "!!omap" as a JSON
-// object, and reports whether the tokens have the shape the tag names.
-//
-// JSON specifies no ordering, so foldOrderedMapTokens hands the document's
-// sequence of one-entry mappings over as a single object in the same order. The
-// sequence's '[' and ']' become '{' and '}', and each entry's own braces are
-// dropped. ToJSON rewrites its bytes the same way, and a MapSliceSeq encodes to
-// the same object.
-//
-// The tokens are held instead of rewritten as they arrive, because a token
-// cannot be taken back. Only the ']' shows whether the tokens have the shape
-// the tag names, and a node without that shape is handed over as written.
-//
-// The entries at the indexes in drop are left out. Each repeats a key written
-// by an earlier entry, and the parse allowed the repeat.
-func foldOrderedMapTokens(toks []JSONToken, drop []int) ([]JSONToken, bool) {
-	last := len(toks) - 1
-	if last < 1 || toks[0].Kind != JSONArrayStart || toks[last].Kind != JSONArrayEnd {
-		return nil, false
-	}
+// checkOrderedMaps checks tok against the shape of every "!!omap" open around it, and reports whether the
+// conversion goes on. It stops the conversion at the first token that breaks the shape.
+func (t *jsonTokener) checkOrderedMaps(tok JSONToken) bool {
+	for i := range t.omaps {
+		if !t.omaps[i].accepts(tok) {
+			t.fail(yamlerrors.NewSyntax("!!omap names a sequence of one-entry mappings",
+				token.New(tok.Value, tok.Value, tok.At)))
 
-	out := make([]JSONToken, 0, len(toks))
-	out = append(out, JSONToken{Kind: JSONObjectStart, At: toks[0].At})
-
-	for i, index := 1, 0; i < last; index++ {
-		if toks[i].Kind != JSONObjectStart {
-			return nil, false
-		}
-		i++
-		keep := !slices.Contains(drop, index)
-		depth, entryKeys := 1, 0
-		for i < last && depth > 0 {
-			switch toks[i].Kind {
-			case JSONObjectStart, JSONArrayStart:
-				depth++
-			case JSONObjectEnd, JSONArrayEnd:
-				depth--
-			case JSONKey:
-				if depth == 1 {
-					entryKeys++
-				}
-			default:
-				// nothing to do
-			}
-			if depth > 0 && keep {
-				out = append(out, toks[i])
-			}
-			i++
-		}
-		if depth != 0 || entryKeys != 1 {
-			return nil, false
+			return false
 		}
 	}
 
-	return append(out, JSONToken{Kind: JSONObjectEnd, At: toks[last].At}), true
+	return true
+}
+
+// accepts moves the mark past tok, and reports whether tok fits a sequence of one-entry mappings.
+//
+// A "<<" in an entry is read before the entry closes, so its members count, as Decoder.orderedMapOf counts them:
+// "{<<: *b}" is one entry when b holds one key.
+func (m *omapMark) accepts(tok JSONToken) bool {
+	opens := tok.Kind == JSONObjectStart || tok.Kind == JSONArrayStart
+	closes := tok.Kind == JSONObjectEnd || tok.Kind == JSONArrayEnd
+
+	switch m.depth {
+	case 0:
+		if m.started || tok.Kind != JSONArrayStart {
+			return false
+		}
+		m.started, m.depth = true, 1
+	case 1:
+		switch tok.Kind {
+		case JSONArrayEnd:
+			m.depth = 0
+		case JSONObjectStart:
+			m.depth, m.keys = 2, 0
+		default:
+			return false
+		}
+	case 2:
+		switch {
+		case tok.Kind == JSONKey:
+			m.keys++
+		case tok.Kind == JSONObjectEnd:
+			if m.keys != 1 {
+				return false
+			}
+			m.depth = 1
+		case opens:
+			m.depth++
+		}
+	default:
+		switch {
+		case opens:
+			m.depth++
+		case closes:
+			m.depth--
+		}
+	}
+
+	return true
 }
 
 // releasePeeked stops the tags naming a kind from holding back the node under
@@ -1072,7 +1078,7 @@ func (t *jsonTokener) closeTag(n *ast.TagNode, at parser.Cursor) {
 	}
 
 	if len(t.omaps) > 0 && t.omaps[len(t.omaps)-1].node == n {
-		t.releaseOrderedMap(n)
+		t.closeOrderedMap(n)
 
 		return
 	}
@@ -1533,23 +1539,20 @@ func isEmptyNode(n ast.Node) bool {
 	}
 }
 
-// releaseOrderedMap hands an "!!omap" over as the object the tag names. It returns
-// an error for the document when the held tokens do not have that shape.
-func (t *jsonTokener) releaseOrderedMap(n *ast.TagNode) {
+// closeOrderedMap ends an "!!omap" whose sequence went over as written. It writes the null of a tag on the
+// empty node, and returns an error for a node that never opened a sequence or that repeats a key.
+func (t *jsonTokener) closeOrderedMap(n *ast.TagNode) {
 	mark := t.omaps[len(t.omaps)-1]
 	t.omaps = t.omaps[:len(t.omaps)-1]
 
-	if isEmptyNode(n.Value) {
-		// "a: !!omap" tags the empty node, which every decoder reads as null, as it reads "a: !!seq" and
-		// "a: !!map". The walk handed nothing over under the tag, so the null is written here.
-		t.emit(JSONToken{Kind: JSONNull, At: n.GetToken().Position})
+	if !mark.started {
+		if isEmptyNode(n.Value) {
+			// "a: !!omap" tags the empty node, which every decoder reads as null, as it reads "a: !!seq" and
+			// "a: !!map". The walk handed nothing over under the tag, so the null is written here.
+			t.emit(JSONToken{Kind: JSONNull, At: n.GetToken().Position})
 
-		return
-	}
-
-	seq, _ := ast.Unwrap(n.Value).(*ast.SequenceNode)
-	folded, ordered := foldOrderedMapTokens(mark.toks, astutils.AllowedRepeatEntries(seq))
-	if !ordered {
+			return
+		}
 		at := n.GetToken()
 		if n.Value != nil {
 			at = n.Value.GetToken()
@@ -1558,26 +1561,22 @@ func (t *jsonTokener) releaseOrderedMap(n *ast.TagNode) {
 
 		return
 	}
+
+	seq, _ := ast.Unwrap(n.Value).(*ast.SequenceNode)
 	if err := astutils.RefuseOrderedMapDuplicates(seq); err != nil {
 		t.fail(err)
-
-		return
-	}
-	for _, tok := range folded {
-		t.emit(tok)
 	}
 }
 
-// emitOrderedMapTree hands an "!!omap" over from the tree as the object the tag
-// names, for an alias that reaches one.
+// emitOrderedMapTree hands an "!!omap" over from the tree, for an alias that reaches one: the sequence of
+// one-entry mappings it is written as. See omapMark.
 //
-// It checks the nodes against the shape that foldOrderedMapTokens checks on the
-// streaming path. An alias target is a retained node, so its children can be
-// read, which a walked node's children cannot. A repeated key is read from the
-// record kept by the parser on the sequence, as on the streaming path.
+// It checks the nodes against the shape that omapMark checks on the streaming path. An alias target is a retained
+// node, so its children can be read, which a walked node's children cannot. A repeated key is read from the record
+// kept by the parser on the sequence, as on the streaming path.
 func (t *jsonTokener) emitOrderedMapTree(n *ast.TagNode, at token.Position) {
 	if isEmptyNode(t.throughWrappers(n.Value)) {
-		// As releaseOrderedMap reads it: the empty node under "!!omap" is null.
+		// As closeOrderedMap reads it: the empty node under "!!omap" is null.
 		t.emit(JSONToken{Kind: JSONNull, At: at})
 
 		return
@@ -1589,9 +1588,8 @@ func (t *jsonTokener) emitOrderedMapTree(n *ast.TagNode, at token.Position) {
 		return
 	}
 	// Each element holds one member once its "<<" is read, as Decoder.orderedMapOf counts it: "{<<: *b}" is one
-	// entry when b holds one key. Writing the element as it stands hands the "<<" over as a member name.
-	members := make([]treeEntry, len(seq.Values))
-	for i, entry := range seq.Values {
+	// entry when b holds one key.
+	for _, entry := range seq.Values {
 		one, isOne := t.throughWrappers(entry).(*ast.MappingNode)
 		if !isOne {
 			t.fail(astutils.NotAnOrderedMap(n.Value))
@@ -1607,7 +1605,6 @@ func (t *jsonTokener) emitOrderedMapTree(n *ast.TagNode, at token.Position) {
 
 			return
 		}
-		members[i] = entries[0]
 	}
 	if err := astutils.RefuseOrderedMapDuplicates(seq); err != nil {
 		t.fail(err)
@@ -1615,16 +1612,11 @@ func (t *jsonTokener) emitOrderedMapTree(n *ast.TagNode, at token.Position) {
 		return
 	}
 
-	drop := astutils.AllowedRepeatEntries(seq)
-	t.open(JSONObjectStart, at)
-	for i, m := range members {
-		if slices.Contains(drop, i) {
-			continue
-		}
-		t.emit(JSONToken{Kind: JSONKey, Value: m.name, At: at})
-		t.emitTree(m.value, at)
+	t.open(JSONArrayStart, at)
+	for _, entry := range seq.Values {
+		t.emitTree(entry, at)
 	}
-	t.close(JSONObjectEnd, at)
+	t.close(JSONArrayEnd, at)
 }
 
 // collectMerge reads the value of a "<<" without handing any of it over.

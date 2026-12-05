@@ -191,13 +191,39 @@ func TestAnOrderedMapTravelsThroughJSON(t *testing.T) {
 		assert.Equal(t, 2.5, f)
 	})
 
-	t.Run("a MapSliceSeq writes the same object", func(t *testing.T) {
+	t.Run("a MapSliceSeq writes an array of one-member objects", func(t *testing.T) {
+		const src = "!!omap [{x: 1}, {b: 2}]\n"
 		var seq codec.MapSliceSeq
-		require.NoError(t, codec.Unmarshal([]byte("!!omap [{x: 1}, {b: 2}]\n"), &seq))
+		require.NoError(t, codec.Unmarshal([]byte(src), &seq))
 
 		out, err := json.Marshal(seq)
 		require.NoError(t, err)
-		assert.Equal(t, `{"x":1,"b":2}`, string(out), "JSON has no spelling for the tag")
+		assert.Equal(t, `[{"x":1},{"b":2}]`, string(out), "JSON has no ordered map")
+
+		want, err := codec.ToJSON([]byte(src))
+		require.NoError(t, err)
+		assert.Equal(t, string(want), string(out), "ToJSON writes the same array")
+
+		var back codec.MapSliceSeq
+		require.NoError(t, json.Unmarshal(out, &back))
+		assert.Equal(t, seq, back)
+	})
+
+	t.Run("a MapSliceSeq reads a JSON object too", func(t *testing.T) {
+		var seq codec.MapSliceSeq
+		require.NoError(t, json.Unmarshal([]byte(`{"x":1,"b":2}`), &seq))
+
+		out, err := json.Marshal(seq)
+		require.NoError(t, err)
+		assert.Equal(t, `[{"x":1},{"b":2}]`, string(out))
+	})
+
+	t.Run("a MapSliceSeq refuses what an omap cannot hold", func(t *testing.T) {
+		var seq codec.MapSliceSeq
+		require.ErrorIs(t, json.Unmarshal([]byte(`[{"x":1},{"x":2}]`), &seq), yamlerrors.ErrDuplicateKey)
+		require.ErrorIs(t, json.Unmarshal([]byte(`[{"x":1,"y":2}]`), &seq), yamlerrors.ErrNotAJSONObject)
+		require.ErrorIs(t, json.Unmarshal([]byte(`[1]`), &seq), yamlerrors.ErrNotAJSONObject)
+		require.ErrorIs(t, json.Unmarshal([]byte(`1`), &seq), yamlerrors.ErrNotAJSONObject)
 	})
 
 	t.Run("it writes what ToJSON writes for the same document", func(t *testing.T) {
@@ -208,7 +234,6 @@ func TestAnOrderedMapTravelsThroughJSON(t *testing.T) {
 			"b: 1\na: 2.5\n",
 			"1: a\n\"x\": b\n",
 			"k: !!binary aGVsbG8=\n",
-			"!!omap [{x: 1}, {b: 2}]\n",
 		} {
 			var v codec.MapSlice
 			require.NoErrorf(t, codec.Unmarshal([]byte(src), &v), "%q", src)
@@ -384,10 +409,12 @@ func anOrderedMapTagReadsAsTheMapItNamesRefusalCases() iter.Seq[anOrderedMapTagR
 	})
 }
 
-// TestOrderedMapWritesAJSONObject: JSON specifies no ordering, so the four
-// readers write an "!!omap" as one object holding the sequence's order.
-func TestOrderedMapWritesAJSONObject(t *testing.T) {
-	for tc := range orderedMapWritesAJSONObjectCases() {
+// TestOrderedMapWritesAJSONArray: JSON has no ordered map, and an object gives
+// its members no order. ToJSON and the value converter write an "!!omap" as the
+// array of one-member objects it is written as, as yaml.org/type/omap.html loads
+// one where no ordered map type is available.
+func TestOrderedMapWritesAJSONArray(t *testing.T) {
+	for tc := range orderedMapWritesAJSONArrayCases() {
 		got, err := codec.ToJSON([]byte(tc.src))
 		require.NoErrorf(t, err, "%q", tc.src)
 		assert.Equalf(t, tc.want, string(got), "%q", tc.src)
@@ -400,16 +427,16 @@ func TestOrderedMapWritesAJSONObject(t *testing.T) {
 	}
 }
 
-// orderedMapWritesAJSONObjectCase holds a document and the JSON object it converts to.
-type orderedMapWritesAJSONObjectCase struct {
+// orderedMapWritesAJSONArrayCase holds a document and the JSON it converts to.
+type orderedMapWritesAJSONArrayCase struct {
 	src, want string
 }
 
-func orderedMapWritesAJSONObjectCases() iter.Seq[orderedMapWritesAJSONObjectCase] {
-	return slices.Values([]orderedMapWritesAJSONObjectCase{
-		{"!!omap [{x: 1}, {b: 2}]\n", `{"x":1,"b":2}`},
-		{"a: !!omap [{x: 1}, {b: 2}]\n", `{"a":{"x":1,"b":2}}`},
-		{"!!omap []\n", `{}`},
+func orderedMapWritesAJSONArrayCases() iter.Seq[orderedMapWritesAJSONArrayCase] {
+	return slices.Values([]orderedMapWritesAJSONArrayCase{
+		{"!!omap [{x: 1}, {b: 2}]\n", `[{"x":1},{"b":2}]`},
+		{"a: !!omap [{x: 1}, {b: 2}]\n", `{"a":[{"x":1},{"b":2}]}`},
+		{"!!omap []\n", `[]`},
 	})
 }
 
@@ -448,19 +475,18 @@ func TestOrderedMapRefusesAShapeTheTagDoesNotName(t *testing.T) {
 	}
 }
 
-// TestFixedAnAliasToAnOrderedMapKeepsTheTag: the token converter handed the
-// sequence over as itself where an alias reached an anchored "!!omap".
+// TestFixedAnAliasToAnOrderedMapKeepsTheTag holds an alias to an anchored
+// "!!omap" to the shape the anchor writes.
 //
-// "a: &m !!omap [{x: 1}]" over "b: *m" wrote {"a":{"x":1},"b":[{"x":1}]} -- one
-// document, two shapes for one node. An alias reaches its target through
-// emitTree, which never opens the tag, so the fold that runs on the streaming
-// path was skipped. ToJSON replays the text each anchor wrote and had it right,
-// which is how the two converters disagreed.
+// An alias reaches its target through emitTree, which never opens the tag, so
+// it checks the shape on its own. When the converter folded an "!!omap" into an
+// object, "a: &m !!omap [{x: 1}]" over "b: *m" wrote {"a":{"x":1},"b":[{"x":1}]}:
+// one document, two shapes for one node.
 func TestFixedAnAliasToAnOrderedMapKeepsTheTag(t *testing.T) {
 	for tc := range fixedAnAliasToAnOrderedMapKeepsTheTagCases() {
-		folded, err := codec.ToJSON([]byte(tc.src))
+		got, err := codec.ToJSON([]byte(tc.src))
 		require.NoErrorf(t, err, "%q", tc.src)
-		assert.Equalf(t, tc.want, string(folded), "%q", tc.src)
+		assert.Equalf(t, tc.want, string(got), "%q", tc.src)
 
 		assert.Equalf(t, tc.want, tokenJSON(t, tc.src), "%q: the token converter disagrees", tc.src)
 	}
@@ -488,10 +514,10 @@ type fixedAnAliasToAnOrderedMapKeepsTheTagCase struct {
 
 func fixedAnAliasToAnOrderedMapKeepsTheTagCases() iter.Seq[fixedAnAliasToAnOrderedMapKeepsTheTagCase] {
 	return slices.Values([]fixedAnAliasToAnOrderedMapKeepsTheTagCase{
-		{"a: &m !!omap [{x: 1}]\nb: *m\n", `{"a":{"x":1},"b":{"x":1}}`},
+		{"a: &m !!omap [{x: 1}]\nb: *m\n", `{"a":[{"x":1}],"b":[{"x":1}]}`},
 		{
 			"a: &m !!omap [{x: 1}, {b: 2}]\nb: *m\nc: *m\n",
-			`{"a":{"x":1,"b":2},"b":{"x":1,"b":2},"c":{"x":1,"b":2}}`,
+			`{"a":[{"x":1},{"b":2}],"b":[{"x":1},{"b":2}],"c":[{"x":1},{"b":2}]}`,
 		},
 	})
 }
@@ -713,9 +739,9 @@ type anOrderedMapEntryIsCountedAfterItsMergeCase struct {
 
 func anOrderedMapEntryIsCountedAfterItsMergeCases() iter.Seq[anOrderedMapEntryIsCountedAfterItsMergeCase] {
 	return slices.Values([]anOrderedMapEntryIsCountedAfterItsMergeCase{
-		{"k: !!omap\n- {<<: {a: 0}, a: 1}\n", `{"k":{"a":1}}`},
-		{"k: !!omap\n- {<<: {b: 0}}\n", `{"k":{"b":0}}`},
-		{"k: !!omap\n- {<<: [{a: 0}, {a: 1}]}\n", `{"k":{"a":0}}`},
+		{"k: !!omap\n- {<<: {a: 0}, a: 1}\n", `{"k":[{"a":1}]}`},
+		{"k: !!omap\n- {<<: {b: 0}}\n", `{"k":[{"b":0}]}`},
+		{"k: !!omap\n- {<<: [{a: 0}, {a: 1}]}\n", `{"k":[{"a":0}]}`},
 		{"k: !!omap\n- {<<: {a: 0, b: 1}}\n", ""},
 		{"m: &m {a: 0, b: 1}\nk: !!omap\n- {<<: *m}\n", ""},
 	})
@@ -724,8 +750,9 @@ func anOrderedMapEntryIsCountedAfterItsMergeCases() iter.Seq[anOrderedMapEntryIs
 // TestAnOrderedMapRepeatAMergeBringsInIsAKeyWrittenTwice holds every reader to
 // one answer for an "!!omap" whose entries hold a "<<": the key of each entry
 // is what its merge brings in, and a key two entries hold is a repeat across
-// entries, refused by default and kept once under AllowDuplicateMapKey, as a
-// repeat written out is.
+// entries, refused by default, as a repeat written out is. Under
+// AllowDuplicateMapKey the decoders keep one entry, and the converters write
+// both elements of the array.
 //
 // The parse recorded "<<" itself as an entry's key, so two entries merging
 // different keys were refused as a repeat of "<<", and never recorded what the
@@ -785,14 +812,14 @@ type anOrderedMapRepeatAMergeBringsInIsAKeyWrittenTwiceCase struct {
 
 func anOrderedMapRepeatAMergeBringsInIsAKeyWrittenTwiceCases() iter.Seq[anOrderedMapRepeatAMergeBringsInIsAKeyWrittenTwiceCase] {
 	return slices.Values([]anOrderedMapRepeatAMergeBringsInIsAKeyWrittenTwiceCase{
-		{body: "k: !!omap\n- {<<: {a: 1}}\n- {<<: {b: 2}}\n", json: `{"k":{"a":1,"b":2}}`},
-		{body: "k: !!omap\n- {<<: {a: 1}, a: 2}\n", json: `{"k":{"a":2}}`},
-		{body: "k: !!omap\n- {<<: [{a: 1}, {a: 2}]}\n- {b: 3}\n", json: `{"k":{"a":1,"b":3}}`},
-		{body: "k: !!omap\n- <<: {a: 1}\n- <<: {b: 2}\n", json: `{"k":{"a":1,"b":2}}`},
-		{body: "k: !!omap\n- {a: 1}\n- {<<: {a: 2}}\n", allowed: `{"k":{"a":1}}`},
-		{body: "k: !!omap\n- {<<: {a: 1}}\n- {a: 2}\n", allowed: `{"k":{"a":1}}`},
-		{body: "m: &m {a: 2}\nk: !!omap\n- {a: 1}\n- {<<: *m}\n", allowed: `{"m":{"a":2},"k":{"a":1}}`},
-		{body: "m: &m {a: 2}\nk: !!omap\n- {a: 1}\n- {<<: [{a: 3}, *m]}\n", allowed: `{"m":{"a":2},"k":{"a":1}}`},
+		{body: "k: !!omap\n- {<<: {a: 1}}\n- {<<: {b: 2}}\n", json: `{"k":[{"a":1},{"b":2}]}`},
+		{body: "k: !!omap\n- {<<: {a: 1}, a: 2}\n", json: `{"k":[{"a":2}]}`},
+		{body: "k: !!omap\n- {<<: [{a: 1}, {a: 2}]}\n- {b: 3}\n", json: `{"k":[{"a":1},{"b":3}]}`},
+		{body: "k: !!omap\n- <<: {a: 1}\n- <<: {b: 2}\n", json: `{"k":[{"a":1},{"b":2}]}`},
+		{body: "k: !!omap\n- {a: 1}\n- {<<: {a: 2}}\n", allowed: `{"k":[{"a":1},{"a":2}]}`},
+		{body: "k: !!omap\n- {<<: {a: 1}}\n- {a: 2}\n", allowed: `{"k":[{"a":1},{"a":2}]}`},
+		{body: "m: &m {a: 2}\nk: !!omap\n- {a: 1}\n- {<<: *m}\n", allowed: `{"m":{"a":2},"k":[{"a":1},{"a":2}]}`},
+		{body: "m: &m {a: 2}\nk: !!omap\n- {a: 1}\n- {<<: [{a: 3}, *m]}\n", allowed: `{"m":{"a":2},"k":[{"a":1},{"a":3}]}`},
 	})
 }
 
@@ -813,18 +840,18 @@ func TestAnOrderedMapTagOverAnAliasReadsTheSequenceItNames(t *testing.T) {
 
 	j, err := codec.ToJSON(src)
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"x":[{"a":1},{"b":2}],"y":{"a":1,"b":2}}`, string(j))
+	assert.JSONEq(t, `{"x":[{"a":1},{"b":2}],"y":[{"a":1},{"b":2}]}`, string(j))
 }
 
 // TestAnAliasToAnOrderedMapWritesItsMergedEntries converts an "!!omap" whose element holds a "<<", read directly
-// and through an alias. ToJSON writes the merged member both times, as the walk and the tree read it, and refuses an
+// and through an alias. ToJSON writes the merged member in both arrays, as the walk and the tree read it, and refuses an
 // element that holds two keys once merged on both paths. Through the alias, the element went over as written, with
 // "<<" as a member name.
 func TestAnAliasToAnOrderedMapWritesItsMergedEntries(t *testing.T) {
 	src := []byte("%YAML 1.1\n---\nb: &b {k: 0}\ny: &y !!omap [{<<: *b}, {c: 2}]\nz: *y\n")
 	out, err := codec.ToJSON(src)
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"b":{"k":0},"true":{"k":0,"c":2},"z":{"k":0,"c":2}}`, string(out))
+	assert.JSONEq(t, `{"b":{"k":0},"true":[{"k":0},{"c":2}],"z":[{"k":0},{"c":2}]}`, string(out))
 
 	two := []byte("%YAML 1.1\n---\nb: &b {k: 0, j: 1}\ny: &y !!omap [{<<: *b}]\nz: *y\n")
 	_, err = codec.ToJSON(two)

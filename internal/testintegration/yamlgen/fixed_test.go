@@ -3728,8 +3728,8 @@ func TestFixedToJSONWritesAnEmptyOmapAsNull(t *testing.T) {
 		"a: !!omap\n":                    `{"a":null}`,
 		"a: !<tag:yaml.org,2002:omap>\n": `{"a":null}`,
 		"a: &m !!omap\nb: *m\n":          `{"a":null,"b":null}`,
-		"a: !!omap []\n":                 `{"a":{}}`,
-		"a: !!omap\n- x: 1\n":            `{"a":{"x":1}}`,
+		"a: !!omap []\n":                 `{"a":[]}`,
+		"a: !!omap\n- x: 1\n":            `{"a":[{"x":1}]}`,
 	} {
 		var decoded any
 		require.NoErrorf(t, codec.Unmarshal([]byte(src), &decoded), "the decoder: %q", src)

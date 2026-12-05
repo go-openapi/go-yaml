@@ -183,6 +183,9 @@ var GoYAML = stance.Table{
 		// refused, which is the boundary the two shapes at the end of the family
 		// hold.
 		yamlbuild.TagKindMismatch: stance.Refuses,
+		// "!!map", "!!seq", "!!set" or "!!omap" on the empty node reads as null,
+		// as the untagged empty node does.
+		yamlbuild.TagCollectionOnEmpty: stance.Accepts,
 
 		// The representation family, which this table answers the same way
 		// throughout: a Go value holds every one of these, so the decoder

@@ -16,18 +16,16 @@ import (
 )
 
 // jsonTokenLedger records the cases whose tokens rebuild JSON that departs from the fixture's on purpose, and carries
-// the same two settled entries jsonLedger does, for the reasons given there.
+// the same settled entry jsonLedger does, for the reason given there.
 //
 // It is a two-way ratchet, as jsonLedger is: a case that starts departing fails as a regression, and one that stops
 // departing fails too.
 //
-// ⚠️ Both converters read one parse, so a third entry appearing here and not in
+// ⚠️ Both converters read one parse, so a second entry appearing here and not in
 // jsonLedger is the token converter's own -- which is the question this harness
 // is here to answer.
 var jsonTokenLedger = map[string]string{
 	"construct-binary": "!!binary resolves to the bytes it encodes, where the fixture records the text",
-
-	"spec-example-2-26-ordered-mappings": "an !!omap writes the ordered map the tag names, where the fixture writes the array that spells it",
 }
 
 // TestSuiteToJSONTokens converts every case of the YAML Test Suite through

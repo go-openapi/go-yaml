@@ -14,26 +14,26 @@ import (
 	"github.com/go-openapi/testify/v2/require"
 )
 
-// TestAnAllowedOrderedMapRepeatKeepsOneEntryOnEveryPath covers an "!!omap" read
+// TestAnAllowedOrderedMapRepeatOnEveryPath covers an "!!omap" read
 // under the option that allows a key to repeat.
 //
-// The parser records the repeat on the sequence with the index of the entry
-// that repeats the key, and every reader keeps one entry through that record. A
-// converter writes JSON as it goes, so it keeps the first entry and drops the
-// later ones. A decoder keeps the last value where the first entry stood, as it
-// does for a mapping.
-func TestAnAllowedOrderedMapRepeatKeepsOneEntryOnEveryPath(t *testing.T) {
-	for tc := range anAllowedOrderedMapRepeatKeepsOneEntryOnEveryPathCases() {
+// A decoder keeps the last value where the first entry stood, as it does for a
+// mapping. A converter writes the "!!omap" as the array of one-member objects it
+// is written as, and keeps every entry: the array holds a repeat without a
+// clash. Inside one entry, a repeated key is a mapping's, and the converter
+// keeps the first, as it does for any mapping.
+func TestAnAllowedOrderedMapRepeatOnEveryPath(t *testing.T) {
+	for tc := range anAllowedOrderedMapRepeatOnEveryPathCases() {
 		t.Run(tc.src, func(t *testing.T) {
 			allow := parser.WithAllowDuplicateMapKey()
 
 			js, err := ToJSON([]byte(tc.src), allow)
 			require.NoError(t, err)
-			assert.JSONEq(t, tc.first, string(js), "ToJSON keeps the first entry")
+			assert.JSONEq(t, tc.first, string(js), "ToJSON keeps every entry")
 
 			toks, err := collectJSONTokens([]byte(tc.src), allow)
 			require.NoError(t, err)
-			assert.JSONEq(t, tc.first, string(rebuildJSON(toks)), "the tokens keep the first entry")
+			assert.JSONEq(t, tc.first, string(rebuildJSON(toks)), "the tokens keep every entry")
 
 			for path := range walkAndOrderedMapPaths(AllowDuplicateMapKey()) {
 				var v any
@@ -46,28 +46,28 @@ func TestAnAllowedOrderedMapRepeatKeepsOneEntryOnEveryPath(t *testing.T) {
 	}
 }
 
-// anAllowedOrderedMapRepeatKeepsOneEntryOnEveryPathCase holds a document and the JSON a converter and a decoder give for it.
-type anAllowedOrderedMapRepeatKeepsOneEntryOnEveryPathCase struct {
+// anAllowedOrderedMapRepeatOnEveryPathCase holds a document and the JSON a converter and a decoder give for it.
+type anAllowedOrderedMapRepeatOnEveryPathCase struct {
 	src   string
 	first string
 	last  string
 }
 
-func anAllowedOrderedMapRepeatKeepsOneEntryOnEveryPathCases() iter.Seq[anAllowedOrderedMapRepeatKeepsOneEntryOnEveryPathCase] {
-	return slices.Values([]anAllowedOrderedMapRepeatKeepsOneEntryOnEveryPathCase{
-		{src: "k: !!omap [{a: 1}, {b: 2}, {a: 3}]\n", first: `{"k":{"a":1,"b":2}}`, last: `{"k":{"a":3,"b":2}}`},
-		{src: "k: !!omap\n- a: 1\n- a: 2\n", first: `{"k":{"a":1}}`, last: `{"k":{"a":2}}`},
-		{src: "!!omap [{x: 1}, {x: 3}]\n", first: `{"x":1}`, last: `{"x":3}`},
-		{src: "k: !!omap [{1: a}, {0x1: b}]\n", first: `{"k":{"1":"a"}}`, last: `{"k":{"1":"b"}}`},
+func anAllowedOrderedMapRepeatOnEveryPathCases() iter.Seq[anAllowedOrderedMapRepeatOnEveryPathCase] {
+	return slices.Values([]anAllowedOrderedMapRepeatOnEveryPathCase{
+		{src: "k: !!omap [{a: 1}, {b: 2}, {a: 3}]\n", first: `{"k":[{"a":1},{"b":2},{"a":3}]}`, last: `{"k":[{"a":3},{"b":2}]}`},
+		{src: "k: !!omap\n- a: 1\n- a: 2\n", first: `{"k":[{"a":1},{"a":2}]}`, last: `{"k":[{"a":2}]}`},
+		{src: "!!omap [{x: 1}, {x: 3}]\n", first: `[{"x":1},{"x":3}]`, last: `[{"x":3}]`},
+		{src: "k: !!omap [{1: a}, {0x1: b}]\n", first: `{"k":[{"1":"a"},{"1":"b"}]}`, last: `{"k":[{"1":"b"}]}`},
 		// An entry written as an alias, which opens no mapping of its own.
-		{src: "m: &m {x: 2}\nk: !!omap [{x: 1}, *m]\n", first: `{"m":{"x":2},"k":{"x":1}}`, last: `{"m":{"x":2},"k":{"x":2}}`},
+		{src: "m: &m {x: 2}\nk: !!omap [{x: 1}, *m]\n", first: `{"m":{"x":2},"k":[{"x":1},{"x":2}]}`, last: `{"m":{"x":2},"k":[{"x":2}]}`},
 		// An alias to an anchored "!!omap", which the tokens read off the tree.
-		{src: "a: &o !!omap [{x: 1}, {x: 2}]\nb: *o\n", first: `{"a":{"x":1},"b":{"x":1}}`, last: `{"a":{"x":2},"b":{"x":2}}`},
+		{src: "a: &o !!omap [{x: 1}, {x: 2}]\nb: *o\n", first: `{"a":[{"x":1},{"x":2}],"b":[{"x":1},{"x":2}]}`, last: `{"a":[{"x":2}],"b":[{"x":2}]}`},
 		// An entry that repeats its own key is one key written twice, and the
 		// tree read it as the wrong shape.
-		{src: "k: !!omap [{a: 1, a: 2}]\n", first: `{"k":{"a":1}}`, last: `{"k":{"a":2}}`},
-		{src: "k: !!omap [{a: 1, a: 2}, {b: 3}]\n", first: `{"k":{"a":1,"b":3}}`, last: `{"k":{"a":2,"b":3}}`},
-		{src: "o: &o !!omap [{a: 1, a: 2}]\np: *o\n", first: `{"o":{"a":1},"p":{"a":1}}`, last: `{"o":{"a":2},"p":{"a":2}}`},
+		{src: "k: !!omap [{a: 1, a: 2}]\n", first: `{"k":[{"a":1}]}`, last: `{"k":[{"a":2}]}`},
+		{src: "k: !!omap [{a: 1, a: 2}, {b: 3}]\n", first: `{"k":[{"a":1},{"b":3}]}`, last: `{"k":[{"a":2},{"b":3}]}`},
+		{src: "o: &o !!omap [{a: 1, a: 2}]\np: *o\n", first: `{"o":[{"a":1}],"p":[{"a":1}]}`, last: `{"o":[{"a":2}],"p":[{"a":2}]}`},
 	})
 }
 
@@ -100,27 +100,18 @@ func TestAnOrderedMapKeyIsUniqueOnEveryPath(t *testing.T) {
 			for name, err := range map[string]error{"walk": walkErr, "tree": treeErr, "ToJSON": jsonErr, "tokens": tokenErr} {
 				assert.ErrorIsf(t, err, yamlerrors.ErrDuplicateKey, "%s: %q", name, src)
 			}
-		case keyNotJSON:
-			// Two keys, so the decoders hold both; one JSON member, so the
-			// converters refuse it as they do for a mapping.
-			require.NoErrorf(t, walkErr, "walk: %q", src)
-			require.NoErrorf(t, treeErr, "tree: %q", src)
-			assert.ErrorIsf(t, jsonErr, yamlerrors.ErrNotJSON, "ToJSON: %q", src)
-			assert.ErrorIsf(t, tokenErr, yamlerrors.ErrNotJSON, "tokens: %q", src)
 		default:
 			require.FailNowf(t, "unknown expectation", "%v", want)
 		}
 	}
 }
 
-// orderedMapVerdict records how every reader treats an ordered map: it keeps the entries, rejects a repeated key,
-// or, for a JSON reader, rejects two keys that write one JSON member.
+// orderedMapVerdict records how every reader treats an ordered map: it keeps the entries or rejects a repeated key.
 type orderedMapVerdict int
 
 const (
 	keyKept orderedMapVerdict = iota
 	keyRepeated
-	keyNotJSON // two YAML keys that write one JSON member
 )
 
 // anOrderedMapKeyIsUniqueOnEveryPathCase holds an "!!omap" document and what every reader does with it.
@@ -144,8 +135,9 @@ func anOrderedMapKeyIsUniqueOnEveryPathCases() iter.Seq[anOrderedMapKeyIsUniqueO
 		{src: "k: !!omap &o [{a: 1}, {a: 2}]\n", want: keyRepeated},
 		{src: "k: !!omap &o [{a: 1}, {b: 2}]\n", want: keyKept},
 		{src: "k: !!omap &o [{a: 1}, {b: 2}]\nl: *o\n", want: keyKept},
-		{src: "k: !!omap [{1: a}, {\"1\": b}]\n", want: keyNotJSON},
-		{src: "k: !!omap [{!!binary AA==: a}, {\"AA==\": b}]\n", want: keyNotJSON},
+		// Two keys that share a name are two keys, and JSON writes them in two objects.
+		{src: "k: !!omap [{1: a}, {\"1\": b}]\n", want: keyKept},
+		{src: "k: !!omap [{!!binary AA==: a}, {\"AA==\": b}]\n", want: keyKept},
 		{src: "k: !!omap [{1: a}, {1.0: b}]\n", want: keyKept},
 		{src: "k: !!omap [{a: [{a: 1}]}, {b: 2}]\n", want: keyKept},
 		{src: "k: !!omap [{a: !!omap [{a: 1}]}, {b: 2}]\n", want: keyKept},

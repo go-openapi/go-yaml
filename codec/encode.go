@@ -845,13 +845,6 @@ func (e *Encoder) encodeMapItem(item MapItem, column int) (*ast.MappingValueNode
 // MapSlice writes a plain mapping instead. The two types stay separate so that
 // the destination declared by a caller decides the spelling.
 func (e *Encoder) encodeOrderedMapSeq(value MapSliceSeq, column int) (ast.Node, error) {
-	if e.isJSONStyle {
-		// JSON has no ordered map and no tags. The encoder writes the entries
-		// as an object, in sequence order, as ToJSON does for the same
-		// document.
-		return e.encodeMapSlice(MapSlice(value), column)
-	}
-
 	// The sequence and its mappings are flow collections, so every value inside them is written in flow style
 	// too: a block mapping or sequence cannot stand inside a flow collection.
 	flow := e
@@ -869,6 +862,12 @@ func (e *Encoder) encodeOrderedMapSeq(value MapSliceSeq, column int) (ast.Node, 
 		mapping := ast.Mapping(token.New("", "", e.pos(column)), true)
 		mapping.Values = append(mapping.Values, entry)
 		seq.Values = append(seq.Values, mapping)
+	}
+
+	if e.isJSONStyle {
+		// JSON has no ordered map and no tags. The encoder writes the sequence of one-entry mappings without the
+		// tag, as ToJSON does for the same document.
+		return seq, nil
 	}
 
 	node := ast.Tag(token.New("!!omap", "!!omap", e.pos(column)))

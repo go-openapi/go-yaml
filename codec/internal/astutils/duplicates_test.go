@@ -80,18 +80,13 @@ func TestOrderedMapDuplicates(t *testing.T) {
 
 		require.Error(t, err)
 		require.ErrorIs(t, err, yamlerrors.ErrDuplicateKey)
-		assert.Empty(t, AllowedRepeatEntries(sequenceOf(t)))
 	})
 
-	t.Run("lists the entries of a repeat the parser allowed", func(t *testing.T) {
-		seq := sequenceOf(t, parser.WithAllowDuplicateMapKey())
-
-		require.NoError(t, RefuseOrderedMapDuplicates(seq))
-		assert.Equal(t, []int{2}, AllowedRepeatEntries(seq))
+	t.Run("accepts a repeat the parser allowed", func(t *testing.T) {
+		require.NoError(t, RefuseOrderedMapDuplicates(sequenceOf(t, parser.WithAllowDuplicateMapKey())))
 	})
 
 	t.Run("accepts a nil sequence", func(t *testing.T) {
 		require.NoError(t, RefuseOrderedMapDuplicates(nil))
-		assert.Nil(t, AllowedRepeatEntries(nil))
 	})
 }
