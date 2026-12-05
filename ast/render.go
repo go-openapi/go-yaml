@@ -96,6 +96,8 @@ type Renderer struct {
 	// scalar, or a key of the block mapping that is a document's own node. A
 	// plain scalar there reading "--- x" or "..." opens or closes a document.
 	atMargin bool
+	// layout is set by [WithLayout]; [LayoutDefault] keeps each node's own style.
+	layout Layout
 }
 
 // defaultRenderer and bareRenderer back the String methods of the composite
@@ -117,6 +119,9 @@ func NewRenderer(opts ...RenderOption) *Renderer {
 
 // Render writes n to w.
 func (r *Renderer) Render(w io.Writer, n Node) error {
+	if r.layout != LayoutDefault {
+		return r.renderKYAML(w, n)
+	}
 	lw := lineWriter{w: w}
 	r.fromMargin(n).render(n).writeTo(&lw, 0)
 
@@ -153,6 +158,17 @@ func (r *Renderer) File(n *File) string {
 	// The final line break belongs to the file: a node's rendering never ends
 	// in one, so that it can be placed anywhere.
 	return join(sepNone, joinAll(sepBreak, docs), leaf("\n")).string()
+}
+
+// RenderFile writes every document of f to w. Under [LayoutKYAML] each document opens with "---" and ends with a
+// line break.
+func (r *Renderer) RenderFile(w io.Writer, f *File) error {
+	if r.layout != LayoutDefault {
+		return r.fileKYAML(w, f)
+	}
+	_, err := io.WriteString(w, r.File(f))
+
+	return err
 }
 
 // text renders n with the margin the caller stands at, for the renderer's own
