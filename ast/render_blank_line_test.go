@@ -76,3 +76,28 @@ func TestFixedNoBlankLineOpensARender(t *testing.T) {
 		})
 	}
 }
+
+// TestFixedABlankLineUnderAHeadCommentIsKept pins correctness defect 237 in the renderer: a blank line inside a head
+// comment, or between a head comment and its key or '-', was dropped. Only a blank above the whole comment was
+// written, so "# c" over a blank over "b: 2" rendered as "# c" over "b: 2", and the comment read back as b's.
+func TestFixedABlankLineUnderAHeadCommentIsKept(t *testing.T) {
+	t.Parallel()
+
+	for _, doc := range []string{
+		"a: 1\n# c\n\nb: 2\n",
+		"a: 1\n# c\n\n# d\nb: 2\n",
+		"# top\n\nversion: 2\n",
+		"# top\n\n# v\nversion: 2\n",
+		"- x\n# c\n\n- a\n",
+		"- x\n# c\n\n# d\n- a\n",
+		"k:\n  # c\n\n  # d\n  a: 1\n",
+	} {
+		t.Run(doc, func(t *testing.T) {
+			t.Parallel()
+
+			file, err := parser.ParseBytes([]byte(doc), parser.WithComments())
+			require.NoError(t, err)
+			assert.Equal(t, doc, file.String())
+		})
+	}
+}

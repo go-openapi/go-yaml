@@ -244,7 +244,7 @@ default	suite/spec-example-5-6-node-property-indicators	a0809d51f216c4d9
 default	suite/spec-example-5-7-block-scalar-indicators	08c4343a8a240ee4
 default	suite/spec-example-5-8-quoted-scalar-indicators	4f58aa8b92f6fb0a
 default	suite/spec-example-5-9-directive-indicator	b40813565217624a
-default	suite/spec-example-6-1-indentation-spaces	8e5b55130fd5a197
+default	suite/spec-example-6-1-indentation-spaces	4b1841ec2de810dc
 default	suite/spec-example-6-10-comment-lines	3bd01738f6998208
 default	suite/spec-example-6-11-multi-line-comments	3aeceae99ad04157
 default	suite/spec-example-6-12-separation-spaces	3f625cccd1ce548c
@@ -314,7 +314,7 @@ default	suite/spec-example-8-21-block-scalar-nodes	f70654517e8597b7
 default	suite/spec-example-8-21-block-scalar-nodes-1-3	f70654517e8597b7
 default	suite/spec-example-8-22-block-collection-nodes	a5d76b69a1f1eb66
 default	suite/spec-example-8-4-chomping-final-line-break	f9c20a88bc21ba86
-default	suite/spec-example-8-5-chomping-trailing-lines	00fd7e8159f052db
+default	suite/spec-example-8-5-chomping-trailing-lines	30a5245f135ccb82
 default	suite/spec-example-8-6-empty-scalar-chomping	f557dfb8751c1226
 default	suite/spec-example-8-7-literal-scalar	71df56acdba98862
 default	suite/spec-example-8-7-literal-scalar-1-3	fa8f351c02ec7f4d
@@ -401,7 +401,7 @@ default	suite/yaml-directive-without-document-end-marker	refused
 default	suite/zero-indented-block-scalar	96d20ea23ff3d888
 default	suite/zero-indented-block-scalar-with-line-that-looks-like-a-comment	5cb40cfbe3ac00e8
 default	suite/zero-indented-sequences-in-explicit-mapping-keys	892393d883c8f837
-default	seeds-aggregate	c8514b19cb0265bc62498ffc9275741547bb06d41ed145b172976ad161092fff
+default	seeds-aggregate	19ca9f0a42df1f57edd1cc7b3f603d80fc0c3e64d1139292aa9743cf523de440
 nocomments	suite/aliases-in-block-sequence	c3257c52c7ceaed0
 nocomments	suite/aliases-in-explicit-block-mapping	fb58d00e3fefa58e
 nocomments	suite/aliases-in-flow-objects	3ea0a458126c1608
@@ -1050,7 +1050,7 @@ indent4	suite/spec-example-5-6-node-property-indicators	a0809d51f216c4d9
 indent4	suite/spec-example-5-7-block-scalar-indicators	1929d49a4de86755
 indent4	suite/spec-example-5-8-quoted-scalar-indicators	4f58aa8b92f6fb0a
 indent4	suite/spec-example-5-9-directive-indicator	b40813565217624a
-indent4	suite/spec-example-6-1-indentation-spaces	e5c2b3e7d4c08265
+indent4	suite/spec-example-6-1-indentation-spaces	a2656dd68422498b
 indent4	suite/spec-example-6-10-comment-lines	3bd01738f6998208
 indent4	suite/spec-example-6-11-multi-line-comments	f2b60d23b9d980e3
 indent4	suite/spec-example-6-12-separation-spaces	adbf29819b9ba820
@@ -1120,7 +1120,7 @@ indent4	suite/spec-example-8-21-block-scalar-nodes	f70654517e8597b7
 indent4	suite/spec-example-8-21-block-scalar-nodes-1-3	f70654517e8597b7
 indent4	suite/spec-example-8-22-block-collection-nodes	a75c1efeff82ced4
 indent4	suite/spec-example-8-4-chomping-final-line-break	c50d14b686ef4308
-indent4	suite/spec-example-8-5-chomping-trailing-lines	6b86f19617f0e6af
+indent4	suite/spec-example-8-5-chomping-trailing-lines	daf7bd8cb31575b4
 indent4	suite/spec-example-8-6-empty-scalar-chomping	f557dfb8751c1226
 indent4	suite/spec-example-8-7-literal-scalar	3d3ff9596baaf457
 indent4	suite/spec-example-8-7-literal-scalar-1-3	3550c15f950d19bf
@@ -1207,7 +1207,7 @@ indent4	suite/yaml-directive-without-document-end-marker	refused
 indent4	suite/zero-indented-block-scalar	b5b8de23ec2cc27e
 indent4	suite/zero-indented-block-scalar-with-line-that-looks-like-a-comment	62e85933f841e569
 indent4	suite/zero-indented-sequences-in-explicit-mapping-keys	892393d883c8f837
-indent4	seeds-aggregate	bd86375e030e870e7b36070f82d58811cfcdf8f1c33ce5def2974a82c645d542
+indent4	seeds-aggregate	fd328fcc9f409e0a8136c2e128530ddc2996ba2eb5cb6b2223925b87ea2e5589
 indentseq	suite/aliases-in-block-sequence	c3257c52c7ceaed0
 indentseq	suite/aliases-in-explicit-block-mapping	fb58d00e3fefa58e
 indentseq	suite/aliases-in-flow-objects	3ea0a458126c1608
@@ -1453,7 +1453,7 @@ indentseq	suite/spec-example-5-6-node-property-indicators	a0809d51f216c4d9
 indentseq	suite/spec-example-5-7-block-scalar-indicators	08c4343a8a240ee4
 indentseq	suite/spec-example-5-8-quoted-scalar-indicators	4f58aa8b92f6fb0a
 indentseq	suite/spec-example-5-9-directive-indicator	b40813565217624a
-indentseq	suite/spec-example-6-1-indentation-spaces	8e5b55130fd5a197
+indentseq	suite/spec-example-6-1-indentation-spaces	4b1841ec2de810dc
 indentseq	suite/spec-example-6-10-comment-lines	3bd01738f6998208
 indentseq	suite/spec-example-6-11-multi-line-comments	3aeceae99ad04157
 indentseq	suite/spec-example-6-12-separation-spaces	3f625cccd1ce548c
@@ -1523,7 +1523,7 @@ indentseq	suite/spec-example-8-21-block-scalar-nodes	f70654517e8597b7
 indentseq	suite/spec-example-8-21-block-scalar-nodes-1-3	f70654517e8597b7
 indentseq	suite/spec-example-8-22-block-collection-nodes	0477bc35a464cd1e
 indentseq	suite/spec-example-8-4-chomping-final-line-break	f9c20a88bc21ba86
-indentseq	suite/spec-example-8-5-chomping-trailing-lines	00fd7e8159f052db
+indentseq	suite/spec-example-8-5-chomping-trailing-lines	30a5245f135ccb82
 indentseq	suite/spec-example-8-6-empty-scalar-chomping	f557dfb8751c1226
 indentseq	suite/spec-example-8-7-literal-scalar	71df56acdba98862
 indentseq	suite/spec-example-8-7-literal-scalar-1-3	fa8f351c02ec7f4d
@@ -1610,4 +1610,4 @@ indentseq	suite/yaml-directive-without-document-end-marker	refused
 indentseq	suite/zero-indented-block-scalar	96d20ea23ff3d888
 indentseq	suite/zero-indented-block-scalar-with-line-that-looks-like-a-comment	5cb40cfbe3ac00e8
 indentseq	suite/zero-indented-sequences-in-explicit-mapping-keys	932337a2ed55ff89
-indentseq	seeds-aggregate	b4ed3710b6b3e65721daea6d3f378b4929566587ffd1bfd7a4a8cb97c86f6610
+indentseq	seeds-aggregate	baa601e4fbff61580598a301c72ffefeba2e53c49451ca8da20343db8c329abf

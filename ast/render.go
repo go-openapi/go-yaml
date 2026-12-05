@@ -444,8 +444,9 @@ func (r *Renderer) mappingValue(n *MappingValueNode) rendered {
 	// does not compound when a document is read and written repeatedly.
 	var head rendered
 	if r.comments && !n.Comment.Blank() {
-		// The gap goes above the comment, because the comment now leads the entry.
-		head = join(sepNone, leaf(blankLineBefore(n.Comment)), r.render(n.Comment), leaf("\n"))
+		// The gap above the entry goes above the comment, because the comment now leads the entry. A gap between the
+		// comment and the key stays below the comment.
+		head = join(sepNone, leaf(blankLineBefore(n.Comment)), r.render(n.Comment), leaf("\n"+blankLineBefore(n.Key)))
 	} else {
 		head = leaf(blankLineBefore(n.Key))
 	}
@@ -1023,7 +1024,8 @@ func (r *Renderer) sequence(n *SequenceNode) rendered {
 				blank = blankLineBefore(head)
 			}
 			lines = append(lines, join(sepNone, leaf(blank), r.render(head)))
-			blank = ""
+			// A blank line between the comment and the '-' stays there.
+			blank = entryBlankLine(n, i)
 		} else if blank == "" {
 			blank = r.entryGap(n, i, value, head, comment != "")
 		}
@@ -1819,7 +1821,16 @@ func (r *Renderer) commentGroup(n *CommentGroupNode) string {
 		return ""
 	}
 
-	return n.String()
+	visible := n.Visible()
+	lines := make([]string, 0, len(visible))
+	for i, comment := range visible {
+		if i > 0 && comment.Token != nil && comment.Token.BlankLineAbove() {
+			lines = append(lines, "")
+		}
+		lines = append(lines, comment.String())
+	}
+
+	return strings.Join(lines, "\n")
 }
 
 func (r *Renderer) footComment(c *CommentGroupNode) rendered {
