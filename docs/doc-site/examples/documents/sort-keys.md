@@ -27,7 +27,8 @@ sort a `Clone` to keep the parsed tree as it was.
 - **Comments go with their entries.** `# shown in the dashboard` stays on
   `name`, and `# The schema version` moves with `version`.
 - **A comment above the first entry, over a blank line, stays at the top.**
-  `# Service settings` heads the file before and after.
+  `# Service settings` and the blank line under it head the file before and
+  after.
 - **An anchor still comes before its aliases.** `backup: *d` sorts above
   `defaults: &d`, so the two change places: `backup` takes the anchored
   mapping and `defaults` becomes the alias. Both read the same value as before.
@@ -37,10 +38,6 @@ sorts before `"9"`.
 
 ## Limits
 
-- **The blank line under a top comment moves.** In the output above, the blank
-  line under `# Service settings` now stands above `# The schema version`.
-  Read back, `# Service settings` belongs to `backup`, and a second sort after
-  adding a key that sorts first carries the comment along.
 - **`Verbatim` cannot write a sorted tree.** A sorted tree renders with
   `Render`, `String` or `File`. `Renderer.Verbatim` returns `ast.ErrMove` for a
   block mapping whose entries moved, and `ast.ErrRemove` for a flow one.

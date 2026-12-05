@@ -45,6 +45,7 @@ func Example() {
 
 	// Output:
 	// # Service settings
+	//
 	// backup: &d
 	//   retries: 3
 	//
@@ -55,7 +56,6 @@ func Example() {
 	//   memory: 512Mi
 	// name: billing # shown in the dashboard
 	// ports: {http: 80, https: 443}
-	//
 	// # The schema version
 	// version: 2
 }

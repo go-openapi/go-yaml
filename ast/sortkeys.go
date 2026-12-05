@@ -20,7 +20,7 @@ import (
 // what it brings in.
 //
 // An entry keeps its comments, the one above it included. A comment above a blank line over the first entry stays at
-// the top of the mapping, and the comment after its last entry stays at the bottom.
+// the top of the mapping, the blank line under it, and the comment after its last entry stays at the bottom.
 //
 // An alias that sorts above the node it names changes places with that node, so the "&x" still comes first, at any
 // depth: "b: {k: &x 1}" over "a: *x" sorts to "a: &x 1" over "b: {k: *x}". Every alias reads back the node it named,
@@ -308,6 +308,10 @@ func (s keySorter) Visit(n Node) Visitor {
 
 	if top != nil {
 		first := values[0]
+		// The blank line under the top comments goes with them, onto the entry now first.
+		if tk := firstToken(first); tk != nil {
+			tk.SetBlankLineAbove(true)
+		}
 		if first.Comment != nil {
 			top.Comments = append(top.Comments, first.Comment.Comments...)
 		}
@@ -325,18 +329,21 @@ func (s keySorter) Visit(n Node) Visitor {
 }
 
 // takeTopComments removes and returns the comments above the last blank line in the head comment of entry, or nil.
+// It takes the blank line too: the token below it no longer has one above.
 func takeTopComments(entry *MappingValueNode) *CommentGroupNode {
 	head := entry.Comment
 	if head == nil || len(head.Comments) == 0 {
 		return nil
 	}
 	if tk := entry.Key.GetToken(); tk != nil && tk.BlankLineAbove() {
+		tk.SetBlankLineAbove(false)
 		entry.Comment = nil
 
 		return head
 	}
 	for i := len(head.Comments) - 1; i > 0; i-- {
 		if tk := head.Comments[i].Token; tk != nil && tk.BlankLineAbove() {
+			tk.SetBlankLineAbove(false)
 			top := &CommentGroupNode{Comments: slices.Clone(head.Comments[:i])}
 			head.Comments = head.Comments[i:]
 
@@ -345,6 +352,15 @@ func takeTopComments(entry *MappingValueNode) *CommentGroupNode {
 	}
 
 	return nil
+}
+
+// firstToken returns the token the renderer writes first for entry: its first head comment, or its key.
+func firstToken(entry *MappingValueNode) *token.Token {
+	if entry.Comment != nil && len(entry.Comment.Comments) > 0 {
+		return entry.Comment.Comments[0].Token
+	}
+
+	return entry.Key.GetToken()
 }
 
 // sortName returns the text a key sorts by.

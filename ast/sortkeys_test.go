@@ -5,6 +5,7 @@ package ast_test
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 
 	"github.com/go-openapi/testify/v2/assert"
@@ -62,12 +63,12 @@ func TestSortKeysMovesCommentsWithTheirEntry(t *testing.T) {
 		{
 			"a comment above a blank line stays at the top",
 			"# doc\n\n# head c\nc: 3\na: 1\n",
-			"# doc\na: 1\n\n# head c\nc: 3\n",
+			"# doc\n\na: 1\n# head c\nc: 3\n",
 		},
 		{
 			"in a nested mapping",
 			"x:\n  # section\n\n  c: 3\n  a: 1\n  # end x\ny: 0\n",
-			"x:\n  # section\n  a: 1\n\n  c: 3\n  # end x\ny: 0\n",
+			"x:\n  # section\n\n  a: 1\n  c: 3\n  # end x\ny: 0\n",
 		},
 		{
 			"a nested foot stays last",
@@ -147,6 +148,37 @@ func TestSortKeysAndVerbatim(t *testing.T) {
 			}
 			require.NoError(t, err)
 			assert.Equal(t, tc.doc, out.String())
+		})
+	}
+}
+
+// TestFixedSortKeysKeepsTheBlankLineUnderATopComment pins correctness defect 237: the blank line under a top comment
+// moved with the entry below it, so the comment read back as the new first entry's, and a later sort carried it away.
+func TestFixedSortKeysKeepsTheBlankLineUnderATopComment(t *testing.T) {
+	for _, tc := range []struct{ name, doc, want string }{
+		{
+			"the blank is above a head comment",
+			"# top\n\n# v\nversion: 2\nbackup: 1\n",
+			"# top\n\nbackup: 1\n# v\nversion: 2\n",
+		},
+		{
+			"the blank is above a key",
+			"# top\n\nversion: 2\nbackup: 1\n",
+			"# top\n\nbackup: 1\nversion: 2\n",
+		},
+		{
+			"the new first entry has a head comment",
+			"# top\n\nversion: 2\n# b\nbackup: 1\n",
+			"# top\n\n# b\nbackup: 1\nversion: 2\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := sorted(t, tc.doc)
+			require.Equal(t, tc.want, got)
+
+			// Read back and sorted again with a key that now sorts first, the top comment stays at the top.
+			again := sorted(t, got+"aaa: 0\n")
+			assert.True(t, strings.HasPrefix(again, "# top\n\n"), again)
 		})
 	}
 }
