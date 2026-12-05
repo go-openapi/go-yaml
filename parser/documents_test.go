@@ -110,6 +110,31 @@ func TestParseDocumentsAfterASuffix(t *testing.T) {
 	}
 }
 
+// TestFixedAnEmptyDocumentKeepsItsEnd checks that a document with no body keeps the "..." that ends it.
+//
+// The parser dropped the marker for a document with nothing between "---" and "...". A bare document after it then
+// rendered as that document's body: "---" over "..." over "x" rendered "---" over "x", one document where the source
+// holds two.
+func TestFixedAnEmptyDocumentKeepsItsEnd(t *testing.T) {
+	for name, src := range map[string]string{
+		"a bare scalar after it":      "---\n...\nx\n",
+		"a blank line before the end": "---\n\n...\n>3-\n  x\n",
+		"comments on both markers":    "--- # c\n... # d\nx\n",
+		"a second suffix after it":    "---\n...\n...\n---\n...\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			file, err := parser.ParseBytes([]byte(src), parser.WithComments())
+			require.NoError(t, err)
+			require.NotNil(t, file.Docs[0].End)
+
+			again, err := parser.ParseBytes([]byte(file.String()), parser.WithComments())
+			require.NoError(t, err)
+			assert.Len(t, again.Docs, len(file.Docs), "rendered %q", file.String())
+			assert.Nil(t, again.Docs[0].Body)
+		})
+	}
+}
+
 // TestParseExplicitKeyComments covers a comment written on the "?" line.
 //
 // The comment belongs to the key. The group holding an explicit key ends on the key and not on a ':'.

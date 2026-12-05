@@ -184,11 +184,8 @@ func (p *Parser) parseDocument(ctx context) (*ast.DocumentNode, bool, error) {
 	node.StartComment = markerComment(ctx, startTk)
 	// An anchor belongs to its document, so the table moves to the node and the next document starts with an empty one.
 	node.Anchors = p.anchors.take()
-	if body != nil {
-		// A document with no body keeps no "...", so "--- ..." renders as "---".
-		node.End = end
-		node.EndComment = markerComment(ctx, endTk)
-	}
+	node.End = end
+	node.EndComment = markerComment(ctx, endTk)
 	if p.opts.onComplete != nil {
 		// The document completes after its body, so an onComplete consumer sees where each document of a stream ends.
 		p.opts.onComplete(node)
