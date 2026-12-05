@@ -52,6 +52,8 @@ type expansion struct {
 	budget int
 	// expanding holds the targets being copied, to find an alias inside the node it names.
 	expanding map[Node]bool
+	// only, where set, limits the expansion to the aliases of these targets, and keeps every anchor.
+	only map[Node]bool
 	// flow counts the flow collections around the node being expanded. A copy written in one must be in flow style.
 	flow int
 }
@@ -61,8 +63,16 @@ type expansion struct {
 func (ex *expansion) node(n Node) (Node, error) {
 	switch node := n.(type) {
 	case *AliasNode:
+		if ex.only != nil && !ex.only[node.Target] {
+			return node, nil
+		}
+
 		return ex.alias(node)
 	case *AnchorNode:
+		if ex.only != nil {
+			return node, ex.slot(&node.Value)
+		}
+
 		return ex.anchor(node)
 	case *DocumentNode:
 		return node, ex.slot(&node.Body)
@@ -189,7 +199,7 @@ func (ex *expansion) entry(entry *MappingValueNode) error {
 	entry.Key = mapKey
 
 	// "a: &x # c" holds the comment "a: # c" holds on its key.
-	if anchor, isAnchor := entry.Value.(*AnchorNode); isAnchor && entry.Key.GetComment() == nil {
+	if anchor, isAnchor := entry.Value.(*AnchorNode); isAnchor && ex.only == nil && entry.Key.GetComment() == nil {
 		if comment := takeAnchorComment(anchor); comment != nil {
 			if err := entry.Key.SetComment(comment); err != nil {
 				return err

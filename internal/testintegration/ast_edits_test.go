@@ -125,3 +125,17 @@ func TestExpandAliasesKeepsTheCorpusValue(t *testing.T) {
 	t.Logf("%d documents with an alias", checked)
 	assert.Greater(t, checked, 100)
 }
+
+func TestFoldMergesKeepsTheCorpusValue(t *testing.T) {
+	checked := checkEdit(t, editCases(t, "<<"), nil, ast.FoldMerges, func(f *ast.File) bool {
+		for _, n := range ast.FilterFile(ast.MappingValueType, f) {
+			if entry, ok := n.(*ast.MappingValueNode); ok && ast.MergeOf(entry).Verdict == ast.Folds {
+				return true
+			}
+		}
+
+		return false
+	})
+	t.Logf("%d documents with a merge", checked)
+	assert.Greater(t, checked, 10)
+}

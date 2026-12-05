@@ -62,8 +62,6 @@ type kyamlWriter struct {
 	lifted map[*CommentGroupNode]int
 	// quiet counts the merged entries being written. Their comments stay where the anchor wrote them.
 	quiet int
-	// merging holds the merge sources being expanded, to stop a merge that reaches back into itself.
-	merging map[MapNode]bool
 	// budget counts down the nodes left to write. An alias or a merge writes its target again, so a chain of them
 	// multiplies the output; the budget follows the ExpandAliases rule.
 	budget int
@@ -356,9 +354,9 @@ func scalarText(n Node) (string, error) {
 }
 
 func (kw *kyamlWriter) mapping(entries []*MappingValueNode, foot *CommentGroupNode, level int, compact bool) error {
-	entries, merged, err := kw.expandMerges(entries)
+	entries, merged, err := mergedEntries(entries)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrKYAML, err)
 	}
 	if len(entries) == 0 {
 		kw.buf.WriteString("{}")
@@ -426,70 +424,6 @@ func (kw *kyamlWriter) mappingEntry(entry *MappingValueNode, merged bool, level 
 	}
 
 	return nil
-}
-
-// expandMerges replaces each "<<" entry that merges with the entries it brings in, as ToJSON does: the mapping's own
-// entries first, in order, then each merged key no entry holds yet, earlier sources first. A source's own "<<" is
-// expanded the same way. merged marks the entries a merge brought in. A mapping without a merge comes back as it is.
-//
-// A "<<" that does not merge -- written bare without [github.com/go-openapi/go-yaml/parser.WithMergeKeys] under YAML
-// 1.2 -- is an ordinary key, and is written "<<".
-func (kw *kyamlWriter) expandMerges(entries []*MappingValueNode) ([]*MappingValueNode, map[*MappingValueNode]bool, error) {
-	if !slices.ContainsFunc(entries, func(e *MappingValueNode) bool { return MergeOf(e).Verdict != NotAMerge }) {
-		return entries, nil, nil
-	}
-
-	var (
-		out     []*MappingValueNode
-		names   = make(map[string]bool)
-		merged  = make(map[*MappingValueNode]bool)
-		sources []MapNode
-	)
-	for _, entry := range entries {
-		merge := MergeOf(entry)
-		switch merge.Verdict {
-		case Folds:
-			sources = append(sources, merge.Sources...)
-		case Refused:
-			return nil, nil, fmt.Errorf("%w: the merge %s names no mapping", ErrKYAML, entry.Key)
-		default:
-			name, err := scalarText(entry.Key)
-			if err != nil {
-				return nil, nil, err
-			}
-			if !names[name] {
-				names[name] = true
-				out = append(out, entry)
-			}
-		}
-	}
-	for _, src := range sources {
-		if kw.merging[src] {
-			return nil, nil, fmt.Errorf("%w: a merge reaches back into its own mapping", ErrKYAML)
-		}
-		if kw.merging == nil {
-			kw.merging = make(map[MapNode]bool)
-		}
-		kw.merging[src] = true
-		brought, _, err := kw.expandMerges(slices.Collect(src.Entries()))
-		delete(kw.merging, src)
-		if err != nil {
-			return nil, nil, err
-		}
-		for _, entry := range brought {
-			name, err := scalarText(entry.Key)
-			if err != nil {
-				return nil, nil, err
-			}
-			if !names[name] {
-				names[name] = true
-				merged[entry] = true
-				out = append(out, entry)
-			}
-		}
-	}
-
-	return out, merged, nil
 }
 
 func (kw *kyamlWriter) entry(entry *MappingValueNode, level int, compact bool) error {
