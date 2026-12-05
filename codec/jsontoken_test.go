@@ -416,6 +416,40 @@ func jsonTokensCloseWhereTheCollectionEndsCases() iter.Seq[jsonTokensCloseWhereT
 	})
 }
 
+// TestJSONTokensPlaceAnImplicitNullOnItsIndicator holds that the null of "a:" or "- " points at the ":" or the
+// "-", with a column that agrees with its offset, and that the closer after it does not go back.
+func TestJSONTokensPlaceAnImplicitNullOnItsIndicator(t *testing.T) {
+	for _, tc := range []struct{ src, null, closer string }{
+		{"c:\n", "L1C2/o1", "L1C2/o1"},
+		{"- \n", "L1C1/o0", "L1C2/o1"},
+		{"a: 1\nb:\n", "L2C2/o6", "L2C2/o6"},
+		{"? a\n? b\nc:\n", "L3C2/o9", "L3C2/o9"},
+		{"é:\n", "L1C2/o2", "L1C2/o2"},
+		{"- :\n", "L1C3/o2", "L1C3/o2"},
+	} {
+		t.Run(tc.src, func(t *testing.T) {
+			s := codec.ToJSONTokens([]byte(tc.src))
+			var null, closer string
+			var last codec.JSONToken
+			for tk := range s.Tokens() {
+				at := fmt.Sprintf("L%dC%d/o%d", tk.At.Line, tk.At.Column, tk.At.Offset())
+				switch tk.Kind {
+				case codec.JSONNull:
+					null = at
+				case codec.JSONObjectEnd, codec.JSONArrayEnd:
+					closer = at
+					assert.GreaterOrEqualf(t, tk.At.Column, last.At.Column, "%v goes back before %v", tk.Kind, last.Kind)
+				default:
+				}
+				last = tk
+			}
+			require.NoError(t, s.Err())
+			assert.Equal(t, tc.null, null)
+			assert.Equal(t, tc.closer, closer)
+		})
+	}
+}
+
 // TestJSONTokensAlwaysCarryAPosition holds that every token points somewhere in
 // the source, including the null an empty document reads as.
 func TestJSONTokensAlwaysCarryAPosition(t *testing.T) {

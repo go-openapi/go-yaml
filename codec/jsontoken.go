@@ -438,10 +438,39 @@ func (t *jsonTokener) Enter(node ast.Node, at parser.Cursor) error {
 	case *ast.TagNode:
 		t.openTag(n, false)
 	default:
-		t.emitScalarNode(node, astutils.NodeAt(node))
+		t.emitScalarNode(node, t.nodeAt(node))
 	}
 
 	return t.halted()
+}
+
+// nodeAt returns the position of a node the walk hands over.
+//
+// An implicit null, as in "a:" or "- ", has no text. The parser gives its token the offset of the indicator that
+// implies it, the ":" or the "-", and a column one or two past that indicator. The column then disagrees with the
+// offset, and the closer after the null came out at a lower column than the null: "c:" gave null at 1:4 and "}" at
+// 1:2. nodeAt recounts the column from the offset, so the null points at its indicator.
+func (t *jsonTokener) nodeAt(node ast.Node) token.Position {
+	at := astutils.NodeAt(node)
+	tk := node.GetToken()
+	if tk == nil || tk.Type != token.ImplicitNullType {
+		return at
+	}
+
+	src := t.state.src
+	offset := at.Offset()
+	if offset >= len(src) {
+		return at
+	}
+	start := bytes.LastIndexByte(src[:offset], '\n') + 1
+	column := 1
+	for _, c := range src[start:offset] {
+		if utf8.RuneStart(c) {
+			column++
+		}
+	}
+
+	return token.At(int(at.Line), column, offset, at.IndentNum())
 }
 
 // tokenMapFrame records the state of one mapping being handed over.
@@ -838,13 +867,18 @@ func (t *jsonTokener) close(kind JSONTokenKind, at token.Position) {
 // document's tokens in non-decreasing order, and the closer stands at a
 // position of its own. The node's own position would put the closer back at
 // the collection's first token, before everything it closes.
+//
+// A block closer never goes before the last token handed over. reach skips a
+// token with no text, so in "- :" the last byte recorded is the "-", while the
+// implicit key and null stand on the ":". The closer then takes the null's
+// position.
 func (t *jsonTokener) closeAt(end *token.Token) token.Position {
 	if end != nil {
 		t.reach(end)
 
 		return end.Position
 	}
-	if t.lastEndOffset > 0 {
+	if t.lastEndOffset > t.lastAt.Offset() {
 		return t.endPosition()
 	}
 
