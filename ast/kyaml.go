@@ -40,7 +40,10 @@ const (
 	LayoutBlock
 )
 
-// WithLayout sets the layout of the rendered text.
+// WithLayout sets the layout of the rendered text. It applies to
+// [Renderer.Render] and [Renderer.RenderFile]; [Renderer.Verbatim] and
+// [Renderer.VerbatimFile] return [ErrVerbatimLayout] for any layout but
+// [LayoutDefault].
 func WithLayout(l Layout) RenderOption {
 	return func(r *Renderer) { r.layout = l }
 }

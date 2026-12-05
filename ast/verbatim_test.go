@@ -303,3 +303,32 @@ func requireWrittenThroughTheDescent(t *testing.T, src string, file *ast.File) {
 	require.Positive(t, carryingAToken,
 		"the document came back whole and not one stretch of it carried a token")
 }
+
+// TestVerbatimRejectsALayout requires Verbatim and VerbatimFile to return ErrVerbatimLayout, and write nothing, for
+// every layout but LayoutDefault, with or without a source.
+func TestVerbatimRejectsALayout(t *testing.T) {
+	t.Parallel()
+
+	src := []byte("a: [1, 2]\nb: {c: d}\n")
+	file, err := parser.ParseBytes(src)
+	require.NoError(t, err)
+
+	for _, layout := range []ast.Layout{ast.LayoutBlock, ast.LayoutKYAML, ast.LayoutKYAMLCompact} {
+		for _, opts := range [][]ast.RenderOption{
+			{ast.WithLayout(layout), ast.WithSource(src)},
+			{ast.WithLayout(layout)},
+		} {
+			r := ast.NewRenderer(opts...)
+
+			var buf bytes.Buffer
+			require.ErrorIs(t, r.VerbatimFile(&buf, file), ast.ErrVerbatimLayout)
+			require.ErrorIs(t, r.Verbatim(&buf, file.Docs[0]), ast.ErrVerbatimLayout)
+			require.Empty(t, buf.String())
+		}
+	}
+
+	var buf bytes.Buffer
+	r := ast.NewRenderer(ast.WithLayout(ast.LayoutDefault), ast.WithSource(src))
+	require.NoError(t, r.VerbatimFile(&buf, file))
+	require.Equal(t, string(src), buf.String())
+}

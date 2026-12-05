@@ -2390,6 +2390,12 @@ var ErrMove = errors.New("cannot write a node moved from where the document hold
 // an entry of a flow collection -- so that no line can be left out for it.
 var ErrRemove = errors.New("cannot leave out a removed node")
 
+// ErrVerbatimLayout is returned by [Renderer.Verbatim] and
+// [Renderer.VerbatimFile], before anything is written, when the renderer has a
+// layout other than [LayoutDefault]. A verbatim copy keeps the source's own
+// layout; use [Renderer.Render] to write a tree in another one.
+var ErrVerbatimLayout = errors.New("a verbatim copy cannot apply a layout")
+
 // ErrNotInSource is returned by [Renderer.Verbatim] and [Renderer.VerbatimFile],
 // before anything is written, when the tree holds a token whose offsets reach
 // past the end of the source given to [WithSource]: the wrong source, or a node
@@ -2634,6 +2640,9 @@ func sliceSiblings(values []Node) func(int) Node {
 // [Renderer.Render] does not copy the source: it lays a whole tree out by its
 // depth, as an encoder needs and as a tree with no source requires.
 func (r *Renderer) Verbatim(w io.Writer, n Node) error {
+	if r.layout != LayoutDefault {
+		return ErrVerbatimLayout
+	}
 	if r.src == nil || n == nil {
 		return nil
 	}
@@ -2665,6 +2674,9 @@ func (r *Renderer) Verbatim(w io.Writer, n Node) error {
 //
 // On an error, how much was written to w is not defined, as in [Renderer.Verbatim].
 func (r *Renderer) VerbatimFile(w io.Writer, f *File) error {
+	if r.layout != LayoutDefault {
+		return ErrVerbatimLayout
+	}
 	if r.src == nil || f == nil {
 		return nil
 	}

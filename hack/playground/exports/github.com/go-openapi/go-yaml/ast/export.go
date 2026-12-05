@@ -100,6 +100,7 @@ func init() {
 			"ErrNotInSource":       reflect.ValueOf(&q.ErrNotInSource),
 			"ErrRemove":            reflect.ValueOf(&q.ErrRemove),
 			"ErrStreamOrder":       reflect.ValueOf(&q.ErrStreamOrder),
+			"ErrVerbatimLayout":    reflect.ValueOf(&q.ErrVerbatimLayout),
 		},
 		Funcs: map[string]reflect.Value{
 			"Alias":                  reflect.ValueOf(q.Alias),
