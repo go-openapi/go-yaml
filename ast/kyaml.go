@@ -30,8 +30,9 @@ const (
 	// reader could take it for another type. Aliases and merges are expanded; anchors and tags are dropped.
 	//
 	// For a document without comments the output matches sigs.k8s.io/yaml/kyaml byte for byte, except where the
-	// reference writes text that does not read back: an empty sequence entry is written "null", and a cyclic alias
-	// or a collection used as a key returns [ErrKYAML]. Comments are written where this parser placed them.
+	// reference writes text that does not read back: an empty sequence entry is written "null", a key that reads as a
+	// number past int64 or float64 range ("0xFFFFFFFFFFFFFFFFFF", "1e400") is quoted, and a cyclic alias or a
+	// collection used as a key returns [ErrKYAML]. Comments are written where this parser placed them.
 	LayoutKYAML
 	// LayoutKYAMLCompact writes KYAML on one line, without comments.
 	LayoutKYAMLCompact
@@ -715,11 +716,26 @@ func kyamlAmbiguous(s string) bool {
 	if _, err := strconv.ParseFloat(digits, 64); err == nil {
 		return true
 	}
+	if isYAMLNumber(s, token.Schema12) || isYAMLNumber(s, token.Schema11) {
+		return true
+	}
 	if kyamlSexagesimal.MatchString(s) {
 		return true
 	}
 
 	return looksLikeTimestamp(s)
+}
+
+// isYAMLNumber reports whether schema reads s, written plain, as a number of any size. The strconv calls in
+// [kyamlAmbiguous] reject a number past int64 or float64 range, such as "0xFFFFFFFFFFFFFFFFFF" or "1e400", which
+// every YAML reader still reads as a number.
+func isYAMLNumber(s string, schema token.Schema) bool {
+	switch typ := token.ScalarType(s, schema); typ {
+	case token.FloatType, token.InfinityType, token.NanType:
+		return true
+	default:
+		return typ.IsInteger()
+	}
 }
 
 var kyamlTimestamps = []string{

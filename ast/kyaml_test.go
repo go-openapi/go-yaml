@@ -5,6 +5,7 @@ package ast_test
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 
 	"github.com/go-openapi/testify/v2/assert"
@@ -47,6 +48,24 @@ func TestKYAMLRejectsACollectionKey(t *testing.T) {
 	got, err := renderKYAML(t, "? [a]\n: 1\n", ast.LayoutKYAML)
 	require.ErrorIs(t, err, ast.ErrKYAML)
 	assert.Empty(t, got)
+}
+
+func TestKYAMLQuotesANumberKeyPastGoRange(t *testing.T) {
+	// The reference quotes a key strconv.ParseInt or strconv.ParseFloat accepts, and leaves bare a number both
+	// rejects as out of range, which then reads back as a number. Each key below is a string in the source.
+	for name, key := range map[string]string{
+		"hex past 64 bits":          "0xFFFFFFFFFFFFFFFFFF",
+		"decimal past float range":  "1" + strings.Repeat("0", 320),
+		"exponent past float range": "1e400",
+		"1.1 binary past 64 bits":   "0b1_" + strings.Repeat("0", 70),
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := renderKYAML(t, `"`+key+`": 1`+"\n", ast.LayoutKYAMLCompact)
+			require.NoError(t, err)
+			assert.Equal(t, "---\n{\""+key+"\": 1}\n", got)
+			assertReadsAs(t, got, `{"`+key+`": 1}`)
+		})
+	}
 }
 
 func TestKYAMLRejectsATagOutsideTheCoreSchema(t *testing.T) {

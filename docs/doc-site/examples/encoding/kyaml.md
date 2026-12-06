@@ -64,8 +64,13 @@ one-line form, without comments.
 - **Some trees cannot be written.** A collection used as a key, a tag outside
   the core schema, an alias inside the node it names: `Render` returns
   `ast.ErrKYAML`.
-- **The reference writes two things that do not read back.** For a document
+- **The reference writes three things that do not read back.** For a document
   without comments, the output matches `sigs.k8s.io/yaml/kyaml` byte for byte,
-  except where that encoder writes text no reader accepts: an empty sequence
-  entry, which go-yaml writes `null`, and a cyclic alias or a collection key,
-  for which go-yaml returns `ast.ErrKYAML`.
+  except where that encoder writes text no reader accepts, or text that reads
+  back as something else:
+  - an empty sequence entry, which go-yaml writes `null`;
+  - a string key that reads as a number too large for Go's `int64` or
+    `float64`, such as `0xFFFFFFFFFFFFFFFFFF` or `1e400`: the reference leaves
+    it bare, so it reads back as a number, and go-yaml quotes it;
+  - a cyclic alias or a collection key, for which go-yaml returns
+    `ast.ErrKYAML`.
