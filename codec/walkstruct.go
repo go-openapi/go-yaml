@@ -1460,8 +1460,8 @@ func (b *typedBuilder) openEntry(top *typedFrame, keyNode ast.Node) error {
 
 func (b *typedBuilder) setScalar(dst reflect.Value, node ast.Node) error {
 	if _, isNull := node.(*ast.NullNode); isNull {
-		// A null sets a pointer to nil, as the tree decoder and encoding/json do.
-		if dst.Kind() == reflect.Pointer && dst.CanSet() {
+		// A null sets a pointer, a slice or a map to nil, as the tree decoder and encoding/json do.
+		if nilsOnNull(dst.Kind()) && dst.CanSet() {
 			dst.Set(reflect.Zero(dst.Type()))
 
 			return nil

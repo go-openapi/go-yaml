@@ -62,7 +62,7 @@ func rootCases() iter.Seq[rootCase] {
 		{"a null into an int", "~\n", func() any { v := 5; return &v }, 5},
 		{"a null into a pointer", "~\n", preset(7), (*int)(nil)},
 		{"a tagged null into a pointer", "&a !!null null\n", preset(7), (*int)(nil)},
-		{"a null into a map", "~\n", func() any { v := map[string]int{"a": 1}; return &v }, map[string]int{"a": 1}},
-		{"a null into a slice", "~\n", func() any { v := []int{1}; return &v }, []int{1}},
+		{"a null into a map", "~\n", func() any { v := map[string]int{"a": 1}; return &v }, map[string]int(nil)},
+		{"a null into a slice", "~\n", func() any { v := []int{1}; return &v }, []int(nil)},
 	})
 }

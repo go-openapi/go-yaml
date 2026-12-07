@@ -1864,6 +1864,43 @@ func TestANullSetsAPointerFieldToNil(t *testing.T) {
 	}
 }
 
+// TestFixedANullSetsASliceOrMapToNil decodes a null into slices and maps that the caller set, as fields and at the
+// root, on the walk and on the tree. Both set them to nil, as encoding/json and go.yaml.in/yaml/v3 do, and leave an
+// int and a struct field as they stood. Both kept the caller's slice and map.
+func TestFixedANullSetsASliceOrMapToNil(t *testing.T) {
+	type nullables struct {
+		L []int          `yaml:"l"`
+		M map[string]int `yaml:"m"`
+		N int            `yaml:"n"`
+		S rootPoint      `yaml:"s"`
+	}
+	set := func() nullables {
+		return nullables{L: []int{1}, M: map[string]int{"k": 1}, N: 7, S: rootPoint{A: 1}}
+	}
+	for path := range walkAndTreePaths() {
+		t.Run(path.name, func(t *testing.T) {
+			for _, src := range []string{
+				"l: null\nm: null\nn: null\ns: null\n",
+				"l: ~\nm: ~\nn: ~\ns: ~\n",
+				"l:\nm:\nn:\ns:\n",
+				"l: !!null null\nm: !!null null\nn: !!null null\ns: !!null null\n",
+			} {
+				v := set()
+				require.NoError(t, codec.Unmarshal([]byte(src), &v, path.opts...), src)
+				assert.Equal(t, nullables{N: 7, S: rootPoint{A: 1}}, v, src)
+			}
+
+			l := []int{1}
+			require.NoError(t, codec.Unmarshal([]byte("null"), &l, path.opts...))
+			assert.Nil(t, l)
+
+			m := map[string]int{"k": 1}
+			require.NoError(t, codec.Unmarshal([]byte("~"), &m, path.opts...))
+			assert.Nil(t, m)
+		})
+	}
+}
+
 // TestAnInterfaceFieldRejectsAValueItCannotHold decodes a scalar into a field of type fmt.Stringer, on both decode
 // paths. A string does not implement the interface, so the decode returns a type mismatch and goes on to the next
 // field. Setting the string panicked.

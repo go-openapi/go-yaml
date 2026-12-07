@@ -1486,8 +1486,10 @@ func (d *Decoder) decodeValue(dst reflect.Value, src ast.Node) error {
 		return repeatErr
 	case reflect.Map:
 		if ast.IsNull(src) {
-			// A null leaves the map as it stands, as for a field. Only a root map reaches here with one:
+			// A null sets a root map to nil, as for a field. Only a root map reaches here with one:
 			// createDecodedNewValue reads a field's null first.
+			dst.Set(reflect.Zero(valueType))
+
 			return nil
 		}
 
@@ -1495,6 +1497,13 @@ func (d *Decoder) decodeValue(dst reflect.Value, src ast.Node) error {
 	case reflect.Array:
 		return d.decodeArray(dst, src)
 	case reflect.Slice:
+		if ast.IsNull(src) {
+			// A null sets a root slice to nil, as for a map.
+			dst.Set(reflect.Zero(valueType))
+
+			return nil
+		}
+
 		return d.decodeSlice(dst, src)
 	case reflect.Struct:
 		if mapSlice, ok := reflect.TypeAssert[*MapSlice](dst.Addr()); ok {
@@ -1665,6 +1674,17 @@ func (d *Decoder) aliasedValue(alias *ast.AliasNode, typ reflect.Type) (reflect.
 	return reflect.Value{}, target, false
 }
 
+// nilsOnNull reports whether a null sets a value of kind k to nil: a pointer, a slice or a map, as encoding/json
+// and go.yaml.in/yaml/v3 set them. A null leaves a value of any other kind as it stands.
+func nilsOnNull(k reflect.Kind) bool {
+	switch k {
+	case reflect.Pointer, reflect.Slice, reflect.Map:
+		return true
+	default:
+		return false
+	}
+}
+
 func (d *Decoder) createDecodedNewValue(
 	typ reflect.Type, defaultVal reflect.Value, node ast.Node,
 ) (reflect.Value, error) {
@@ -1692,7 +1712,8 @@ func (d *Decoder) createDecodedNewValue(
 	for defaultVal.Kind() == reflect.Pointer {
 		defaultVal = defaultVal.Elem()
 	}
-	if defaultVal.IsValid() && defaultVal.Type().AssignableTo(newValue.Type()) {
+	if defaultVal.IsValid() && defaultVal.Type().AssignableTo(newValue.Type()) && (!ast.IsNull(node) || !nilsOnNull(typ.Kind())) {
+		// A null keeps the default, unless it sets the value to nil.
 		newValue.Set(defaultVal)
 	}
 	if !ast.IsNull(node) {
@@ -2562,8 +2583,8 @@ func (d *Decoder) decodeStruct(dst reflect.Value, src ast.Node) error {
 		written.mark(found.ord)
 
 		fieldValue := found.value
-		if fieldValue.Type().Kind() == reflect.Pointer && ast.IsNull(src) {
-			// Set the pointer to nil.
+		if nilsOnNull(fieldValue.Kind()) && ast.IsNull(src) {
+			// Set the pointer, the slice or the map to nil.
 			fieldValue.Set(reflect.Zero(fieldValue.Type()))
 
 			return nil
