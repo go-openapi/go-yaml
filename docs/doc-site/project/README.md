@@ -104,13 +104,15 @@ off, v3's simpler parse decodes citm_catalog, its flow-style form and twitter_st
 
 By design limitations - they'll stay here:
 - only support UTF-8 encoding
+- a document is capped at 1 TiB
 
 > no UTF-16 support is offered: you need to encode any UTF-16 input prior to parsing.
 
 Transitory limitations - we are currently working on those.
 
 - no streaming support: a decoder reads the whole of its `io.Reader` before it parses
-- document size is currently limited to 2 GB
+- `Decode` of a null into a non-nullable field (`int`, `string`, `bool`, a struct) leaves the field as it was and
+  returns no error, so a fresh value reads as Go's zero value. No option yet rejects the null instead.
 
 ## Credits
 
