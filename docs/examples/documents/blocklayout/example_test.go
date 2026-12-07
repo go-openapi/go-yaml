@@ -24,6 +24,7 @@ tags: []
 
 // endsnippet:source
 
+// Example renders the flow collections in block style with LayoutBlock, and keeps their comments.
 func Example() {
 	// snippet:block
 	file, err := parser.ParseBytes([]byte(src), parser.WithComments())
