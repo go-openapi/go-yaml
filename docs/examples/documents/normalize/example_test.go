@@ -33,6 +33,8 @@ labels: !!map
 
 // endsnippet:source
 
+// Example normalizes a YAML 1.1 file: it strips the comments, single-quotes the strings and writes each scalar in
+// its canonical form.
 func Example() {
 	// snippet:normalize
 	err := transform.Walk(os.Stdout, []byte(src), transform.Normalize(

@@ -29,6 +29,7 @@ backup: *d
 
 // endsnippet:source
 
+// Example sorts the keys of each document with SortKeys and prints the file with its comments.
 func Example() {
 	// snippet:sort
 	file, err := parser.ParseBytes([]byte(src), parser.WithComments())
