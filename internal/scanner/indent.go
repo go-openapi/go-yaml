@@ -173,7 +173,7 @@ func (s *Scanner) isChangedToIndentStateDown() bool {
 // A quoted or literal scalar spanning lines never reaches scanNewLine, its line breaks belonging to the scalar and not
 // to the collection.
 func (s *Scanner) checkFlowIndent(ctx *Context) error {
-	if !s.isFlowMode() {
+	if !s.isFlowMode() || s.laxIndent {
 		return nil
 	}
 
@@ -208,6 +208,10 @@ func (s *Scanner) contentIndent() int {
 // it.
 // Without that, "quoted: \"a\nb\"" reads as a scalar and then a second, unrelated line.
 func (s *Scanner) checkContinuationIndent(ctx *Context, rest string, base int) error {
+	if s.laxIndent {
+		return nil
+	}
+
 	indent, blank := lineIndent(rest)
 	if blank || indent > base {
 		return nil

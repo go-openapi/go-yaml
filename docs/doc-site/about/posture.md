@@ -125,6 +125,21 @@ A collection tag must match its node: `!!seq` and `!!omap` want a sequence, `!!m
 A tag go-yaml has no type for keeps the node as written: a local tag such as `!point`, an unknown `!!` tag, a
 `%TAG` handle. `!!value` is read and ignored.
 
+### Indentation of quoted scalars and flow collections
+
+Every further line of a quoted scalar, and of a flow collection in a block, must be indented past the key or the `-`
+holding it. go-yaml applies the rule:
+
+```yaml
+description: "a value continued
+on the next line"
+```
+
+is an error: `a scalar continues on a line that is not indented past the one it started on`. libyaml, behind
+`go.yaml.in/yaml/v3` and `gopkg.in/yaml.v2`, ignores indentation inside quotes and brackets, and some documents
+written for it rely on that. `parser.WithLaxIndent` reads them as libyaml does. Plain scalars keep the rule under the
+option, since their indentation is what ends them.
+
 ### Trailing CRLF
 
 YAML normalizes line breaks: a CRLF, a lone CR and an LF all read as one line break, and a scalar holds `\n` for each.

@@ -46,6 +46,7 @@ func (p *Parser) begin(src []byte) {
 		p.scan.Init(src)
 	}
 	p.scan.SetSchema(p.opts.version.Schema())
+	p.scan.SetLaxIndent(p.opts.laxIndent)
 
 	// Estimated from the source length, since counting tokens would mean reading the document through first.
 	// It sizes buffers and nothing else.

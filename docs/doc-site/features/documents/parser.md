@@ -37,6 +37,7 @@ document has one entry; `---` starts another.
 | `WithAnchors` | publishes anchors declared in another parse |
 | `WithMergeKeys` | resolves a bare `<<` as a merge key at any version, and changes nothing else |
 | `WithLaxTags` | reads `!!int abc` as the text `abc` instead of refusing the document |
+| `WithLaxIndent` | accepts a quoted scalar or a flow collection continued at its key's column or further left, as libyaml does. Plain scalars keep the rule |
 | `WithAllowDuplicateMapKey` | accepts a repeated key instead of refusing it: a decoder keeps the last value, `ToJSON` keeps the first |
 | `WithJSONCompatible` | rejects a document JSON cannot hold, with `ErrNotJSON`: a collection as a key, `.inf`, a cycle. `1:` and `"1":` in one mapping write one JSON name; the parse records that pair in `Duplicates`, and `ToJSON` rejects it |
 | `WithJSONSyntax` | rejects a document not written as JSON, with `ErrNotJSONSyntax`: `a: b`, a comment, an anchor, a single quote, a trailing `,` |
