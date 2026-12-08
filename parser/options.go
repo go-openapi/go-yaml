@@ -37,6 +37,7 @@ type options struct {
 	jsonCompatible       bool
 	jsonSyntax           bool
 	laxTags              bool
+	laxIndent            bool
 }
 
 // WithComments keeps a document's comments on the tree.
@@ -245,5 +246,25 @@ func (p *Parser) DeclaredAnchors() map[string]ast.Node {
 func WithLaxTags() Option {
 	return func(p *Parser) {
 		p.opts.laxTags = true
+	}
+}
+
+// WithLaxIndent accepts a quoted scalar or a flow collection that continues on a line indented no further than the
+// node holding it, as libyaml (go.yaml.in/yaml/v3, gopkg.in/yaml.v2) does.
+//
+// YAML 1.2 asks every further line of a quoted scalar, and of a flow collection in a block, to be indented past the
+// key or the "-" that holds it. Documents written for libyaml do not always follow the rule:
+//
+//	description: "a value continued
+//	on the next line"
+//	schema: {
+//	  type: string
+//	}
+//
+// The quotes and the brackets still delimit these constructs, so the option changes no value. Plain scalars keep the
+// rule, since their indentation is what ends them, and a document marker inside a quoted scalar is still rejected.
+func WithLaxIndent() Option {
+	return func(p *Parser) {
+		p.opts.laxIndent = true
 	}
 }

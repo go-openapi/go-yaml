@@ -61,7 +61,7 @@ type Scanner struct {
 	err error
 
 	// ===================================================================
-	// The eight fields below take one byte each and stand together.
+	// The fields below take one byte each and stand together.
 	// Scattered among the words above they cost the struct 24 bytes of padding, and a Scanner lasts as long as the scan does.
 	// ===================================================================
 
@@ -87,6 +87,8 @@ type Scanner struct {
 	isAlias     bool
 	isDirective bool
 	hasSavedPos bool
+	// laxIndent skips the indentation checks of quoted scalars and flow collections. See [Scanner.SetLaxIndent].
+	laxIndent bool
 	// directivesOpen records a directive read and the "---" that has to follow it not read yet. l-directives-document
 	// is l-directive+ l-explicit-document, with nothing between the two that a document prefix could be, so a byte
 	// order mark there opens no document.
@@ -155,6 +157,17 @@ func (s *Scanner) InitJSON(src []byte) {
 func (s *Scanner) SetSchema(schema token.Schema) {
 	s.schema = schema
 	s.ctx.schema = schema
+}
+
+// SetLaxIndent accepts a further line of a quoted scalar or of a flow collection whatever its indentation, as
+// libyaml does.
+//
+// The quotes and the brackets delimit these constructs, so their content reads the same. Plain scalars and block
+// collections keep their indentation rules, and a document marker inside a quoted scalar is still refused.
+//
+// Init clears it: call SetLaxIndent after Init.
+func (s *Scanner) SetLaxIndent(lax bool) {
+	s.laxIndent = lax
 }
 
 // Schema returns the current schema used to resolve plain scalars.
