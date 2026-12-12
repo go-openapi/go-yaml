@@ -245,6 +245,19 @@ func NewExcessiveMerging(read, budget int, tk *token.Token) *Error {
 	}
 }
 
+// NewExcessiveAliasText reports aliases writing more bytes of text than the
+// document can account for, at tk.
+func NewExcessiveAliasText(written, budget int, tk *token.Token) *Error {
+	return &Error{
+		kind: ErrExcessiveAliasing,
+		msg: fmt.Sprintf(
+			"the document's aliases write more than it can account for: %d bytes against a budget of %d",
+			written, budget,
+		),
+		token: tk,
+	}
+}
+
 // NewExceededMaxDepth reports a document nested past limit levels, at tk, the
 // token of the node that opens one level too many.
 func NewExceededMaxDepth(limit int, tk *token.Token) *Error {

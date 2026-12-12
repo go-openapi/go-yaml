@@ -119,6 +119,8 @@ type Decoder struct {
 	merged      int
 	mergeBudget int
 	meter       *astutils.AliasMeter
+	// text counts the bytes copied for an alias. A decoder made by typedBuilder counts in the builder's.
+	text        *aliasText
 	expanding   *ast.AliasNode
 	expanded    *ast.AliasNode
 	src         []byte
@@ -211,6 +213,7 @@ func (d *Decoder) DecodeFromNode(node ast.Node, v any) error {
 	// A node has no source of its own, and decodeInit budgeted the source of the reader.
 	// Each call budgets its node and starts its count afresh.
 	d.resetBudgets(astutils.CountNodes(node))
+	d.text.tree = node
 	if err := d.countMerges(node); err != nil {
 		return err
 	}
@@ -219,7 +222,7 @@ func (d *Decoder) DecodeFromNode(node ast.Node, v any) error {
 		return err
 	}
 	// The decode below reads the same aliases again.
-	d.built = 0
+	d.built, d.text.written = 0, 0
 	if err := d.decodeValue(rv.Elem(), node); err != nil {
 		return err
 	}
@@ -319,6 +322,8 @@ func (d *Decoder) resetBudgets(n int) {
 	d.built, d.budget = 0, limits.Values(n)
 	d.merged, d.mergeBudget = 0, limits.Merges(n)
 	d.meter = nil
+	d.text = &aliasText{budget: limits.Text(n)}
+	d.strs.Share(false)
 	d.expanding, d.expanded = nil, nil
 }
 
@@ -358,6 +363,8 @@ func (d *Decoder) countAlias(alias *ast.AliasNode, target ast.Node) {
 	if d.expanding == nil {
 		d.expanded = alias
 	}
+	d.text.follow(d.expanded.GetToken())
+	d.strs.Share(true)
 	d.built = limits.Add(d.built, d.aliasMeter().TargetValues(target))
 }
 
@@ -1261,6 +1268,9 @@ func (d *Decoder) unmarshalableDocument(node ast.Node) ([]byte, error) {
 		}
 	}
 	doc := format.NodeWithResolvedAlias(node, d.anchorNodeMap)
+	if err := d.text.add(len(doc)); err != nil {
+		return nil, err
+	}
 	if d.docSchema == token.Schema11 {
 		return []byte("%YAML 1.1\n---\n" + doc), nil
 	}
@@ -1278,6 +1288,9 @@ func (d *Decoder) unmarshalableDocument(node ast.Node) ([]byte, error) {
 func (d *Decoder) unmarshalableText(node ast.Node) ([]byte, error) {
 	var v string
 	if err := d.decodeValue(reflect.ValueOf(&v).Elem(), node); err != nil {
+		return nil, err
+	}
+	if err := d.text.add(len(v)); err != nil {
 		return nil, err
 	}
 	return []byte(v), nil
@@ -2850,6 +2863,10 @@ func (d *Decoder) decodeArray(dst reflect.Value, src ast.Node) error {
 		// Read "!!binary" into a byte array, as decodeSlice reads one into a byte
 		// slice. The text is a scalar, so the array reader below rejected it
 		// with "string was used where sequence is expected".
+		if err := d.text.add(len(b)); err != nil {
+			return err
+		}
+
 		return codecutils.CopyIntoByteArray(dst, b, src)
 	}
 
@@ -2908,6 +2925,9 @@ func (d *Decoder) decodeSlice(dst reflect.Value, src ast.Node) error {
 	}
 
 	if b, ok := d.binaryBytes(src); ok && codecutils.ByteSlice(dst.Type()) {
+		if err := d.text.add(len(b)); err != nil {
+			return err
+		}
 		dst.Set(reflect.ValueOf(b).Convert(dst.Type()))
 
 		return nil
@@ -3595,7 +3615,7 @@ func (d *Decoder) parse(bytes []byte) (*ast.File, error) {
 // against the path of the node carrying it, and the map is keyed by those paths.
 func (d *Decoder) collectComments(body ast.Node) error {
 	// The decode after this one counts the merges and the aliases again, from 0.
-	defer func() { d.merged, d.built = 0, 0 }()
+	defer func() { d.merged, d.built, d.text.written = 0, 0, 0 }()
 	if err := d.countMerges(body); err != nil {
 		return err
 	}

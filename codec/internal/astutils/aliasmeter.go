@@ -209,6 +209,24 @@ func CountValues(node ast.Node) int {
 	}
 }
 
+// CountText adds up the bytes of the tokens under node. It counts nothing for the node an alias names.
+func CountText(node ast.Node) int {
+	var n textCount
+	ast.Walk(&n, node)
+
+	return int(n)
+}
+
+type textCount int
+
+func (c *textCount) Visit(node ast.Node) ast.Visitor {
+	if tk := node.GetToken(); tk != nil {
+		*c += textCount(len(tk.Value))
+	}
+
+	return c
+}
+
 // IsValue reports whether node is a scalar, a sequence or a mapping, and not a property or an alias around one.
 func IsValue(node ast.Node) bool {
 	switch node.(type) {

@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
+	"unsafe"
 
 	"github.com/go-openapi/go-yaml/ast"
 	"github.com/go-openapi/go-yaml/codec"
@@ -295,6 +297,143 @@ func TestLimitsHoldForTheWholeStream(t *testing.T) {
 					require.ErrorIs(t, err, yamlerrors.ErrExcessiveAliasing)
 				})
 			}
+		}
+	}
+}
+
+// textRoute is one way to copy the text of an alias.
+type textRoute struct {
+	name string
+	run  func(src string) error
+	// shared marks a destination where the aliases share one string.
+	shared bool
+}
+
+func textRoutes() []textRoute {
+	decode := func(name string, shared bool, newDst func() any, opts ...codec.DecodeOption) textRoute {
+		return textRoute{name: name, shared: shared, run: func(src string) error {
+			return codec.Unmarshal([]byte(src), newDst(), opts...)
+		}}
+	}
+	byTree := codec.CommentToMap(codec.CommentMap{})
+
+	return []textRoute{
+		decode("any", true, func() any { return new(any) }),
+		decode("any, by the tree", true, func() any { return new(any) }, byTree),
+		decode("map of any", true, func() any { return new(map[string]any) }),
+		decode("strings", true, func() any { return new(map[string][]string) }),
+		decode("strings, by the tree", true, func() any { return new(map[string][]string) }, byTree),
+		decode("RawMessage", false, func() any { return new(map[string][]codec.RawMessage) }),
+		decode("Unmarshaler", false, func() any { return new(map[string][]unmarshalerText) }),
+		decode("TextUnmarshaler", false, func() any { return new(map[string][]textUnmarshaler) }),
+		{name: "ToJSON", run: func(src string) error {
+			_, err := codec.ToJSON([]byte(src))
+
+			return err
+		}},
+		{name: "NodeToValue", run: func(src string) error {
+			file, err := parseForLimits(src)
+			if err != nil {
+				return err
+			}
+
+			return codec.NodeToValue(file.Docs[0].Body, new(map[string][]codec.RawMessage))
+		}},
+	}
+}
+
+type textUnmarshaler []byte
+
+func (u *textUnmarshaler) UnmarshalText(b []byte) error {
+	*u = b
+
+	return nil
+}
+
+// TestLongStringNamedManyTimes checks that a destination needing a copy of a string for each alias meets a limit, and
+// that the others share one copy.
+func TestLongStringNamedManyTimes(t *testing.T) {
+	t.Parallel()
+
+	long := strings.Repeat("x", 50_000)
+	for _, scalar := range []string{long, "!!str " + long, "|\n  " + long + "\n"} {
+		src := "a: [&a " + scalar + "]\nb: [" + repeatAlias("a", 4_000) + "]\n"
+		if strings.HasPrefix(scalar, "|") {
+			src = "a:\n- &a " + scalar + "b: [" + repeatAlias("a", 4_000) + "]\n"
+		}
+		few := strings.Replace(src, repeatAlias("a", 4_000), repeatAlias("a", 50), 1)
+		for _, route := range textRoutes() {
+			t.Run(scalar[:5]+"/"+route.name, func(t *testing.T) {
+				require.NoError(t, route.run(few))
+
+				err := route.run(src)
+				if route.shared {
+					require.NoError(t, err)
+
+					return
+				}
+				requireLimit(t, limitsRoute{}, err)
+				require.ErrorContains(t, err, "bytes against a budget of")
+			})
+		}
+	}
+}
+
+// TestLongBinaryNamedManyTimes checks a "!!binary" read into a []byte, which decodes the text again for each alias.
+func TestLongBinaryNamedManyTimes(t *testing.T) {
+	t.Parallel()
+
+	src := "a: [&a !!binary " + strings.Repeat("QUJD", 12_500) + "]\nb: [" + repeatAlias("a", 4_000) + "]\n"
+	requireLimit(t, limitsRoute{}, codec.Unmarshal([]byte(src), new(map[string][][]byte)))
+	requireLimit(t, limitsRoute{},
+		codec.Unmarshal([]byte(src), new(map[string][][]byte), codec.CommentToMap(codec.CommentMap{})))
+}
+
+// TestAliasesShareALongString checks that the aliases of a long string hold one copy of it.
+func TestAliasesShareALongString(t *testing.T) {
+	t.Parallel()
+
+	long := strings.Repeat("x", 200)
+	for _, scalar := range []string{long, "!!str " + long} {
+		src := []byte("a: [&a " + scalar + "]\nb: [*a, *a, *a]\n")
+		for _, opts := range [][]codec.DecodeOption{nil, {codec.CommentToMap(codec.CommentMap{})}} {
+			var got struct {
+				B []string `yaml:"b"`
+			}
+			require.NoError(t, codec.Unmarshal(src, &got, opts...))
+			require.Equal(t, []string{long, long, long}, got.B)
+			assert.Same(t, unsafe.StringData(got.B[0]), unsafe.StringData(got.B[1]))
+			assert.Same(t, unsafe.StringData(got.B[0]), unsafe.StringData(got.B[2]))
+
+			var values map[string]any
+			require.NoError(t, codec.Unmarshal(src, &values, opts...))
+			b, isSeq := values["b"].([]any)
+			require.True(t, isSeq)
+			first, _ := b[0].(string)
+			last, _ := b[2].(string)
+			require.Equal(t, long, first)
+			assert.Same(t, unsafe.StringData(first), unsafe.StringData(last))
+		}
+	}
+}
+
+// TestSharedStringsHoldTheirOwnText checks that two long strings read through aliases keep their own text, in a stream
+// whose documents reuse the same anchors.
+func TestSharedStringsHoldTheirOwnText(t *testing.T) {
+	t.Parallel()
+
+	var src strings.Builder
+	for i := range 5 {
+		a, b := strings.Repeat(strconv.Itoa(i), 100), strings.Repeat(string(rune('a'+i)), 100)
+		fmt.Fprintf(&src, "x: [&a '%s', &b \"\\x41%s\", *a, *b, *a, *b]\n---\n", a, b)
+	}
+	for _, opts := range [][]codec.DecodeOption{nil, {codec.CommentToMap(codec.CommentMap{})}} {
+		dec := codec.NewDecoder(strings.NewReader(src.String()), opts...)
+		for i := range 5 {
+			var got map[string][]string
+			require.NoError(t, dec.Decode(&got))
+			a, b := strings.Repeat(strconv.Itoa(i), 100), "A"+strings.Repeat(string(rune('a'+i)), 100)
+			assert.Equal(t, []string{a, b, a, b, a, b}, got["x"])
 		}
 	}
 }

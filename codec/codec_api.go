@@ -83,7 +83,9 @@ func ValueToNode(v any, opts ...EncodeOption) (ast.Node, error) {
 //
 // Aliases and merges can multiply a short document. Unmarshal returns
 // [github.com/go-openapi/go-yaml/errors.ErrExcessiveAliasing] when the aliases build more than 1024 values and 32 for
-// each byte of data, or when the "<<" keys read more entries than that. The limits are the same for every v.
+// each byte of data, or when the "<<" keys read more entries than that. The limits are the same for every v. Where v
+// needs a copy of the text of each alias, as a []byte or a [RawMessage] does, the copies may take 1 MiB and 256 bytes
+// for each byte of data.
 //
 // Options apply to this call only. Use [NewDecoder] to read every document of a stream.
 func Unmarshal(data []byte, v any, opts ...DecodeOption) error {

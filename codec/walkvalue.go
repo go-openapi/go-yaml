@@ -54,6 +54,8 @@ type valueBuilder struct {
 	// strs holds the text of every string built here, copied out of the
 	// document so that the values outlive it.
 	strs codecutils.Arena
+	// text counts the bytes copied for an alias.
+	text *aliasText
 	// open holds the anchors whose node is being read, innermost last. An alias
 	// naming one of them stands inside its own anchor.
 	open []string
@@ -464,6 +466,7 @@ func (b *valueBuilder) recordCost(name string, cost astutils.MergeCost) {
 
 // countAliasMerges counts the merges under the node named by n, which a typed destination reads again for n.
 func (b *valueBuilder) countAliasMerges(n *ast.AliasNode) {
+	b.text.follow(n.GetToken())
 	name := astutils.AnchorName(n.Value)
 	cost := b.costs[name]
 	if _, named := b.named[name]; !named {
@@ -562,7 +565,7 @@ func (b *valueBuilder) declaredValue(name string, node ast.Node, alias *ast.Alia
 	dec.useStringKeys = b.stringKeys
 	dec.useOrderedMap = b.ordered
 	// The aliases inside the declared tree count against the budget of this stream.
-	dec.built, dec.budget = b.built, b.budget
+	dec.built, dec.budget, dec.text = b.built, b.budget, b.text
 	v, err := dec.nodeToValue(node)
 	b.built = dec.built
 	if errors.Is(err, yamlerrors.ErrExcessiveAliasing) {
@@ -622,6 +625,10 @@ func (b *valueBuilder) copyValue(v any, at ast.Node) any {
 	case []byte:
 		return bytes.Clone(t)
 	case *big.Int:
+		if err := b.text.add(t.BitLen() / bitsPerByte); err != nil {
+			_ = b.fail(err)
+		}
+
 		return new(big.Int).Set(t)
 	case *big.Float:
 		return new(big.Float).Set(t)
@@ -631,6 +638,8 @@ func (b *valueBuilder) copyValue(v any, at ast.Node) any {
 		return v
 	}
 }
+
+const bitsPerByte = 8
 
 // copyItems returns a copy of m, its values copied by copyValue. A key is a scalar, and copyItems keeps it.
 func (b *valueBuilder) copyItems(m MapSlice, at ast.Node) MapSlice {

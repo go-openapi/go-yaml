@@ -17,6 +17,10 @@ const (
 	floor   = 1024
 	perUnit = 32
 
+	// Each value allowed may hold 8 bytes of text.
+	textFloor   = 1 << 20
+	textPerUnit = 8 * perUnit
+
 	// ceiling caps a count that nothing stops, so that adding two of them does not overflow.
 	ceiling = math.MaxInt / 2
 )
@@ -37,6 +41,18 @@ func Values(n int) int {
 // A source counts every time a merge or an alias reads it again.
 func Merges(n int) int {
 	return floor + perUnit*n
+}
+
+// Text returns the number of bytes of text that aliases may write from a document of n bytes.
+//
+// [Values] counts values whatever their size, so it does not bound the text:
+// a 50 kB string named by 16,000 aliases is 98 kB of YAML, 16,000 values, and 800 MB of JSON.
+//
+// The bytes of keys and scalars count when an alias makes the decoder or ToJSON copy them.
+// The limit leaves room for templates:
+// a 2 kB mapping merged into 10,000 entries of 17 bytes each writes about 130 bytes for each byte of source.
+func Text(n int) int {
+	return textFloor + textPerUnit*n
 }
 
 // Add returns a + b, capped well under the largest int. Both must be positive.

@@ -186,7 +186,9 @@ type typedBuilder struct {
 	root            reflect.Value
 	stack           []typedFrame
 	strs            *codecutils.Arena
-	err             error
+	// text counts the bytes copied for an alias. nodes shares it.
+	text *aliasText
+	err  error
 
 	// values builds the subtree under a destination of type "any", where the
 	// document decides the value instead of the Go type. The walk creates it on
@@ -309,7 +311,10 @@ func (b *typedBuilder) Enter(node ast.Node, at parser.Cursor) error {
 	dst, wanted := b.destination()
 	if wanted && codecutils.HoldsAnything(dst) {
 		b.anyInto = dst
-		b.values = &valueBuilder{share: b.share, budget: b.budget, stringKeys: b.stringKeys, ordered: b.ordered}
+		b.values = &valueBuilder{
+			share: b.share, budget: b.budget, stringKeys: b.stringKeys, ordered: b.ordered, text: b.text,
+		}
+		b.values.strs.ShareWith(b.strs)
 
 		return b.forwardEnter(node, at)
 	}
@@ -584,6 +589,7 @@ func (b *typedBuilder) alias(n *ast.AliasNode) error {
 	if err := b.countMerges(n, false); err != nil {
 		return err
 	}
+	b.followAlias(n.GetToken())
 
 	dst, wanted := b.destination()
 	if !wanted {
@@ -624,6 +630,13 @@ func (b *typedBuilder) replay(node ast.Node, dst reflect.Value, at *token.Token)
 	b.settle(frame.out)
 
 	return nil
+}
+
+// followAlias records that the builder reads the node named by the alias at tk. The long strings read from here on
+// are shared with those of the next alias.
+func (b *typedBuilder) followAlias(tk *token.Token) {
+	b.text.follow(tk)
+	b.strs.Share(true)
 }
 
 // countBuilt adds values to the values built for an alias, whose token is at. It returns an error past limits.Values.
@@ -780,6 +793,7 @@ func (b *typedBuilder) mergeValue(top *typedFrame, node ast.Node) error {
 		if err := b.countMerges(n, true); err != nil {
 			return err
 		}
+		b.followAlias(n.GetToken())
 		b.holdMerge(top, anchored.node, ownToken(n.GetToken()))
 
 		return nil
@@ -815,6 +829,7 @@ func (b *typedBuilder) keepMerge(top *typedFrame, node ast.Node) error {
 			if !known {
 				return b.fail(errNeedsTheTree)
 			}
+			b.followAlias(v.GetToken())
 			b.holdMerge(top, anchored.node, ownToken(v.GetToken()))
 		case *ast.MappingNode:
 			if err := astutils.RefuseDuplicateKeys(v); err != nil {
@@ -1230,6 +1245,8 @@ func (b *typedBuilder) decodeNode(dst reflect.Value, node ast.Node) {
 
 		return
 	}
+	d.text = b.text
+	d.strs.ShareWith(b.strs)
 	// A bytes unmarshaler reads its fragment under the document's version, as on the tree.
 	d.docSchema = b.schema
 	// A validator error about a field missing from a struct in the node goes to the entry's key, as on the tree.
@@ -1813,6 +1830,7 @@ func (b *typedBuilder) reset(root reflect.Value) {
 		b.meter.Reset()
 	}
 	b.expanding = 0
+	b.strs.Share(false)
 	b.keeping, b.pending = false, 0
 	b.decoding, b.decodeInto = false, reflect.Value{}
 	b.docErr = nil

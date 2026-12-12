@@ -74,6 +74,8 @@ type walkState struct {
 	ordered bool
 	// strs holds the text of the strings built by typedBuilder.
 	strs codecutils.Arena
+	// text counts the text copied for an alias over the whole stream.
+	text aliasText
 	// yield pauses the walk at the end of a document, and is nil for a walk
 	// that reads the stream through without pausing.
 	yield func(struct{}) bool
@@ -128,6 +130,7 @@ func newWalkState(d *Decoder, src []byte, p *parser.Parser) *walkState {
 	budget, mergeBudget := limits.Values(len(src)), limits.Merges(len(src))
 	st := &walkState{
 		mergeBudget: mergeBudget,
+		text:        aliasText{budget: limits.Text(len(src))},
 
 		p:          p,
 		declared:   p.DeclaredAnchors(),
@@ -141,6 +144,7 @@ func newWalkState(d *Decoder, src []byte, p *parser.Parser) *walkState {
 		strict:          d.disallowUnknownField,
 		allowedPrefixes: d.allowedFieldPrefixes,
 		strs:            &st.strs,
+		text:            &st.text,
 		share:           d.shareAliases,
 		budget:          budget,
 		mergeBudget:     mergeBudget,
@@ -285,7 +289,7 @@ func (st *walkState) reset(v reflect.Value) {
 	if codecutils.HoldsAnything(dst) {
 		st.anyInto = dst
 		st.values = &valueBuilder{
-			share: st.share, declared: st.declared, stringKeys: st.stringKeys, ordered: st.ordered,
+			text: &st.text, share: st.share, declared: st.declared, stringKeys: st.stringKeys, ordered: st.ordered,
 			built: st.built, budget: st.budget, merged: st.merged, mergeBudget: st.mergeBudget,
 		}
 

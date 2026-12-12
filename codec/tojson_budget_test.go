@@ -53,7 +53,9 @@ func toJSONBudgetCases() iter.Seq[toJSONBudgetCase] {
 	const (
 		values  = "values against a budget of"
 		entries = "entries against a budget of"
+		bytes   = "bytes against a budget of"
 	)
+	long := strings.Repeat("x", 50_000)
 
 	return slices.Values([]toJSONBudgetCase{
 		{name: "a chain of aliases", src: aliasChain(12), message: values},
@@ -69,6 +71,26 @@ func toJSONBudgetCases() iter.Seq[toJSONBudgetCase] {
 			message: values,
 		},
 		{name: "a chain of merges", src: mergeChain(12), message: entries},
+		{
+			name:    "a long string named many times",
+			src:     "a: &a " + long + "\nb: [" + repeatAlias("a", 4_000) + "]\n",
+			message: bytes,
+		},
+		{
+			name:    "a long string named many times as a key",
+			src:     "a: &a " + long + "\nb:\n" + strings.Repeat("- *a : 1\n", 4_000),
+			message: bytes,
+		},
+		{
+			name:    "a long string named many times as an explicit key",
+			src:     "a: &a " + long + "\nb:\n" + strings.Repeat("- ? *a\n  : 1\n", 4_000),
+			message: bytes,
+		},
+		{
+			name:    "a long string named many times as the key of a merge",
+			src:     "a: &a " + long + "\nb:\n" + strings.Repeat("- <<: &m {*a : 1}\n", 4_000),
+			message: bytes,
+		},
 	})
 }
 

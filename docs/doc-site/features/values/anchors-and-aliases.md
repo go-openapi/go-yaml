@@ -167,17 +167,23 @@ in the same document. To reach an anchor from another parse, hand it over with
 
 A document can name one anchor from many aliases, and an anchor can hold a large
 subtree, so an adversarial document expands enormously. The decoder and `ToJSON`
-apply the same two limits, and return an error matching
-`errors.ErrExcessiveAliasing` past either one:
+apply the same limits, and return an error matching
+`errors.ErrExcessiveAliasing` past any of them:
 
 - **Values.** Each scalar, sequence and mapping built for an alias counts for
   one. Keys do not count.
 - **Merges.** Each source of a `<<` counts for one, plus one for each entry
   written in it, every time it is read. `!!merge <<` counts the same.
 
-Each limit is 1024, plus 32 for each byte of the source, over the whole stream.
+- **Text.** The bytes of keys and scalars count when an alias makes a copy of
+  them: in the output of `ToJSON`, and in a `[]byte`, a `RawMessage` or the
+  argument of an unmarshaler. Strings do not count, because the aliases of one
+  string share it.
+
+The first two limits are 1024, plus 32 for each byte of the source. The limit on
+text is 1 MiB, plus 256 for each byte. They hold over the whole stream.
 A document with no alias never reaches them. `NodeToValue` has no source to
-measure, so it counts 32 for each node of the tree.
+measure, so it counts the nodes of the tree, and the bytes of their text.
 
 `ToJSONTokens` limits the merges only; set `Budget` to limit the tokens.
 

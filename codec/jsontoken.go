@@ -121,8 +121,8 @@ type JSONTokens struct {
 	// An alias writes again everything its anchor names, so a document a few hundred bytes long can name
 	// more values than memory holds.
 	budget int
-	// bounded caps the values written for aliases over the whole stream, as [ToJSON] needs: it has no caller to stop
-	// the range. See limits.Values.
+	// bounded caps the values and the text written for aliases over the whole stream, as [ToJSON] needs: it has no
+	// caller to stop the range. See limits.Values and limits.Text.
 	bounded bool
 	// oneDocument makes a stream of more than one document an error, instead of converting only its first.
 	oneDocument bool
@@ -286,6 +286,8 @@ type jsonTokener struct {
 	// built counts the values written for an alias over the whole stream, when JSONTokens.bounded is set. Unlike
 	// count, it includes the tokens that are never handed over, and not the keys nor the closing brackets.
 	built int
+	// text counts the bytes of the keys and the scalars written for an alias, as built counts the values.
+	text aliasText
 	// outermost is the token of the alias being written out, the first of expanding, for the error past the budget.
 	outermost *token.Token
 	// merged counts the entries read by "<<" keys over the whole stream, and meter measures them. A chain of merges
@@ -730,6 +732,9 @@ func (t *jsonTokener) emit(tok JSONToken) {
 
 // countBuilt counts the value opened or held by tok, written for an alias, and reports whether the conversion goes on.
 func (t *jsonTokener) countBuilt(tok JSONToken) bool {
+	if !t.countText(len(tok.Value), t.outermost) {
+		return false
+	}
 	switch tok.Kind {
 	case JSONKey, JSONObjectEnd, JSONArrayEnd:
 		return true
@@ -739,6 +744,22 @@ func (t *jsonTokener) countBuilt(tok JSONToken) bool {
 
 	if budget := limits.Values(len(t.state.src)); t.built > budget {
 		t.fail(yamlerrors.NewExcessiveAliasing(t.built, budget, t.outermost))
+
+		return false
+	}
+
+	return true
+}
+
+// countText counts n bytes written for the alias at tk, and reports whether the conversion goes on.
+func (t *jsonTokener) countText(n int, tk *token.Token) bool {
+	if !t.state.bounded {
+		return true
+	}
+	t.text.budget = limits.Text(len(t.state.src))
+	t.text.follow(tk)
+	if err := t.text.add(n); err != nil {
+		t.fail(err)
 
 		return false
 	}
@@ -1102,9 +1123,34 @@ func (t *jsonTokener) emitKeyNamed(name string, at token.Position) {
 // names the entry of an empty key "null", the word JSON writes for it. The value
 // converter holds the entry under the same name.
 func (t *jsonTokener) keyName(node ast.Node) string {
-	if named := t.throughAlias(node); named != nil {
-		node = named
+	named := t.throughAlias(node)
+	if named == nil {
+		return keyText(node)
 	}
+	name := keyText(named)
+	if len(t.expanding) == 0 {
+		// The key counts as it is handed over where an alias around it is being written out.
+		t.countText(len(name), keyAlias(node).GetToken())
+	}
+
+	return name
+}
+
+// keyAlias returns the alias standing as the key node, under any "?" and anchor, or node itself.
+func keyAlias(node ast.Node) ast.Node {
+	for {
+		switch n := node.(type) {
+		case *ast.MappingKeyNode:
+			node = n.Value
+		case *ast.AnchorNode:
+			node = n.Value
+		default:
+			return node
+		}
+	}
+}
+
+func keyText(node ast.Node) string {
 	if astutils.StandsOnNothing(node) {
 		return "null"
 	}
@@ -1500,7 +1546,10 @@ func (t *jsonTokener) enterKey(node ast.Node, at parser.Cursor) error {
 	if _, aliased := node.(*ast.AliasNode); aliased {
 		// An alias names the entry as the node its anchor names would, written
 		// as a bare key.
-		t.emitKeyNamed(t.wrappedKeyName(node), astutils.NodeAt(node))
+		name := t.wrappedKeyName(node)
+		if t.countText(len(name), node.GetToken()) {
+			t.emitKeyNamed(name, astutils.NodeAt(node))
+		}
 
 		return t.skipped()
 	}

@@ -56,6 +56,7 @@ func init() {
 			"NewDuplicateKey":       reflect.ValueOf(q.NewDuplicateKey),
 			"NewDuplicateKeyOf":     reflect.ValueOf(q.NewDuplicateKeyOf),
 			"NewExceededMaxDepth":   reflect.ValueOf(q.NewExceededMaxDepth),
+			"NewExcessiveAliasText": reflect.ValueOf(q.NewExcessiveAliasText),
 			"NewExcessiveAliasing":  reflect.ValueOf(q.NewExcessiveAliasing),
 			"NewExcessiveMerging":   reflect.ValueOf(q.NewExcessiveMerging),
 			"NewNotJSON":            reflect.ValueOf(q.NewNotJSON),

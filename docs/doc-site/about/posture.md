@@ -81,8 +81,8 @@ Each document of a stream is read on its own:
   Go value.
 - A chain of aliases can multiply a small document into a huge value: 423 bytes can name 387 million values. The
   decoder and `ToJSON` return `errors.ErrExcessiveAliasing` when the aliases build far more than the document holds,
-  or when a chain of `<<` merges reads far more entries. `ToJSONTokens` limits only the merges; set `Budget` to limit
-  the tokens.
+  when they copy far more text, or when a chain of `<<` merges reads far more entries. `ToJSONTokens` limits only the
+  merges; set `Budget` to limit the tokens.
 
 See [Anchors and aliases](../../features/values/anchors-and-aliases/).
 
