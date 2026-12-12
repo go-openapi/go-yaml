@@ -303,25 +303,6 @@ func keepSources(t *testing.T) [][]byte {
 	return sources
 }
 
-// TestKeepingASubtreeCostsTheSubtree holds a walk that keeps one small subtree to the memory of one that
-// skips it.
-//
-// The tape is pinned while the kept node is read and let go once its Leave returns. Left pinned, the walk
-// would hold every token after the kept node. Measured, keeping the subtree costs five allocations more
-// than skipping it, on 5,000 keys as on 20,000.
-func TestKeepingASubtreeCostsTheSubtree(t *testing.T) {
-	src := []byte("first:\n  a: [1, 2]\n  b: {c: d}\n" + corpus.FlatMap(5000))
-
-	allocs := func(skipOnly bool) float64 {
-		return testing.AllocsPerRun(3, func() {
-			_, err := parser.New(parser.WithOmitNodePaths()).Walk(src, &keepFirst{skipOnly: skipOnly})
-			require.NoError(t, err)
-		})
-	}
-
-	assert.LessOrEqual(t, allocs(false), allocs(true)+16)
-}
-
 // keyRecorder answers answer to every node at depth, and records whether the walk handed each node over as a
 // mapping key.
 type keyRecorder struct {

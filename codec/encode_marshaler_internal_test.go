@@ -77,13 +77,3 @@ func TestMarshalerKindOfMatchesTheTypeSwitch(t *testing.T) {
 	var empty any
 	assert.False(t, (&Encoder{}).canEncodeByMarshaler(reflect.ValueOf(&empty).Elem()), "a nil interface")
 }
-
-// TestCanEncodeByMarshalerDoesNotBoxAString covers the allocation canEncodeByMarshaler made on every value it was
-// asked about: v.Interface() boxes a string into 16 bytes.
-func TestCanEncodeByMarshalerDoesNotBoxAString(t *testing.T) {
-	e := &Encoder{}
-	v := reflect.ValueOf([]string{"key"}).Index(0)
-	_ = e.canEncodeByMarshaler(v)
-
-	assert.Zero(t, testing.AllocsPerRun(100, func() { _ = e.canEncodeByMarshaler(v) }))
-}

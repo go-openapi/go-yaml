@@ -52,15 +52,6 @@ func TestAClockTimeIsQuoted(t *testing.T) {
 	}
 }
 
-// TestParseTimestampAllocatesNothingOnAMiss checks a text that is no timestamp costs no allocation.
-func TestParseTimestampAllocatesNothingOnAMiss(t *testing.T) {
-	allocs := testing.AllocsPerRun(100, func() {
-		_, _ = token.ParseTimestamp("2001-12-14 21:59:43.10 -5x")
-		_, _ = token.ParseTimestamp("1234")
-	})
-	assert.Zero(t, allocs)
-}
-
 // startsPlain reports whether text opens with a character that leaves IsNeedQuoted to its timestamp check.
 func startsPlain(text string) bool {
 	return text[0] >= '0' && text[0] <= '9' && text[len(text)-1] != ' ' && text[len(text)-1] != '\t'

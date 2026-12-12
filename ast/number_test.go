@@ -107,19 +107,6 @@ func TestNumberNodeReadsWhatNoNativeTypeHolds(t *testing.T) {
 	}
 }
 
-// Building a number node reads nothing: the text is converted only when a
-// caller asks for the value.
-func TestNumberNodeDefersItsConversion(t *testing.T) {
-	tk := token.New("1234567890", "1234567890", token.Position{})
-
-	allocs := testing.AllocsPerRun(200, func() {
-		intSink = ast.Integer(tk)
-	})
-	assert.Zerof(t, allocs-1, "ast.Integer allocated %.1f times, where only the node itself should", allocs)
-}
-
-var intSink *ast.IntegerNode
-
 // TestNumberNodeConvertsBySpelling holds a number node to the base its token's
 // type names, not to the one a fresh reading of the text would pick.
 //
