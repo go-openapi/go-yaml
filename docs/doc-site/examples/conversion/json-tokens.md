@@ -66,6 +66,7 @@ The token past the cap stops the range, and `Err` returns an error that matches
 ## Variations
 
 - **One buffer.** `ToJSON` writes the same tokens, with the commas and colons,
-  into one `[]byte`. See [YAML to JSON and back](../yaml-json/).
+  into one `[]byte`. It sets its own limits on aliases, from the size of the
+  source, and returns `errors.ErrExcessiveAliasing` past them. See [YAML to JSON and back](../yaml-json/).
 - **Reuse a buffer for the pointer.** `ts.AppendPath(dst)` appends the pointer
   to `dst`.

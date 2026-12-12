@@ -20,6 +20,7 @@ import (
 
 	"github.com/go-openapi/go-yaml/ast"
 	yamlerrors "github.com/go-openapi/go-yaml/errors"
+	"github.com/go-openapi/go-yaml/internal/limits"
 	"github.com/go-openapi/go-yaml/parser"
 	"github.com/go-openapi/go-yaml/token"
 )
@@ -138,7 +139,7 @@ type typedFrame struct {
 	// merges holds those nodes until the mapping closes.
 	written   writtenFields
 	mergeNext bool
-	merges    []ast.Node
+	merges    []heldMerge
 	// field holds the struct field written by the entry being read, for
 	// fieldError to name.
 	field structfields.Flat
@@ -199,10 +200,18 @@ type typedBuilder struct {
 	// stringKeys passes codec.UseStringKeys to values, and ordered codec.UseOrderedMap.
 	stringKeys bool
 	ordered    bool
-	// budget bounds the nodes decoded again for an alias over the whole
-	// stream, and built counts them. See codecutils.AliasBudget.
+	// budget bounds the values decoded again for an alias over the whole
+	// stream, and built counts them. See limits.Values.
 	budget int
 	built  int
+	// mergeBudget bounds the entries read by "<<" keys over the whole stream, and
+	// merged counts them. meter measures them before they are read. expanding is
+	// positive while the nodes being decoded belong to an alias or a merge already
+	// counted. See limits.Merges.
+	mergeBudget int
+	merged      int
+	meter       *astutils.AliasMeter
+	expanding   int
 	// anchors holds what each anchor of the document named. reset empties it at
 	// each document, because an anchor belongs to one document. replaying counts
 	// the aliases being decoded from their anchor's node. While it is positive,
@@ -572,6 +581,10 @@ func (b *typedBuilder) alias(n *ast.AliasNode) error {
 		return b.fail(errNeedsTheTree)
 	}
 
+	if err := b.countMerges(n, false); err != nil {
+		return err
+	}
+
 	dst, wanted := b.destination()
 	if !wanted {
 		b.settle(reflect.Value{})
@@ -587,15 +600,17 @@ func (b *typedBuilder) alias(n *ast.AliasNode) error {
 		}
 	}
 
-	return b.replay(anchored.node, dst, n)
+	return b.replay(anchored.node, dst, n.GetToken())
 }
 
 // replay decodes node, a clone recorded by an anchor, into dst. It passes the
 // nodes to the builder in the order the parse passes a document's nodes.
-func (b *typedBuilder) replay(node ast.Node, dst reflect.Value, at *ast.AliasNode) error {
+func (b *typedBuilder) replay(node ast.Node, dst reflect.Value, at *token.Token) error {
 	b.stack = append(b.stack, typedFrame{kind: typedAnchor, target: dst})
 	b.replaying++
+	b.expanding++
 	err := b.replayNode(node, false, at)
+	b.expanding--
 	b.replaying--
 	if err != nil {
 		return err
@@ -611,17 +626,55 @@ func (b *typedBuilder) replay(node ast.Node, dst reflect.Value, at *ast.AliasNod
 	return nil
 }
 
+// countBuilt adds values to the values built for an alias, whose token is at. It returns an error past limits.Values.
+func (b *typedBuilder) countBuilt(values int, at *token.Token) error {
+	b.built += values
+	if b.budget > 0 && b.built > b.budget {
+		return b.fail(yamlerrors.NewExcessiveAliasing(b.built, b.budget, at))
+	}
+
+	return nil
+}
+
+// countMerges adds the entries read by the "<<" keys under node, and by the "<<" naming node where merged is set.
+// It returns an error past limits.Merges.
+//
+// It measures node before the builder reads it, through every alias. A node under an alias or a merge already
+// measured counts nothing. The error names an alias: without one, a document never goes past the limit.
+func (b *typedBuilder) countMerges(node ast.Node, merged bool) error {
+	if b.expanding > 0 {
+		return nil
+	}
+	if b.meter == nil {
+		b.meter = astutils.NewAliasMeter(func(n *ast.AliasNode) ast.Node {
+			anchored, _ := b.named(astutils.AnchorName(n.Value))
+
+			return anchored.node
+		})
+	}
+	cost := b.meter.MergeCost(node)
+	read := cost.Held
+	if merged {
+		read = cost.Merged()
+	}
+	b.merged = limits.Add(b.merged, read)
+	if b.mergeBudget > 0 && b.merged > b.mergeBudget {
+		return b.fail(yamlerrors.NewExcessiveMerging(b.merged, b.mergeBudget, b.meter.LastAlias()))
+	}
+
+	return nil
+}
+
 // replayNode passes node and everything under it to the builder. at is the
-// alias that node is decoded for, and counts against codecutils.AliasBudget.
-// A merge written in place passes nil and counts nothing, as the tree counts nothing.
-func (b *typedBuilder) replayNode(node ast.Node, key bool, at *ast.AliasNode) error {
+// token of the alias that node is decoded for, and each value counts against
+// limits.Values. A merge written in place passes nil and counts nothing.
+func (b *typedBuilder) replayNode(node ast.Node, key bool, at *token.Token) error {
 	if b.err != nil {
 		return b.err
 	}
-	if at != nil {
-		b.built++
-		if b.budget > 0 && b.built > b.budget {
-			return b.fail(yamlerrors.NewExcessiveAliasing(b.built, b.budget, at.GetToken()))
+	if at != nil && !key && astutils.IsValue(node) {
+		if err := b.countBuilt(1, at); err != nil {
+			return err
 		}
 	}
 
@@ -630,13 +683,16 @@ func (b *typedBuilder) replayNode(node ast.Node, key bool, at *ast.AliasNode) er
 	case errors.Is(err, parser.ErrSkipNode):
 		return nil
 	case errors.Is(err, parser.ErrKeepNode):
-		// The node is whole already, so pass it straight to Leave. A tagged
-		// node decodes whole, so the nodes under it count here. The tree also
-		// counts each node it reads again for an alias.
-		if _, tagged := node.(*ast.TagNode); tagged && at != nil {
-			b.built += shapeOf(node).nodes - 1
-			if b.budget > 0 && b.built > b.budget {
-				return b.fail(yamlerrors.NewExcessiveAliasing(b.built, b.budget, at.GetToken()))
+		// The node is whole already, so pass it straight to Leave. It decodes
+		// whole, so the values under it count here, except the node itself where
+		// it counted above.
+		if at != nil && !key {
+			values := astutils.CountValues(node)
+			if astutils.IsValue(node) {
+				values--
+			}
+			if err := b.countBuilt(values, at); err != nil {
+				return err
 			}
 		}
 
@@ -721,7 +777,10 @@ func (b *typedBuilder) mergeValue(top *typedFrame, node ast.Node) error {
 		if !known {
 			return b.fail(errNeedsTheTree)
 		}
-		b.holdMerge(top, anchored.node)
+		if err := b.countMerges(n, true); err != nil {
+			return err
+		}
+		b.holdMerge(top, anchored.node, ownToken(n.GetToken()))
 
 		return nil
 	case *ast.MappingNode, *ast.SequenceNode:
@@ -737,12 +796,15 @@ func (b *typedBuilder) mergeValue(top *typedFrame, node ast.Node) error {
 // by a "<<", now that the walk passes it whole. It reads the aliases of a
 // sequence here, while each still names the anchor written before it.
 func (b *typedBuilder) keepMerge(top *typedFrame, node ast.Node) error {
+	if err := b.countMerges(node, true); err != nil {
+		return err
+	}
 	seq, isSeq := node.(*ast.SequenceNode)
 	if !isSeq {
 		if err := astutils.RefuseDuplicateKeys(node); err != nil {
 			return b.fail(err)
 		}
-		b.holdMerge(top, ast.Clone(node))
+		b.holdMerge(top, ast.Clone(node), nil)
 
 		return nil
 	}
@@ -753,12 +815,12 @@ func (b *typedBuilder) keepMerge(top *typedFrame, node ast.Node) error {
 			if !known {
 				return b.fail(errNeedsTheTree)
 			}
-			b.holdMerge(top, anchored.node)
+			b.holdMerge(top, anchored.node, ownToken(v.GetToken()))
 		case *ast.MappingNode:
 			if err := astutils.RefuseDuplicateKeys(v); err != nil {
 				return b.fail(err)
 			}
-			b.holdMerge(top, ast.Clone(v))
+			b.holdMerge(top, ast.Clone(v), nil)
 		default:
 			return b.fail(errNeedsTheTree)
 		}
@@ -767,11 +829,19 @@ func (b *typedBuilder) keepMerge(top *typedFrame, node ast.Node) error {
 	return nil
 }
 
-func (b *typedBuilder) holdMerge(top *typedFrame, node ast.Node) {
+// heldMerge holds a mapping named by a "<<" until the mapping holding the "<<" closes.
+type heldMerge struct {
+	node ast.Node
+	// alias is a copy of the token of the alias naming node, for limits.Values to count, and nil for a mapping
+	// written in place. The walk recycles the alias before the mapping closes.
+	alias *token.Token
+}
+
+func (b *typedBuilder) holdMerge(top *typedFrame, node ast.Node, alias *token.Token) {
 	if len(top.merges) == 0 {
 		b.pending++
 	}
-	top.merges = append(top.merges, node)
+	top.merges = append(top.merges, heldMerge{node: node, alias: alias})
 }
 
 // applyMerges writes the merged entries of the mapping on top of the stack, once
@@ -788,8 +858,10 @@ func (b *typedBuilder) applyMerges(top *typedFrame) error {
 	// Decoding a merged value pushes frames and can move the stack, so the
 	// loop finds the frame again by its index.
 	at := len(b.stack) - 1
-	for _, node := range merges {
-		if err := b.mergeFrom(at, node, nil); err != nil {
+	b.expanding++
+	defer func() { b.expanding-- }()
+	for _, held := range merges {
+		if err := b.mergeFrom(at, held.node, held.alias); err != nil {
 			return err
 		}
 	}
@@ -799,10 +871,10 @@ func (b *typedBuilder) applyMerges(top *typedFrame) error {
 
 // mergeFrom writes the entries of node, a mapping, into the frame at index i.
 // It writes the node's own entries first, then the entries merged by its own
-// "<<", in the order used by rangeMergedEntries on the tree. alias is the alias
-// through which node was reached, for codecutils.AliasBudget to count, and nil
-// for a mapping written in place.
-func (b *typedBuilder) mergeFrom(i int, node ast.Node, alias *ast.AliasNode) error {
+// "<<", in the order used by rangeMergedEntries on the tree. alias is the token
+// of the alias through which node was reached, for limits.Values to count, and
+// nil for a mapping written in place.
+func (b *typedBuilder) mergeFrom(i int, node ast.Node, alias *token.Token) error {
 	switch n := node.(type) {
 	case *ast.MappingNode:
 		var nested []ast.Node
@@ -832,7 +904,7 @@ func (b *typedBuilder) mergeFrom(i int, node ast.Node, alias *ast.AliasNode) err
 			return b.fail(errNeedsTheTree)
 		}
 
-		return b.mergeFrom(i, anchored.node, n)
+		return b.mergeFrom(i, anchored.node, n.GetToken())
 	default:
 		return b.fail(errNeedsTheTree)
 	}
@@ -840,7 +912,7 @@ func (b *typedBuilder) mergeFrom(i int, node ast.Node, alias *ast.AliasNode) err
 
 // mergeNested writes the node named by a "<<" inside a merged mapping: a mapping,
 // an alias of one, or a sequence of either.
-func (b *typedBuilder) mergeNested(i int, value ast.Node, alias *ast.AliasNode) error {
+func (b *typedBuilder) mergeNested(i int, value ast.Node, alias *token.Token) error {
 	seq, isSeq := value.(*ast.SequenceNode)
 	if !isSeq {
 		return b.mergeFrom(i, value, alias)
@@ -862,7 +934,7 @@ func (b *typedBuilder) mergeNested(i int, value ast.Node, alias *ast.AliasNode) 
 // A map that opened empty skips a key it holds. A map that opened with the
 // caller's entries skips a key in its wrote set instead, so a merged entry
 // writes over a caller's entry.
-func (b *typedBuilder) mergeEntry(i int, keyNode, value ast.Node, alias *ast.AliasNode) error {
+func (b *typedBuilder) mergeEntry(i int, keyNode, value ast.Node, alias *token.Token) error {
 	top := &b.stack[i]
 	name, kind := ast.KeyName(keyNode)
 	named := kind != token.KeyOther
@@ -1370,10 +1442,8 @@ func (b *typedBuilder) nodeDecoder() (*Decoder, error) {
 	return d, nil
 }
 
-// keptShape counts the nodes of a subtree, and records whether it holds an
-// anchor or an alias.
+// keptShape records whether a subtree holds an anchor or an alias.
 type keptShape struct {
-	nodes int
 	named bool
 }
 
@@ -1384,7 +1454,6 @@ func (k *keptShape) Visit(node ast.Node) ast.Visitor {
 	case *ast.AnchorNode, *ast.AliasNode:
 		k.named = true
 	}
-	k.nodes++
 
 	return k
 }
@@ -1740,6 +1809,10 @@ func (b *typedBuilder) reset(root reflect.Value) {
 	b.err = nil
 	b.values, b.anyInto = nil, reflect.Value{}
 	clear(b.anchors)
+	if b.meter != nil {
+		b.meter.Reset()
+	}
+	b.expanding = 0
 	b.keeping, b.pending = false, 0
 	b.decoding, b.decodeInto = false, reflect.Value{}
 	b.docErr = nil

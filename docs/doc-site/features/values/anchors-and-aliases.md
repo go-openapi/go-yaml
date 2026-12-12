@@ -166,6 +166,19 @@ in the same document. To reach an anchor from another parse, hand it over with
 ## The alias budget
 
 A document can name one anchor from many aliases, and an anchor can hold a large
-subtree, so an adversarial document expands enormously. The decoder caps the work
-and returns `errors.NewExcessiveAliasing` when a document exceeds it.
-`NewRecursiveAlias` and `NewUnknownAnchor` cover the other two failures.
+subtree, so an adversarial document expands enormously. The decoder and `ToJSON`
+apply the same two limits, and return an error matching
+`errors.ErrExcessiveAliasing` past either one:
+
+- **Values.** Each scalar, sequence and mapping built for an alias counts for
+  one. Keys do not count.
+- **Merges.** Each source of a `<<` counts for one, plus one for each entry
+  written in it, every time it is read. `!!merge <<` counts the same.
+
+Each limit is 1024, plus 32 for each byte of the source, over the whole stream.
+A document with no alias never reaches them. `NodeToValue` has no source to
+measure, so it counts 32 for each node of the tree.
+
+`ToJSONTokens` limits the merges only; set `Budget` to limit the tokens.
+
+`ErrRecursiveAlias` and `ErrUnknownAnchor` cover the other two failures.

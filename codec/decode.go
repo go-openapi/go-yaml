@@ -28,6 +28,7 @@ import (
 	"github.com/go-openapi/go-yaml/codec/internal/structfields"
 	yamlerrors "github.com/go-openapi/go-yaml/errors"
 	"github.com/go-openapi/go-yaml/internal/format"
+	"github.com/go-openapi/go-yaml/internal/limits"
 	"github.com/go-openapi/go-yaml/internal/nocopy"
 	"github.com/go-openapi/go-yaml/parser"
 	"github.com/go-openapi/go-yaml/token"
@@ -108,11 +109,16 @@ type Decoder struct {
 	// strs holds the text of every string returned by a decode. The text is copied out of
 	// the document, so the values outlive it.
 	strs codecutils.Arena
-	// built counts the nodes this decode has made, and budget bounds it. See
-	// codecutils.AliasBudget. expanding holds the outermost alias being read through,
-	// and expanded the last one. The over-budget error names one of them.
+	// built counts the values this decode has read again for an alias, and budget
+	// bounds them. merged counts the entries read by "<<" keys, and mergeBudget bounds
+	// them. meter measures both. See limits.Values and limits.Merges.
+	// expanding holds the outermost alias being read through, and expanded the last
+	// one. The over-budget error names one of them.
 	built       int
 	budget      int
+	merged      int
+	mergeBudget int
+	meter       *astutils.AliasMeter
 	expanding   *ast.AliasNode
 	expanded    *ast.AliasNode
 	src         []byte
@@ -204,12 +210,16 @@ func (d *Decoder) DecodeFromNode(node ast.Node, v any) error {
 	}
 	// A node has no source of its own, and decodeInit budgeted the source of the reader.
 	// Each call budgets its node and starts its count afresh.
-	d.built, d.budget = 0, codecutils.AliasBudget(astutils.CountNodes(node))
-	d.expanding, d.expanded = nil, nil
+	d.resetBudgets(astutils.CountNodes(node))
+	if err := d.countMerges(node); err != nil {
+		return err
+	}
 	// Resolve references to the anchors of the same file.
 	if _, err := d.nodeToValue(node); err != nil {
 		return err
 	}
+	// The decode below reads the same aliases again.
+	d.built = 0
 	if err := d.decodeValue(rv.Elem(), node); err != nil {
 		return err
 	}
@@ -273,7 +283,6 @@ func (d *Decoder) decodeNext(v any) error {
 
 func (d *Decoder) stepIn() {
 	d.decodeDepth++
-	d.built++
 }
 
 func (d *Decoder) stepOut() {
@@ -305,23 +314,65 @@ func (d *Decoder) isExceededMaxDepth() bool {
 	return d.decodeDepth > maxDecodeDepth
 }
 
-// isOverBudget reports whether the decode has built more than the document can account
-// for. Only an alias can do that.
+// resetBudgets sets the budgets for a source of size n, in bytes or in nodes, and starts the counts afresh.
+func (d *Decoder) resetBudgets(n int) {
+	d.built, d.budget = 0, limits.Values(n)
+	d.merged, d.mergeBudget = 0, limits.Merges(n)
+	d.meter = nil
+	d.expanding, d.expanded = nil, nil
+}
+
+// aliasMeter returns the meter of the documents being decoded.
+func (d *Decoder) aliasMeter() *astutils.AliasMeter {
+	if d.meter == nil {
+		d.meter = astutils.NewAliasMeter(func(n *ast.AliasNode) ast.Node {
+			target, _ := d.aliasTarget(n)
+
+			return target
+		})
+	}
+
+	return d.meter
+}
+
+// countMerges counts the entries read by the "<<" keys of a document, through its aliases, before the decode reads
+// them. It returns an error past limits.Merges.
+func (d *Decoder) countMerges(body ast.Node) error {
+	if d.mergeBudget == 0 {
+		return nil
+	}
+	d.merged = limits.Add(d.merged, d.aliasMeter().MergeCost(body).Held)
+	if d.merged > d.mergeBudget {
+		return yamlerrors.NewExcessiveMerging(d.merged, d.mergeBudget, d.meter.LastAlias())
+	}
+
+	return nil
+}
+
+// countAlias counts the values under target, which the decode reads again for alias. The values of an alias inside
+// target count when the decode reaches it.
+func (d *Decoder) countAlias(alias *ast.AliasNode, target ast.Node) {
+	if d.budget == 0 {
+		return
+	}
+	if d.expanding == nil {
+		d.expanded = alias
+	}
+	d.built = limits.Add(d.built, d.aliasMeter().TargetValues(target))
+}
+
+// isOverBudget reports whether the decode has built more for the aliases than the document can account for.
 func (d *Decoder) isOverBudget() bool {
 	return d.budget > 0 && d.built > d.budget
 }
 
 // refuseOverBudget returns the error that stops a decode past its budget.
 //
-// The error names an alias, as the walk does. Only an alias builds more than the
-// document holds. The current node when the count runs out sits somewhere
-// in an anchored tree, which may belong to another document. The named alias is the
-// outermost one being read through, or else the last one read.
-//
-// The walk counts only what it copies for an alias, so it always runs out
-// inside one. refuseOverBudget counts every node, so it can run out on the first node after
-// an alias, and then names that alias. Counting only under an alias would miss the
-// aliases followed by getMapNode and getArrayNode, which do not set expanding.
+// The error names an alias, as the walk does. The current node when the count
+// runs out sits somewhere in an anchored tree, which may belong to another
+// document. The named alias is the outermost one being read through, or else the
+// last one read: getMapNode and getArrayNode follow an alias without setting
+// expanding.
 func (d *Decoder) refuseOverBudget(at ast.Node) error {
 	switch {
 	case d.expanding != nil:
@@ -655,7 +706,8 @@ func (d *Decoder) nodeToValue(node ast.Node) (any, error) {
 			// value and every alias got it. Without one, nothing recorded it,
 			// and each alias decoded the node afresh.
 			//
-			// codecutils.AliasBudget bounds what this costs.
+			// limits.Values bounds what this costs.
+			d.countAlias(n, target)
 			if d.expanding == nil {
 				d.expanding, d.expanded = n, n
 				defer func() { d.expanding = nil }()
@@ -955,6 +1007,7 @@ func (d *Decoder) mapNodeOf(node ast.Node, isMerge, refuse bool) (ast.MapNode, e
 		if target == nil {
 			return nil, yamlerrors.NewUnknownAnchor(name, n.GetToken())
 		}
+		d.countAlias(n, target)
 		return d.mapNodeOf(target, isMerge, refuse)
 	case *ast.TagNode:
 		return d.mapNodeOf(n.Value, isMerge, refuse)
@@ -1017,6 +1070,7 @@ func (d *Decoder) getArrayNode(node ast.Node) (*ast.SequenceNode, error) {
 		if target == nil {
 			return nil, yamlerrors.NewUnknownAnchor(name, alias.GetToken())
 		}
+		d.countAlias(alias, target)
 		return d.getArrayNode(target)
 	}
 	if tag, ok := node.(*ast.TagNode); ok {
@@ -1196,7 +1250,16 @@ func (d *Decoder) deleteStructKeys(structType reflect.Type, unknownFields map[st
 // A nested Unmarshal then reads the fragment under the same version: "<<" merges
 // and "yes" is true. Without the line the fragment parsed as 1.2, and a merge
 // inside it came back as an ordinary key named "<<".
-func (d *Decoder) unmarshalableDocument(node ast.Node) ([]byte, error) { //nolint:unparam // signature kept stable: callers already handle the error
+//
+// The text holds every alias written out, so unmarshalableDocument counts their
+// values first, and returns an error past limits.Values.
+func (d *Decoder) unmarshalableDocument(node ast.Node) ([]byte, error) {
+	if d.budget > 0 {
+		d.built = limits.Add(d.built, d.aliasMeter().AliasValues(node))
+		if d.isOverBudget() {
+			return nil, yamlerrors.NewExcessiveAliasing(d.built, d.budget, d.meter.LastAlias())
+		}
+	}
 	doc := format.NodeWithResolvedAlias(node, d.anchorNodeMap)
 	if d.docSchema == token.Schema11 {
 		return []byte("%YAML 1.1\n---\n" + doc), nil
@@ -1700,6 +1763,7 @@ func (d *Decoder) createDecodedNewValue(
 		if target != nil {
 			// Read the node again, so that two aliases of one anchor give two
 			// values. See the AliasNode case of nodeToValue.
+			d.countAlias(alias, target)
 			node = target
 		}
 	}
@@ -3530,6 +3594,11 @@ func (d *Decoder) parse(bytes []byte) (*ast.File, error) {
 // It reads the document as the decode does, because a comment is recorded
 // against the path of the node carrying it, and the map is keyed by those paths.
 func (d *Decoder) collectComments(body ast.Node) error {
+	// The decode after this one counts the merges and the aliases again, from 0.
+	defer func() { d.merged, d.built = 0, 0 }()
+	if err := d.countMerges(body); err != nil {
+		return err
+	}
 	_, err := d.nodeToValue(body)
 
 	return err
@@ -3598,8 +3667,7 @@ func (d *Decoder) decodeInit(v reflect.Value) error {
 	// the tree was built from instead of copying them again.
 	d.source = yamlerrors.Source{Text: nocopy.String(src), FirstLine: 1}
 	d.src = src
-	d.built, d.budget = 0, codecutils.AliasBudget(len(src))
-	d.expanding, d.expanded = nil, nil
+	d.resetBudgets(len(src))
 
 	if d.canWalk(v) {
 		if !d.firstOnly {
@@ -3740,7 +3808,10 @@ func (d *Decoder) decode(v reflect.Value) error {
 			return nil
 		}
 	}
-	err := d.decodeValue(v.Elem(), body)
+	err := d.countMerges(body)
+	if err == nil {
+		err = d.decodeValue(v.Elem(), body)
+	}
 	d.streamIndex++
 
 	return err

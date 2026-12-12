@@ -17,6 +17,7 @@ import (
 
 	"github.com/go-openapi/go-yaml/ast"
 	yamlerrors "github.com/go-openapi/go-yaml/errors"
+	"github.com/go-openapi/go-yaml/internal/limits"
 	"github.com/go-openapi/go-yaml/parser"
 	"github.com/go-openapi/go-yaml/token"
 )
@@ -68,7 +69,19 @@ type valueBuilder struct {
 	// memory abuses exactly that.
 	built  int
 	budget int
-	err    error
+	// merged counts the entries read by the "<<" keys, and mergeBudget bounds them, where positive. Merging maps
+	// already built costs little here, but a typed destination and ToJSON read the sources again, and a document
+	// must decode or fail whatever its destination. typedBuilder counts for itself, and sets no bound here.
+	merged      int
+	mergeBudget int
+	// source holds the Source cost of the last value delivered. costs holds the cost of each anchor of the
+	// document, except those that cost nothing, and meter measures the declared ones. See astutils.MergeCost.
+	source int
+	costs  map[string]astutils.MergeCost
+	meter  *astutils.AliasMeter
+	// aliasTk holds a copy of the last alias's token, for the error of a merge past its budget.
+	aliasTk token.Token
+	err     error
 }
 
 type frameKind uint8
@@ -129,8 +142,13 @@ type buildFrame struct {
 	// element must be a mapping. deliver checks each one as it arrives, while
 	// its node is at hand for the error to point at.
 	mergeSource bool
+	// sources adds up the Source costs of the elements.
+	sources int
 
 	// property
+	//
+	// mergedAt holds valueBuilder.merged as the property opened.
+	mergedAt int
 	node     ast.Node
 	received any
 	// mergeKey records that the property stands as a key on a "<<" and names no entry. See markMerge.
@@ -164,7 +182,7 @@ func (b *valueBuilder) Enter(node ast.Node, at parser.Cursor) error {
 			// A directive opens a document of its own and holds no value.
 			return parser.ErrSkipNode
 		}
-		b.named, b.placed = nil, nil
+		b.named, b.placed, b.costs = nil, nil, nil
 	}
 
 	switch node.(type) {
@@ -202,10 +220,11 @@ func (b *valueBuilder) Enter(node ast.Node, at parser.Cursor) error {
 			buildFrame{kind: frameSequence, asKey: at.IsKey(), seq: []any{}, mergeSource: b.mergingValue(at.IsKey())})
 	case *ast.AnchorNode:
 		b.open = append(b.open, astutils.AnchorName(n.Name))
-		b.stack = append(b.stack, buildFrame{kind: frameProperty, asKey: at.IsKey(), node: node})
+		b.stack = append(b.stack, buildFrame{kind: frameProperty, asKey: at.IsKey(), node: node, mergedAt: b.merged})
 	case *ast.TagNode, *ast.MappingKeyNode:
 		b.stack = append(b.stack, buildFrame{kind: frameProperty, asKey: at.IsKey(), node: node})
 	case *ast.AliasNode:
+		b.countAliasMerges(n)
 		b.deliver(b.aliasValue(n), node, at.IsKey())
 	case *ast.CommentGroupNode:
 		return parser.ErrSkipNode
@@ -214,6 +233,7 @@ func (b *valueBuilder) Enter(node ast.Node, at parser.Cursor) error {
 		if err != nil {
 			return b.fail(err)
 		}
+		b.source = 0
 		b.deliver(v, node, at.IsKey())
 	}
 
@@ -254,8 +274,10 @@ func (b *valueBuilder) Leave(node ast.Node, _ parser.Closing) error {
 		if frame.keyErr != nil {
 			return b.fail(frame.keyErr)
 		}
+		b.source = 1 + frame.entries
 		b.deliver(frame.value(), node, frame.asKey)
 	case frameSequence:
+		b.source = frame.sources
 		b.deliver(frame.seq, node, frame.asKey)
 	case frameProperty:
 		if frame.mergeKey {
@@ -337,6 +359,7 @@ func (b *valueBuilder) closeProperty(frame buildFrame) (any, error) {
 			return nil, err
 		}
 		value = v
+		b.source = 0
 	}
 
 	switch n := frame.node.(type) {
@@ -353,6 +376,7 @@ func (b *valueBuilder) closeProperty(frame buildFrame) (any, error) {
 				b.named = map[string]any{}
 			}
 			b.named[name] = value
+			b.recordCost(name, astutils.MergeCost{Source: b.source, Held: b.merged - frame.mergedAt})
 			if b.placed == nil {
 				b.placed = map[string]nodePlace{}
 			}
@@ -378,12 +402,7 @@ func (b *valueBuilder) closeProperty(frame buildFrame) (any, error) {
 			// For a flow key written alone, "{!!null &a1 null, k: *a1}", the walk
 			// passes the tag without the node under it. The anchor never opened,
 			// and only this branch records its name.
-			if name := astutils.AnchorName(anchor.Name); name != "" {
-				if b.named == nil {
-					b.named = map[string]any{}
-				}
-				b.named[name] = tagged
-			}
+			b.nameTagged(astutils.AnchorName(anchor.Name), tagged, frame.got)
 		}
 
 		return tagged, nil
@@ -413,6 +432,65 @@ func (b *valueBuilder) propertyValue(n ast.Node) (any, error) {
 	}
 
 	return b.scalarValue(inner)
+}
+
+// nameTagged records tagged as the value named by an anchor written under its tag. opened is false where the walk
+// passed the tag without the anchor under it: the name then stands for a scalar, whose merges cost nothing.
+func (b *valueBuilder) nameTagged(name string, tagged any, opened bool) {
+	if name == "" {
+		return
+	}
+	if b.named == nil {
+		b.named = map[string]any{}
+	}
+	b.named[name] = tagged
+	if !opened {
+		b.recordCost(name, astutils.MergeCost{})
+	}
+}
+
+// recordCost records the cost of the node anchored as name. It makes no map for a document that costs nothing.
+func (b *valueBuilder) recordCost(name string, cost astutils.MergeCost) {
+	if cost == (astutils.MergeCost{}) {
+		delete(b.costs, name)
+
+		return
+	}
+	if b.costs == nil {
+		b.costs = map[string]astutils.MergeCost{}
+	}
+	b.costs[name] = cost
+}
+
+// countAliasMerges counts the merges under the node named by n, which a typed destination reads again for n.
+func (b *valueBuilder) countAliasMerges(n *ast.AliasNode) {
+	name := astutils.AnchorName(n.Value)
+	cost := b.costs[name]
+	if _, named := b.named[name]; !named {
+		if node := b.declared[name]; node != nil {
+			if b.meter == nil {
+				b.meter = astutils.NewAliasMeter(func(a *ast.AliasNode) ast.Node { return a.Target })
+			}
+			cost = b.meter.MergeCost(node)
+		}
+	}
+	b.source = cost.Source
+	if tk := n.GetToken(); tk != nil {
+		b.aliasTk = *tk
+	}
+	b.countMerged(cost.Held)
+}
+
+// countMerged adds read to the entries read by the "<<" keys, and records an error past the budget.
+//
+// The error names the last alias. A document without an alias never goes past the budget,
+// because its "<<" keys read entries written in place.
+func (b *valueBuilder) countMerged(read int) {
+	b.merged = limits.Add(b.merged, read)
+	if b.mergeBudget > 0 && b.merged > b.mergeBudget {
+		tk := b.aliasTk
+		_ = b.fail(yamlerrors.NewExcessiveMerging(b.merged, b.mergeBudget, &tk))
+	}
 }
 
 // aliasValue returns the value named by an alias: the value recorded by the
@@ -483,7 +561,13 @@ func (b *valueBuilder) declaredValue(name string, node ast.Node, alias *ast.Alia
 	dec.shareAliases = b.share
 	dec.useStringKeys = b.stringKeys
 	dec.useOrderedMap = b.ordered
+	// The aliases inside the declared tree count against the budget of this stream.
+	dec.built, dec.budget = b.built, b.budget
 	v, err := dec.nodeToValue(node)
+	b.built = dec.built
+	if errors.Is(err, yamlerrors.ErrExcessiveAliasing) {
+		return nil, yamlerrors.NewExcessiveAliasing(dec.built, dec.budget, alias.GetToken())
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -587,6 +671,7 @@ func (b *valueBuilder) deliver(v any, node ast.Node, key bool) {
 			return
 		}
 		top.seq = append(top.seq, v)
+		top.sources = limits.Add(top.sources, b.source)
 	default:
 		panic(fmt.Sprintf("codec: unknown frame kind %d", top.kind))
 	}
@@ -621,6 +706,7 @@ func (b *valueBuilder) deliverToMapping(top *buildFrame, v any, node ast.Node, k
 	}
 	if top.merging {
 		top.entries++
+		b.countMerged(b.source)
 		b.merge(top, v, node)
 		top.merging = false
 
