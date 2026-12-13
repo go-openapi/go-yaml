@@ -503,7 +503,7 @@ func (d *Decoder) setToMapValue(node ast.Node, m *codecutils.KeyedMap, merged bo
 // "<<: *a" over "x: 9" gives one entry holding 9, at the place where the merge brought x
 // in. Appending gave a MapSlice with x twice. No reader of a MapSlice expects that,
 // and json.Marshal writes it as a repeated member.
-func (d *Decoder) setToOrderedMapValue(node ast.Node, m *MapSlice, merged bool) error {
+func (d *Decoder) setToOrderedMapValue(node ast.Node, m *orderedBuilder, merged bool) error {
 	d.stepIn()
 	defer d.stepOut()
 	if d.isExceededMaxDepth() {
@@ -524,20 +524,20 @@ func (d *Decoder) setToOrderedMapValue(node ast.Node, m *MapSlice, merged bool) 
 		if err != nil {
 			return err
 		}
-		if merged && m.index(key) >= 0 {
+		if merged && m.holds(key) {
 			return nil
 		}
 		value, err := d.nodeToValue(n.Value)
 		if err != nil {
 			if errors.Is(err, yamlerrors.ErrDuplicateKey) {
 				// The value stands as decoded up to its own repeat.
-				_ = m.Set(key, value)
+				_ = m.set(key, value)
 			}
 
 			return err
 		}
 
-		return m.Set(key, value)
+		return m.set(key, value)
 	case *ast.MappingNode:
 		return astutils.EachEntryOwnFirst(n, func(value ast.Node, isMerge bool) error {
 			return d.setToOrderedMapValue(value, m, merged || isMerge)
@@ -770,7 +770,7 @@ func (d *Decoder) nodeToValue(node ast.Node) (any, error) {
 		// the last value of the key wins, and the mapping is returned beside the error.
 		repeatErr := astutils.RefuseRepeats(n, d.useStringKeys)
 		if d.useOrderedMap {
-			var m MapSlice
+			var m orderedBuilder
 			if len(n.Values) > 0 {
 				m.items = make([]MapItem, 0, len(n.Values))
 			}
@@ -783,12 +783,12 @@ func (d *Decoder) nodeToValue(node ast.Node) (any, error) {
 				return skipUnhashableBeside(repeatErr, d.setToOrderedMapValue(value, &m, isMerge))
 			}); err != nil {
 				if errors.Is(err, yamlerrors.ErrDuplicateKey) {
-					return m, err
+					return m.value(), err
 				}
 
 				return nil, err
 			}
-			return m, repeatErr
+			return m.value(), repeatErr
 		}
 		m := codecutils.NewKeyedMap(len(n.Values))
 		if err := astutils.EachEntryOwnFirst(n, func(value ast.Node, isMerge bool) error {
@@ -1131,14 +1131,14 @@ func (d *Decoder) binaryBytes(node ast.Node) ([]byte, bool) {
 // Under UseOrderedMap the value is a MapSlice.
 func (d *Decoder) mergeKeyValue(node ast.Node) (any, error) {
 	if d.useOrderedMap {
-		m := MapSlice{}
+		var m orderedBuilder
 		err := d.eachMergeSource(node, func(value ast.MapNode) error {
 			return astutils.EachMergedEntry(value, func(v ast.Node) error {
 				return d.setToOrderedMapValue(v, &m, true)
 			})
 		})
 
-		return m, err
+		return m.value(), err
 	}
 	m := codecutils.NewKeyedMap(0)
 	err := d.eachMergeSource(node, func(value ast.MapNode) error {
@@ -2064,9 +2064,9 @@ func (d *Decoder) orderedMapOf(seq *ast.SequenceNode, entries []ast.Node) (MapSl
 		return MapSliceSeq{}, err
 	}
 
-	var m MapSlice
+	var m orderedBuilder
 	for _, entry := range entries {
-		var one MapSlice
+		var one orderedBuilder
 		if err := d.setToOrderedMapValue(entry, &one, false); err != nil {
 			return MapSliceSeq{}, err
 		}
@@ -2075,13 +2075,13 @@ func (d *Decoder) orderedMapOf(seq *ast.SequenceNode, entries []ast.Node) (MapSl
 			return MapSliceSeq{}, astutils.NotAnOrderedMap(seq)
 		}
 		for _, item := range one.items {
-			if err := m.Set(item.Key, item.Value); err != nil {
+			if err := m.set(item.Key, item.Value); err != nil {
 				return MapSliceSeq{}, err
 			}
 		}
 	}
 
-	return MapSliceSeq(m), nil
+	return MapSliceSeq(m.value()), nil
 }
 
 // mapEntryFunc receives one entry of a mapping. merged marks an entry that comes
@@ -3120,7 +3120,7 @@ func (d *Decoder) decodeMapSlice(dst *MapSlice, src ast.Node) error {
 		return err
 	}
 
-	var m MapSlice
+	var m orderedBuilder
 	switch n := mapNode.(type) {
 	case *ast.MappingNode:
 		if len(n.Values) > 0 {
@@ -3134,7 +3134,7 @@ func (d *Decoder) decodeMapSlice(dst *MapSlice, src ast.Node) error {
 			return err
 		}
 	}
-	*dst = m
+	*dst = m.value()
 
 	return nil
 }

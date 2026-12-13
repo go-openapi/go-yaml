@@ -117,8 +117,8 @@ type buildFrame struct {
 	// earlier sources first. entries counts the entries written, "<<" included:
 	// the tree gives a mapping with entries a non-nil MapSlice, even an empty one.
 	ordered bool
-	own     MapSlice
-	brought []MapItem
+	own     orderedBuilder
+	brought orderedBuilder
 	entries int
 	// key holds the arena's copy of the entry's name, and keyValue the resolved
 	// value of the key. keyIsString selects which of the two a widened mapping
@@ -742,9 +742,9 @@ func (f *buildFrame) keyed(name string, value any) {
 func (f *buildFrame) put(value any) {
 	f.entries++
 	if f.ordered {
-		// Set replaces the value of a repeated key in place, as setToOrderedMapValue does.
+		// set replaces the value of a repeated key in place, as setToOrderedMapValue does.
 		// deliverToMapping has already rejected a key Go cannot hash.
-		_ = f.own.Set(f.mapKey(), value)
+		_ = f.own.set(f.mapKey(), value)
 
 		return
 	}
@@ -807,27 +807,25 @@ func (f *buildFrame) value() any {
 // orderedValue returns the MapSlice built by an ordered frame: its own entries in document order, then each entry
 // brought in by a "<<" under a key the mapping does not write itself. EachEntryOwnFirst gives the tree that order.
 func (f *buildFrame) orderedValue() MapSlice {
-	m := f.own
-	if m.items == nil && f.entries > 0 {
-		m.items = make([]MapItem, 0, len(f.brought))
+	items := f.own.items
+	if items == nil && f.entries > 0 {
+		items = make([]MapItem, 0, len(f.brought.items))
 	}
-	for _, item := range f.brought {
-		if m.index(item.Key) < 0 {
-			m.items = append(m.items, item)
+	for _, item := range f.brought.items {
+		// Each key is in brought once, so only the mapping's own keys can repeat it.
+		if !f.own.holds(item.Key) {
+			items = append(items, item)
 		}
 	}
 
-	return m
+	return MapSlice{items: items}
 }
 
 // bringOrdered records an entry brought in by a "<<" into an ordered frame, unless an earlier source brought its key.
 func (f *buildFrame) bringOrdered(item MapItem) {
-	for _, held := range f.brought {
-		if codecutils.SameMapKey(held.Key, item.Key) {
-			return
-		}
+	if !f.brought.holds(item.Key) {
+		f.brought.items = append(f.brought.items, item)
 	}
-	f.brought = append(f.brought, item)
 }
 
 // holds reports whether the mapping already writes key. merge calls it before
@@ -1212,13 +1210,13 @@ func orderedMapOfWalked(value any, n *ast.TagNode) (any, error) {
 		return nil, err
 	}
 
-	var m MapSlice
+	var m orderedBuilder
 	for _, entry := range seq {
 		one, _ := oneEntryOf(entry)
-		if err := m.Set(one.Key, one.Value); err != nil {
+		if err := m.set(one.Key, one.Value); err != nil {
 			return nil, err
 		}
 	}
 
-	return MapSliceSeq(m), nil
+	return MapSliceSeq(m.value()), nil
 }

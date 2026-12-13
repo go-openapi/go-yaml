@@ -1423,9 +1423,10 @@ func (t *jsonTokener) treeEntries(n *ast.MappingNode) ([]treeEntry, bool) {
 	var (
 		entries []treeEntry
 		sources []ast.MapNode
+		index   codecutils.NameIndex
 	)
 	held := func(name string) bool {
-		return slices.ContainsFunc(entries, func(e treeEntry) bool { return e.name == name })
+		return index.Holds(len(entries), func(i int) string { return entries[i].name }, name)
 	}
 
 	// A mapping the walk handed over was checked for repeats as it closed. One read whole was not: collectMerge
@@ -1955,12 +1956,16 @@ func (t *jsonTokener) closeMapping(at parser.Closing, end *token.Token) {
 	frame := t.maps[len(t.maps)-1]
 	t.maps = t.maps[:len(t.maps)-1]
 
+	var index codecutils.NameIndex
+	brought := func(name string) bool {
+		return index.Holds(len(frame.brought), func(i int) string { return frame.brought[i] }, name)
+	}
 	for _, run := range frame.merged {
 		for _, member := range mergedMembers(run) {
 			// An own key takes precedence over a merged one whatever their order in the document,
 			// and an earlier merge over a later one. at.HoldsKey checks the first rule against the
 			// parse's own key ledger. brought checks the second, which the parse never saw.
-			if at.HoldsKey(member.key) || slices.Contains(frame.brought, member.key) {
+			if at.HoldsKey(member.key) || brought(member.key) {
 				continue
 			}
 			frame.brought = append(frame.brought, member.key)
