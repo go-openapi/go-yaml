@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/go-openapi/testify/v2/assert"
 	"github.com/go-openapi/testify/v2/require"
 
 	"github.com/go-openapi/go-yaml/ast"
@@ -58,4 +59,46 @@ func TestRenderAllocatesInProportionToTheSource(t *testing.T) {
 
 	require.LessOrEqualf(t, ratio, ceiling,
 		"rendering %d bytes nested %d deep allocated %d bytes, %.1fx its size", len(src), depth, allocated, ratio)
+}
+
+// TestRenderVisitsNestedNodesOnce bounds what Renderer.String allocates for the shapes that once rendered a child
+// twice, first to look at it and then to write it. Each level of nesting doubled the cost.
+//
+// The depth is low enough for the old cost to fail the test instead of blocking it.
+func TestRenderVisitsNestedNodesOnce(t *testing.T) {
+	const (
+		depth    = 14
+		maxBytes = 2 << 20
+	)
+	lines := func(indent, level, last string) string {
+		var b strings.Builder
+		for i := range depth {
+			pad := strings.Repeat(indent, i)
+			b.WriteString(pad + strings.ReplaceAll(level, "\n", "\n"+pad) + "\n")
+		}
+
+		return b.String() + strings.Repeat(indent, depth) + last
+	}
+
+	for _, tc := range []struct{ name, src string }{
+		{"explicit key", strings.Repeat("{? ", depth) + "1" + strings.Repeat(" : 1}", depth)},
+		{"anchored key", strings.Repeat("{&a {", depth) + "1: 1" + strings.Repeat("} : 1}", depth)},
+		{"tagged key", strings.Repeat("{!!map {", depth) + "1: 1" + strings.Repeat("} : 1}", depth)},
+		{"anchored and tagged key", strings.Repeat("{&a !!map {", depth) + "1: 1" + strings.Repeat("} : 1}", depth)},
+		{"explicit key with a comment", lines("  ", "? # c", "a")},
+		{"sequence with comments", lines("  ", "- # c\n  # d", "- 1")},
+		{"mapping and sequence with comments", lines("    ", "a: # c\n  # d\n  -", "a: 1 # x")},
+	} {
+		f, err := parser.ParseBytes([]byte(tc.src), parser.WithComments())
+		require.NoErrorf(t, err, "%s", tc.name)
+
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		_ = ast.NewRenderer().File(f)
+		runtime.ReadMemStats(&after)
+
+		allocated := after.TotalAlloc - before.TotalAlloc
+		t.Logf("%s: %d bytes of YAML, %d bytes allocated", tc.name, len(tc.src), allocated)
+		assert.LessOrEqualf(t, allocated, uint64(maxBytes), "%s: rendering allocated %d bytes", tc.name, allocated)
+	}
 }

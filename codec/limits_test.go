@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 	"unsafe"
 
 	"github.com/go-openapi/go-yaml/ast"
@@ -168,6 +169,60 @@ type templateDestination struct {
 // mostAliases returns the largest number of aliases, up to 1000, whose document run accepts.
 func mostAliases(doc func(aliases int) string, run func(src string) error) int {
 	return sort.Search(1000, func(n int) bool { return run(doc(n+1)) != nil })
+}
+
+// TestNestedKeysAreReadInTimeOnEveryRoute checks that keys nested in keys cost no more than their length.
+//
+// Rendering a key twice at each level takes 2^200 steps for these documents, which then never end.
+// The result does not matter here: several routes reject a collection as a key.
+func TestNestedKeysAreReadInTimeOnEveryRoute(t *testing.T) {
+	t.Parallel()
+
+	const (
+		depth   = 200
+		timeout = 30 * time.Second
+	)
+	nested := func(open, inner, closing string) string {
+		return strings.Repeat(open, depth) + inner + strings.Repeat(closing, depth)
+	}
+
+	for _, doc := range []struct{ name, src string }{
+		{"explicit mapping", nested("{? ", "1", " : 1}")},
+		{"explicit sequence", nested("{? [", "1", "] : 1}")},
+		{"explicit block", nested("? ", "1", "")},
+		{"implicit mapping", nested("{", "1", ": 1}")},
+		{"implicit, anchored", nested("{&a {", "1: 1", "} : 1}")},
+		{"implicit, tagged", nested("{!!map {", "1: 1", "} : 1}")},
+		{"implicit, anchored and tagged", nested("{&a !!map {", "1: 1", "} : 1}")},
+		{"merged mapping", nested("{<<: {", "a: 1", "}}")},
+		{"key of a merged mapping", "{<<: {? " + nested("{? ", "1", " : 1}") + " : 1}}"},
+		{"repeated key", "{? " + nested("{? ", "1", " : 1}") + " : 1, ? " + nested("{? ", "1", " : 1}") + " : 2}"},
+	} {
+		for _, route := range append(limitsRoutes[map[string]any](), limitsRoute{name: "String", run: func(src string) error {
+			file, err := parseForLimits(src)
+			if err == nil {
+				_ = file.String()
+			}
+
+			return err
+		}}) {
+			t.Run(doc.name+"/"+route.name, func(t *testing.T) {
+				t.Parallel()
+
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					_ = route.run(doc.src)
+				}()
+
+				select {
+				case <-done:
+				case <-time.After(timeout):
+					t.Fatalf("expected a document of %d bytes to be read in %v", len(doc.src), timeout)
+				}
+			})
+		}
+	}
 }
 
 // TestLimitsAreTheSameOnEveryRoute checks that the routes reading a source reject a document at the same alias, give

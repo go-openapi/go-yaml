@@ -169,10 +169,10 @@ func TestLedgerRecordBuiltNotesARepeatUnderTheDisplayName(t *testing.T) {
 	node := new(ast.MappingNode)
 	defer l.Open(node)()
 
-	l.RecordBuilt("seq(string/a)", "[a]", at(1))
+	l.RecordBuilt("seq(string/a)", displayed("[a]"), at(1))
 	assert.Empty(t, node.Duplicates)
 
-	l.RecordBuilt("seq(string/a)", "[ a ]", at(3))
+	l.RecordBuilt("seq(string/a)", displayed("[ a ]"), at(3))
 
 	require.Len(t, node.Duplicates, 1)
 	assert.Equal(t, ast.DuplicateKey{Name: "[ a ]", At: at(3), FirstAt: at(1)}, node.Duplicates[0],
@@ -189,15 +189,18 @@ func TestLedgerRecordBuiltKeepsOneMappingsKeysToItself(t *testing.T) {
 	var l key.Ledger
 	outer := new(ast.MappingNode)
 	defer l.Open(outer)()
-	l.RecordBuilt("seq(string/a)", "[a]", at(1))
+	l.RecordBuilt("seq(string/a)", displayed("[a]"), at(1))
 
 	inner := new(ast.MappingNode)
 	closeInner := l.Open(inner)
-	l.RecordBuilt("seq(string/a)", "[a]", at(2))
+	l.RecordBuilt("seq(string/a)", displayed("[a]"), at(2))
 	assert.Empty(t, inner.Duplicates, "the inner mapping has not used [a]")
 	closeInner()
 
-	l.RecordBuilt("seq(string/a)", "[a]", at(5))
+	l.RecordBuilt("seq(string/a)", displayed("[a]"), at(5))
 	require.Len(t, outer.Duplicates, 1)
 	assert.Equal(t, at(1), outer.Duplicates[0].FirstAt)
 }
+
+// displayed returns the display function of a key that reads text.
+func displayed(text string) func() string { return func() string { return text } }
