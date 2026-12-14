@@ -48,7 +48,7 @@ func TestLedgerResetClosesEveryMapping(t *testing.T) {
 	outer := &ast.MappingNode{}
 	_ = l.Open(outer)
 	l.RecordOnce(l.Base(), "a", token.KeyString, at(1))
-	l.RecordBuilt("seq(a)", "[a]", at(2))
+	l.RecordBuilt("seq(a)", displayed("[a]"), at(2))
 
 	l.Reset()
 	require.False(t, l.InMapping())
@@ -57,7 +57,7 @@ func TestLedgerResetClosesEveryMapping(t *testing.T) {
 	inner := &ast.MappingNode{}
 	closeInner := l.Open(inner)
 	l.RecordOnce(l.Base(), "a", token.KeyString, at(3))
-	l.RecordBuilt("seq(a)", "[a]", at(4))
+	l.RecordBuilt("seq(a)", displayed("[a]"), at(4))
 	closeInner()
 
 	assert.Empty(t, outer.Duplicates)
