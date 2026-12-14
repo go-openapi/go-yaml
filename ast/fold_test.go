@@ -4,6 +4,9 @@
 package ast_test
 
 import (
+	"fmt"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/go-openapi/testify/v2/assert"
@@ -110,4 +113,89 @@ func TestFoldMergesRejectsAMergeIntoItself(t *testing.T) {
 	require.NoError(t, err)
 
 	require.ErrorIs(t, foldAll(t, file), ast.ErrAliasCycle)
+}
+
+func TestFoldMergesComparesKeysByTypeAndValue(t *testing.T) {
+	const deep = "&a [x]\nb: &b [*a, *a]\n"
+	for _, tc := range []struct{ name, doc, want string }{
+		{"integer and string", "<<: {1: a}\n'1': b\n", "'1': b\n1: a\n"},
+		{"integer and !!str", "<<: {1: a}\n!!str 1: b\n", "!!str 1: b\n1: a\n"},
+		{"boolean and string", "<<: {true: a}\n'true': b\n", "'true': b\ntrue: a\n"},
+		{"integer and float", "<<: {1: a}\n1.0: b\n", "1.0: b\n1: a\n"},
+		{"two sources", "<<: [{1: a}, {'1': b}, {1: c}]\n", "1: a\n'1': b\n"},
+		{"two spellings of an integer", "<<: {1: a}\n0x1: b\n", "0x1: b\n"},
+		{"two spellings of null", "<<: {~: a}\nnull: b\n", "null: b\n"},
+		{"two spellings of a string", "<<: {x: a}\n\"\\x78\": b\n", "\"x\": b\n"},
+		{"an unknown tag", "<<: {x: a}\n!foo x: b\n", "!foo x: b\n"},
+		{"an alias", "k: &k x\n<<: {x: a}\n*k : b\n", "k: &k x\n*k : b\n"},
+		{"a collection in the source", "<<: {[a]: 1}\nb: 2\n", "b: 2\n[a]: 1\n"},
+		{"a collection in the mapping", "<<: {a: 1}\n[b]: 2\n", "[b]: 2\na: 1\n"},
+		{"two spellings of a sequence", "<<: {[a, 1]: 1}\n['a', 0x1]: 2\n", "['a', 0x1]: 2\n"},
+		{"two sequences", "<<: {[a]: 1}\n[b]: 2\n", "[b]: 2\n[a]: 1\n"},
+		{"two mappings", "<<: {{a: 1}: 1, {a: 2}: 2}\n{a: 1}: 3\n", "{a: 1}: 3\n{a: 2}: 2\n"},
+		{"an alias to a sequence", "k: &k [a]\n<<: {[a]: 1}\n*k : 2\n", "k: &k [a]\n*k : 2\n"},
+		{
+			"an alias in a sequence",
+			"a: " + deep + "<<: {[[x], [x]]: 1, [*b]: 2}\n*b : 3\n",
+			"a: " + deep + "*b : 3\n[*b]: 2\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			file, err := parser.ParseBytes([]byte(tc.doc), parser.WithMergeKeys())
+			require.NoError(t, err)
+			require.NoError(t, foldAll(t, file))
+
+			assert.Equal(t, tc.want, file.String())
+		})
+	}
+}
+
+// TestFoldMergesNamesAliasesOnce checks that a key naming a graph of aliases does not expand it.
+func TestFoldMergesNamesAliasesOnce(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("a0: &a0 [x]\n")
+	for i := 1; i <= 30; i++ {
+		fmt.Fprintf(&b, "a%d: &a%d [%s]\n", i, i, strings.TrimSuffix(strings.Repeat(fmt.Sprintf("*a%d, ", i-1), 9), ", "))
+	}
+	b.WriteString("m: {<<: {k: 1}, *a30 : 2}\n")
+
+	file, err := parser.ParseBytes([]byte(b.String()), parser.WithMergeKeys())
+	require.NoError(t, err)
+	require.NoError(t, foldAll(t, file))
+
+	assert.StringContainsT(t, file.String(), "m: {*a30 : 2, k: 1}\n")
+}
+
+// TestFoldMergesLongKeys checks that a long key is compared, and that the keys naming it in a sequence do not copy it.
+func TestFoldMergesLongKeys(t *testing.T) {
+	const keys = 1000
+	long := strings.Repeat("z", 100_000)
+
+	file, err := parser.ParseBytes([]byte("k: &k "+long+"\n<<: {*k : 1}\n"+long+": 2\n"), parser.WithMergeKeys())
+	require.NoError(t, err)
+	require.NoError(t, foldAll(t, file))
+	body, ok := file.Docs[0].Body.(*ast.MappingNode)
+	require.True(t, ok)
+	assert.Len(t, body.Values, 2)
+
+	var b strings.Builder
+	b.WriteString("k: &k " + long + "\nm:\n  <<: {a: 1}\n")
+	for i := range keys {
+		fmt.Fprintf(&b, "  ? [*k, %d]\n  : 1\n", i)
+	}
+	file, err = parser.ParseBytes([]byte(b.String()), parser.WithMergeKeys())
+	require.NoError(t, err)
+
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	require.NoError(t, foldAll(t, file))
+	runtime.ReadMemStats(&after)
+	assert.LessT(t, after.TotalAlloc-before.TotalAlloc, uint64(20<<20)) // a copy per key allocates 100 MB
+}
+
+// TestKYAMLMergeComparesKeysByText checks that KYAML does not write one key twice.
+func TestKYAMLMergeComparesKeysByText(t *testing.T) {
+	got, err := renderKYAML(t, "<<: {1: a}\n'1': b\n", ast.LayoutKYAMLCompact, parser.WithMergeKeys())
+	require.NoError(t, err)
+	assert.Equal(t, "---\n{\"1\": \"b\"}\n", got)
 }
