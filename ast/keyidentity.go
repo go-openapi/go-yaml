@@ -94,6 +94,11 @@ func writeKeyIdentity(b *strings.Builder, n Node, depth int, anchors AnchorIdent
 		if !known {
 			return false
 		}
+		// Inside a collection, the identity counts towards the cap before it is copied. Otherwise each key naming one
+		// long anchor would hold a copy of it. An alias that is the whole key is named whatever its length.
+		if depth > 0 && b.Len()+len(identity) > maxIdentityBytes {
+			return false
+		}
 		b.WriteString(identity)
 
 		return true
