@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-openapi/go-yaml/ast"
 	"github.com/go-openapi/go-yaml/codec"
 	yamlerrors "github.com/go-openapi/go-yaml/errors"
 	"github.com/go-openapi/go-yaml/parser"
@@ -1148,4 +1149,63 @@ func TestFixedAWholeNumberUnderAFloatTagIsOneKeyWithTheFloat(t *testing.T) {
 	out, err := codec.ToJSON([]byte("!!float 0x10: a\n"))
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"16.0":"a"}`, string(out))
+}
+
+// TestFixedAFloatKeyIsNamedByEveryDigit holds two float keys that a float64 rounds to one value as two keys.
+//
+// They were named through a float64: "1.0" and "1.00000000000000000001" were both "1.0", the parse recorded a
+// repeat, and every reader refused the document. A key is now named by its digits. A reader with a name for each
+// key holds both. A reader keyed by float64 cannot, and refuses the pair as a duplicate key instead of keeping the
+// second value alone.
+func TestFixedAFloatKeyIsNamedByEveryDigit(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		src        string
+		names      map[string]string
+		repeatedAt string
+	}{
+		{"1.0: a\n1.00000000000000000001: b\n", map[string]string{"1.0": "a", "1.00000000000000000001": "b"}, "[2:1]"},
+		{"0.1: a\n0.10000000000000000001: b\n", map[string]string{"0.1": "a", "0.10000000000000000001": "b"}, "[2:1]"},
+		{"1e2000: a\n.inf: b\n", map[string]string{"1e+2000": "a", ".inf": "b"}, "[2:1]"},
+		{
+			"!!float 9007199254740993: a\n9007199254740992.0: b\n",
+			map[string]string{"9.007199254740993e+15": "a", "9.007199254740992e+15": "b"},
+			"[2:1]",
+		},
+	} {
+		file, err := parser.ParseBytes([]byte(tc.src))
+		require.NoErrorf(t, err, "%q", tc.src)
+		assert.Emptyf(t, file.Docs[0].Body.(*ast.MappingNode).Duplicates, "the parse: %q", tc.src)
+
+		var named map[string]string
+		require.NoErrorf(t, codec.Unmarshal([]byte(tc.src), &named), "a string-keyed map: %q", tc.src)
+		assert.Equalf(t, tc.names, named, "a string-keyed map: %q", tc.src)
+
+		for _, route := range []struct {
+			name string
+			opts []codec.DecodeOption
+		}{
+			{"the walk into an any", nil},
+			{"the tree into an any", []codec.DecodeOption{treeOnly()}},
+			{"the walk into a MapSlice", []codec.DecodeOption{codec.UseOrderedMap()}},
+			{"the tree into a MapSlice", []codec.DecodeOption{codec.UseOrderedMap(), treeOnly()}},
+		} {
+			var got any
+			err := codec.Unmarshal([]byte(tc.src), &got, route.opts...)
+			require.ErrorIsf(t, err, yamlerrors.ErrDuplicateKey, "%s: %q", route.name, tc.src)
+			assert.Containsf(t, err.Error(), tc.repeatedAt, "%s: %q", route.name, tc.src)
+			assert.NotNilf(t, got, "%s: the mapping stands as decoded: %q", route.name, tc.src)
+
+			var last any
+			require.NoErrorf(t, codec.Unmarshal([]byte(tc.src), &last, append(route.opts, codec.AllowDuplicateMapKey())...),
+				"%s, AllowDuplicateMapKey: %q", route.name, tc.src)
+		}
+
+		omap := "!!omap\n- " + strings.ReplaceAll(strings.TrimSuffix(tc.src, "\n"), "\n", "\n- ") + "\n"
+		for _, opts := range [][]codec.DecodeOption{nil, {treeOnly()}} {
+			var got any
+			require.ErrorIsf(t, codec.Unmarshal([]byte(omap), &got, opts...), yamlerrors.ErrDuplicateKey, "%q", omap)
+		}
+	}
 }

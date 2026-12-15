@@ -6,13 +6,16 @@ package codec
 import (
 	"bytes"
 	"iter"
+	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/go-openapi/go-yaml/ast"
 	"github.com/go-openapi/go-yaml/codec/internal/codecutils"
 	"github.com/go-openapi/go-yaml/parser"
+	"github.com/go-openapi/go-yaml/token"
 	"github.com/go-openapi/testify/v2/assert"
 
 	"github.com/go-openapi/testify/v2/require"
@@ -96,7 +99,9 @@ var keyIdentityCases = []string{
 }
 
 // TestAKeyNodeAndItsValueHaveOneIdentity holds the two sides of a key's
-// identity together.
+// identity together. A float key is the exception: it is named by every digit
+// it wrote, and its float64 is that name rounded. A reader keyed by value
+// refuses two names that round to one float64 (codecutils.FloatNames).
 //
 // The parser compares a key by [ast.ComparedKeyName], read off the node. A
 // merge, a MapSlice and the encoder compare a Go value by codecutils.KeyIDOf. Every key
@@ -133,17 +138,9 @@ func TestAKeyNodeAndItsValueHaveOneIdentity(t *testing.T) {
 					continue
 				}
 
-				d := NewDecoder(bytes.NewReader(nil))
-				value, err := d.mapKeyNodeToValue(entry.Key)
-				if err != nil || !codecutils.HashableKey(value) {
-					continue
+				if assertOneIdentity(t, src.name, entry.Key, name, kind) {
+					compared++
 				}
-				gotKind, gotName, gotNamed := codecutils.KeyIDOf(value)
-				if assert.Truef(t, gotNamed, "%s: key %q has no name as the value %#v", src.name, entry.Key.String(), value) {
-					assert.Equalf(t, kind, gotKind, "%s: key %q as the value %#v", src.name, entry.Key.String(), value)
-					assert.Equalf(t, name, gotName, "%s: key %q as the value %#v", src.name, entry.Key.String(), value)
-				}
-				compared++
 			}
 		}
 	}
@@ -152,4 +149,45 @@ func TestAKeyNodeAndItsValueHaveOneIdentity(t *testing.T) {
 	// the corpus, which a floor of a few keys would not notice.
 	t.Logf("%d keys compared", compared)
 	assert.GreaterOrEqualf(t, compared, 10000, "the loop has stopped reaching the corpus")
+}
+
+// assertOneIdentity checks that key decodes to a value with the identity name and kind, and reports false for a key
+// the decoder does not hold as a hashable value.
+func assertOneIdentity(t *testing.T, src string, key ast.MapKeyNode, name string, kind token.KeyKind) bool {
+	t.Helper()
+
+	d := NewDecoder(bytes.NewReader(nil))
+	value, err := d.mapKeyNodeToValue(key)
+	if err != nil || !codecutils.HashableKey(value) {
+		return false
+	}
+	gotKind, gotName, gotNamed := codecutils.KeyIDOf(value)
+	if !assert.Truef(t, gotNamed, "%s: key %q has no name as the value %#v", src, key.String(), value) {
+		return true
+	}
+	assert.Equalf(t, kind, gotKind, "%s: key %q as the value %#v", src, key.String(), value)
+	if f, isFloat := value.(float64); isFloat && kind == token.KeyFloat && name != gotName {
+		// The key keeps every digit it wrote, and the float64 rounds them.
+		assert.Equalf(t, f, roundedFloatKey(name), "%s: key %q as the value %#v", src, key.String(), value)
+
+		return true
+	}
+	assert.Equalf(t, name, gotName, "%s: key %q as the value %#v", src, key.String(), value)
+
+	return true
+}
+
+// roundedFloatKey returns the float64 a float key's name rounds to: an infinity or zero past the float64 range.
+func roundedFloatKey(name string) float64 {
+	switch name {
+	case ".inf":
+		return math.Inf(1)
+	case "-.inf":
+		return math.Inf(-1)
+	case ".nan":
+		return math.NaN()
+	}
+	f, _ := strconv.ParseFloat(name, 64) // ErrRange still returns the infinity or the zero
+
+	return f
 }

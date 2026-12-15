@@ -202,6 +202,8 @@ type typedBuilder struct {
 	// stringKeys passes codec.UseStringKeys to values, and ordered codec.UseOrderedMap.
 	stringKeys bool
 	ordered    bool
+	// allowRepeats passes codec.AllowDuplicateMapKey to values.
+	allowRepeats bool
 	// budget bounds the values decoded again for an alias over the whole
 	// stream, and built counts them. See limits.Values.
 	budget int
@@ -313,6 +315,7 @@ func (b *typedBuilder) Enter(node ast.Node, at parser.Cursor) error {
 		b.anyInto = dst
 		b.values = &valueBuilder{
 			share: b.share, budget: b.budget, stringKeys: b.stringKeys, ordered: b.ordered, text: b.text,
+			allowRepeats: b.allowRepeats,
 		}
 		b.values.strs.ShareWith(b.strs)
 

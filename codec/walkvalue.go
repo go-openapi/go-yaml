@@ -66,6 +66,8 @@ type valueBuilder struct {
 	stringKeys bool
 	// ordered builds every mapping as a MapSlice. See codec.UseOrderedMap.
 	ordered bool
+	// allowRepeats keeps the last of two float keys that decode to one float64. See codec.AllowDuplicateMapKey.
+	allowRepeats bool
 	// built counts the values copied for an alias, and budget bounds them. A
 	// chain of aliases multiplies the copies, and a document written to exhaust
 	// memory abuses exactly that.
@@ -132,6 +134,11 @@ type buildFrame struct {
 	// cannot match by value: a time.Time, a *big.Int, a *big.Float. An own key
 	// equal to it in YAML then replaces that entry.
 	broughtByValue bool
+	// floatKeys holds, for each float64 an own key decoded to, the name of that key. Two YAML keys may decode to
+	// one float64: "1.0" and "1.00000000000000000001". The parse records no repeat for them, so the mapping checks.
+	// keyTk holds the token of the key being written, for the error.
+	floatKeys codecutils.FloatNames
+	keyTk     *token.Token
 	// keyErr holds the error for a key that this destination cannot hold, kept
 	// until the mapping closes. The parser attaches a mapping's repeated keys to
 	// it as it closes. Returning the unusable key at once would hide a repeat:
@@ -274,6 +281,10 @@ func (b *valueBuilder) Leave(node ast.Node, _ parser.Closing) error {
 			return b.fail(err)
 		}
 		if frame.keyErr != nil {
+			if errors.Is(frame.keyErr, yamlerrors.ErrDuplicateKey) {
+				b.stack = append(b.stack, frame) // stands as decoded, like a repeat the parse records
+			}
+
 			return b.fail(frame.keyErr)
 		}
 		b.source = 1 + frame.entries
@@ -703,6 +714,7 @@ func (b *valueBuilder) deliverToMapping(top *buildFrame, v any, node ast.Node, k
 			return
 		}
 		name = b.strs.Clone(name)
+		top.keyTk = node.GetToken()
 		if b.stringKeys {
 			// UseStringKeys keys the entry by its name, as mapKeyNodeToValue does on the tree.
 			top.keyed(name, name)
@@ -721,8 +733,22 @@ func (b *valueBuilder) deliverToMapping(top *buildFrame, v any, node ast.Node, k
 
 		return
 	}
+	if err := b.sameFloat(top); err != nil && top.keyErr == nil {
+		top.keyErr = err
+	}
 	top.put(v)
 	top.key, top.hasKey = "", false
+}
+
+// sameFloat returns an error when the key of the entry being written decodes to the float64 of an earlier key of
+// the mapping, under another name. The second value would otherwise replace the first with no error. A
+// map[float64]T destination refuses the pair in validateDuplicateKey.
+func (b *valueBuilder) sameFloat(top *buildFrame) error {
+	if top.keyIsString || b.allowRepeats || !top.floatKeys.Collides(top.keyValue, top.key) {
+		return nil
+	}
+
+	return yamlerrors.NewDuplicateKey(fmt.Sprintf(`duplicate key "%v"`, top.keyValue), top.keyTk)
 }
 
 // keyed records the key of the entry being written, and whether it is a
@@ -1143,7 +1169,7 @@ func (b *valueBuilder) taggedWalkValue(n *ast.TagNode, value any) (any, error) {
 
 		return t, nil
 	case token.OrderedMapTag:
-		return orderedMapOfWalked(value, n)
+		return orderedMapOfWalked(value, n, b.allowRepeats)
 	default:
 		// A tag naming a kind (!!seq, !!map, !!set, !!merge) takes the node
 		// as it stands.
@@ -1195,7 +1221,7 @@ func oneEntryOf(value any) (MapItem, bool) {
 // The key keeps its resolved value, as it does on the tree: a mapping widens
 // to map[any]any on the first key that is not a string, so "!!omap [{1: a}]"
 // reads uint64(1) here as well and "!!omap [:]" reads nil.
-func orderedMapOfWalked(value any, n *ast.TagNode) (any, error) {
+func orderedMapOfWalked(value any, n *ast.TagNode, allowRepeats bool) (any, error) {
 	seq, isSeq := value.([]any)
 	if !isSeq {
 		return nil, astutils.NotAnOrderedMap(n.Value)
@@ -1213,6 +1239,9 @@ func orderedMapOfWalked(value any, n *ast.TagNode) (any, error) {
 	var m orderedBuilder
 	for _, entry := range seq {
 		one, _ := oneEntryOf(entry)
+		if err := m.refuseFloatCollision(one.Key, allowRepeats, n.GetToken()); err != nil {
+			return nil, err
+		}
 		if err := m.set(one.Key, one.Value); err != nil {
 			return nil, err
 		}

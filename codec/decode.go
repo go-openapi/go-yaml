@@ -5,6 +5,7 @@ package codec
 
 import (
 	"bytes"
+	"cmp"
 	"encoding"
 	"encoding/base64"
 	"errors"
@@ -474,6 +475,9 @@ func (d *Decoder) setToMapValue(node ast.Node, m *codecutils.KeyedMap, merged bo
 		if merged && m.Holds(key) {
 			return nil
 		}
+		if !merged && m.FloatErr == nil {
+			m.FloatErr = d.refuseFloatCollision(&m.Floats, key, n.Key)
+		}
 
 		v, err := d.nodeToValue(n.Value)
 		if err != nil {
@@ -526,6 +530,9 @@ func (d *Decoder) setToOrderedMapValue(node ast.Node, m *orderedBuilder, merged 
 		}
 		if merged && m.holds(key) {
 			return nil
+		}
+		if !merged && m.floatErr == nil {
+			m.floatErr = d.refuseFloatCollision(&m.floats, key, n.Key)
 		}
 		value, err := d.nodeToValue(n.Value)
 		if err != nil {
@@ -788,7 +795,7 @@ func (d *Decoder) nodeToValue(node ast.Node) (any, error) {
 
 				return nil, err
 			}
-			return m.value(), repeatErr
+			return m.value(), cmp.Or(repeatErr, m.floatErr)
 		}
 		m := codecutils.NewKeyedMap(len(n.Values))
 		if err := astutils.EachEntryOwnFirst(n, func(value ast.Node, isMerge bool) error {
@@ -805,7 +812,7 @@ func (d *Decoder) nodeToValue(node ast.Node) (any, error) {
 
 			return nil, err
 		}
-		return m.Value(), repeatErr
+		return m.Value(), cmp.Or(repeatErr, m.FloatErr)
 	case *ast.SequenceNode:
 		v := make([]any, 0, len(n.Values))
 		for _, value := range n.Values {
@@ -2075,6 +2082,9 @@ func (d *Decoder) orderedMapOf(seq *ast.SequenceNode, entries []ast.Node) (MapSl
 			return MapSliceSeq{}, astutils.NotAnOrderedMap(seq)
 		}
 		for _, item := range one.items {
+			if err := m.refuseFloatCollision(item.Key, d.allowDuplicateMapKey, entry.GetToken()); err != nil {
+				return MapSliceSeq{}, err
+			}
 			if err := m.set(item.Key, item.Value); err != nil {
 				return MapSliceSeq{}, err
 			}
@@ -3065,6 +3075,22 @@ func (d *Decoder) admitRepeatedMapKey(
 	return false, nil
 }
 
+// refuseFloatCollision returns an error for an own key of an any or a MapSlice that decodes to the float64 of an earlier key
+// written under another name, such as "1.0" and "1.00000000000000000001". The parse records no repeat for them.
+// The caller keeps writing the mapping and returns the error once it is complete, as for a repeat the parse records.
+// Under AllowDuplicateMapKey the last value wins.
+func (d *Decoder) refuseFloatCollision(names *codecutils.FloatNames, key any, keyNode ast.Node) error {
+	if d.allowDuplicateMapKey || d.useStringKeys {
+		return nil
+	}
+	name, _, named := ast.ComparedKeyName(keyNode, nil)
+	if !named || !names.Collides(key, name) {
+		return nil
+	}
+
+	return yamlerrors.NewDuplicateKey(fmt.Sprintf(`duplicate key "%v"`, key), keyNode.GetToken())
+}
+
 // validateDuplicateKey rejects two entries that land on one key of the Go
 // destination. The parse does not see them: "1: a" and "\"1\": b" are two YAML
 // keys and one key of a map[string]T, and "1: a" and "1.0: b" are two YAML keys
@@ -3136,7 +3162,7 @@ func (d *Decoder) decodeMapSlice(dst *MapSlice, src ast.Node) error {
 	}
 	*dst = m.value()
 
-	return nil
+	return m.floatErr
 }
 
 // decodeOrderedMapSeq reads a mapping or an "!!omap" into dst.

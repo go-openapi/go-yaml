@@ -16,6 +16,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/go-openapi/go-yaml/ast"
 	"github.com/go-openapi/go-yaml/codec"
 	yamlerrors "github.com/go-openapi/go-yaml/errors"
 	"github.com/go-openapi/go-yaml/internal/corpus"
@@ -837,7 +838,8 @@ func toJSONReadsTheTagsItKnowsCases() iter.Seq[toJSONReadsTheTagsItKnowsCase] {
 // 0 -- "1e2147483647" read as zero on the walk and the tree. And a number
 // inside big.Float's range stalled every reader when written as a key: naming
 // it wrote it as decimal, in time that grew about with the square of the
-// exponent, so "1e10000000: a" took over a minute to parse.
+// exponent, so "1e10000000: a" took over a minute to parse. A key is now named
+// by its digits, from the text, and "1e10000000" stays apart from ".inf".
 func TestAFloatPastTheExponentBoundIsAnInfinityOrZero(t *testing.T) {
 	inf := math.Inf(1)
 
@@ -869,19 +871,30 @@ func TestAFloatPastTheExponentBoundIsAnInfinityOrZero(t *testing.T) {
 		assert.IsType(t, (*big.Float)(nil), asMap["a"], "the walk")
 	})
 
-	t.Run("as a key it is the key .inf is", func(t *testing.T) {
+	t.Run("as a key it keeps its digits and decodes to an infinity or zero", func(t *testing.T) {
 		var named map[string]string
 		require.NoError(t, codec.Unmarshal([]byte("1e10000000: a\n"), &named))
-		assert.Equal(t, map[string]string{".inf": "a"}, named)
+		assert.Equal(t, map[string]string{"1e+10000000": "a"}, named)
 
 		var keyed map[float64]string
 		require.NoError(t, codec.Unmarshal([]byte("1e10000000: a\n"), &keyed))
 		assert.Equal(t, map[float64]string{inf: "a"}, keyed)
 
 		for _, src := range []string{"1e10000000: a\n.inf: b\n", "1e2000: a\n1e3000: b\n", "1e-2000: a\n0.0: b\n"} {
-			var got any
-			err := codec.Unmarshal([]byte(src), &got)
-			assert.ErrorIsf(t, err, yamlerrors.ErrDuplicateKey, "%q", src)
+			file, err := parser.ParseBytes([]byte(src))
+			require.NoErrorf(t, err, "%q", src)
+			assert.Emptyf(t, file.Docs[0].Body.(*ast.MappingNode).Duplicates, "two keys to YAML: %q", src)
+
+			var names map[string]string
+			require.NoErrorf(t, codec.Unmarshal([]byte(src), &names), "%q", src)
+			assert.Lenf(t, names, 2, "%q", src)
+
+			// One float64 to Go.
+			var walked any
+			assert.ErrorIsf(t, codec.Unmarshal([]byte(src), &walked), yamlerrors.ErrDuplicateKey, "the walk: %q", src)
+			var tree codec.MapSlice
+			assert.ErrorIsf(t, codec.Unmarshal([]byte(src), &tree, codec.UseOrderedMap(), treeOnly()),
+				yamlerrors.ErrDuplicateKey, "the tree: %q", src)
 		}
 	})
 }
