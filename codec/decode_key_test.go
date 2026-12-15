@@ -1267,3 +1267,111 @@ func TestFixedAMergedFloatKeyIsNotOverriddenUnderAnotherName(t *testing.T) {
 		}
 	}
 }
+
+// TestFixedAMergedKeyIsNotFoldedIntoATypedKey pins defect 244: a "<<" into a typed map or a struct compared Go
+// keys, so a merged key that the destination folds onto an own key of another identity was dropped with no error.
+//
+// 1 and "1" are two YAML keys and one key of a map[string]T, one field of a struct. 1 and 1.0 are one key of a
+// map[float64]T. The decoder refuses such a pair between two own keys, and now between a merged key and the key
+// written before it. A merged key of the same identity is still the override a merge allows.
+func TestFixedAMergedKeyIsNotFoldedIntoATypedKey(t *testing.T) {
+	t.Parallel()
+
+	type field struct {
+		One string `yaml:"1"`
+	}
+	type unknown struct {
+		Z string `yaml:"z"`
+	}
+	const header = "%YAML 1.1\n---\n"
+	routes := []struct {
+		name string
+		opts []codec.DecodeOption
+	}{
+		{"the walk", nil},
+		{"the tree", []codec.DecodeOption{treeOnly()}},
+	}
+	byName := func(at string) string { return `two keys name the entry "1", first defined at ` + at }
+
+	for _, tc := range []struct {
+		src      string
+		byName   string // map[string]T and a struct
+		byFloat  string // map[float64]T
+		ownValue bool   // the mapping writes "own" under the key, which AllowDuplicateMapKey keeps
+	}{
+		{"a: &m {1: merged}\nb: {<<: *m, \"1\": own}\n", byName("[4:13]"), `duplicate key "1"`, true},
+		{"a: &m {\"1\": merged}\nb: {1: own, <<: *m}\n", byName("[4:5]"), `duplicate key "1"`, true},
+		{"a: &m {1: x}\nc: &n {\"1\": z}\nb: {<<: [*m, *n]}\n", byName("[3:8]"), `duplicate key "1"`, false},
+		{"b: {<<: {1: merged}, \"1\": own}\n", byName("[3:22]"), `duplicate key "1"`, true},
+		{
+			"a: &m {1.0: merged}\nb: {<<: *m, 1.00000000000000000001: own}\n", "",
+			`keys "1.0" and "1.00000000000000000001" decode to one float64`, true,
+		},
+		{"a: &m {1: merged}\nb: {<<: *m, 1.0: own}\n", "", `duplicate key "1"`, true},
+	} {
+		for _, route := range routes {
+			check := func(dst any, want string) {
+				t.Helper()
+				err := codec.Unmarshal([]byte(header+tc.src), dst, route.opts...)
+				if want == "" {
+					require.NoErrorf(t, err, "%s into %T: %q", route.name, dst, tc.src)
+
+					return
+				}
+				require.ErrorIsf(t, err, yamlerrors.ErrDuplicateKey, "%s into %T: %q", route.name, dst, tc.src)
+				assert.Containsf(t, err.Error(), want, "%s into %T: %q", route.name, dst, tc.src)
+			}
+			check(&map[string]map[string]string{}, tc.byName)
+			check(&map[string]field{}, tc.byName)
+			check(&map[string]map[float64]string{}, tc.byFloat)
+
+			if !tc.ownValue {
+				continue
+			}
+			allow := append(slices.Clone(route.opts), codec.AllowDuplicateMapKey())
+			var floats map[string]map[float64]string
+			require.NoErrorf(t, codec.Unmarshal([]byte(header+tc.src), &floats, allow...), "%s: %q", route.name, tc.src)
+			assert.Equalf(t, map[float64]string{1: "own"}, floats["b"], "%s: %q", route.name, tc.src)
+			if tc.byName != "" {
+				var structs map[string]field
+				require.NoErrorf(t, codec.Unmarshal([]byte(header+tc.src), &structs, allow...), "%s: %q", route.name, tc.src)
+				assert.Equalf(t, "own", structs["b"].One, "%s: %q", route.name, tc.src)
+			}
+		}
+	}
+
+	for _, src := range []string{
+		// One identity: the own key overrides the merged one, as a merge does.
+		"a: &m {1: merged}\nb: {<<: *m, 1: own}\n",
+		"a: &m {\"1\": merged}\nb: {<<: *m, \"1\": own}\n",
+		"a: &m {1: merged, z: q}\nb: {<<: *m, 1: own, z: r}\n",
+	} {
+		for _, route := range routes {
+			var strs map[string]map[string]string
+			require.NoErrorf(t, codec.Unmarshal([]byte(header+src), &strs, route.opts...), "%s: %q", route.name, src)
+			assert.Equalf(t, "own", strs["b"]["1"], "%s: %q", route.name, src)
+			var structs map[string]field
+			require.NoErrorf(t, codec.Unmarshal([]byte(header+src), &structs, route.opts...), "%s: %q", route.name, src)
+			assert.Equalf(t, "own", structs["b"].One, "%s: %q", route.name, src)
+		}
+	}
+
+	// A mapping under a field the struct does not hold sits between the own key and the "<<".
+	for _, route := range routes {
+		src := header + "b: {1: own, zz: {q: 1}, <<: {\"1\": merged}}\n"
+		var structs map[string]field
+		err := codec.Unmarshal([]byte(src), &structs, route.opts...)
+		require.ErrorIsf(t, err, yamlerrors.ErrDuplicateKey, "%s", route.name)
+		assert.Containsf(t, err.Error(), `two keys name the entry "1", first defined at [3:5]`, "%s", route.name)
+	}
+
+	// A struct with no field named "1" drops both keys, and an any holds both: neither loses a value.
+	for _, route := range routes {
+		src := header + "a: &m {1: merged}\nb: {<<: *m, \"1\": own}\n"
+		var structs map[string]unknown
+		require.NoErrorf(t, codec.Unmarshal([]byte(src), &structs, route.opts...), "%s", route.name)
+		var anys map[string]map[any]string
+		require.NoErrorf(t, codec.Unmarshal([]byte(src), &anys, route.opts...), "%s", route.name)
+		assert.Equalf(t, map[any]string{uint64(1): "merged", "1": "own"}, anys["b"], "%s", route.name)
+	}
+}
