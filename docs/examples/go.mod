@@ -7,7 +7,7 @@ go 1.26.0
 
 replace github.com/go-openapi/go-yaml => ../..
 
-require github.com/go-openapi/go-yaml v0.0.6
+require github.com/go-openapi/go-yaml v0.0.7
 
 require (
 	github.com/go-openapi/core/json v0.0.3 // indirect
