@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/go-openapi/go-yaml/token"
 )
@@ -2158,6 +2159,24 @@ func (r *Renderer) blockStep(n Node) string {
 	return strings.Repeat(" ", r.indent)
 }
 
+// indentLinesAfterFirst indents every line of text but the first to the column
+// lead ends at. The first line goes out after lead, which the copy has written.
+//
+// An inserted entry is rendered at depth 0, so a collection under it starts its
+// second line at column 0: "- a: 1" over "b: 2" put in after "  - " came out as
+// "  - a: 1" over "b: 2", and b read back as a key of the root.
+//
+// The lines after the first take spaces only: lead holds a "-" in a sequence,
+// and may hold a tab after it, which YAML does not take as indentation.
+func indentLinesAfterFirst(text, lead string) string {
+	first, rest, multiLine := strings.Cut(text, "\n")
+	if !multiLine || lead == "" {
+		return text
+	}
+
+	return first + "\n" + indentBlockWith(rest, strings.Repeat(" ", utf8.RuneCountInString(lead)))
+}
+
 // indentBlockWith puts indent in front of every line of text that holds
 // anything. It takes the indentation as text and not as a count, since the
 // document may be written with tabs or with a width of its own.
@@ -2279,7 +2298,7 @@ func (r *Renderer) writeEntry(vw *verbatimWriter, entry Node, coll collection, i
 		brk := vw.breakNear(next.from)
 		vw.settleGap(lineStartIn(vw.src, next.from))
 		vw.upTo(next.from)
-		vw.raw(withBreak(text, brk))
+		vw.raw(withBreak(indentLinesAfterFirst(text, indent), brk))
 		vw.raw(brk + indent)
 		vw.wroteWhole(entry, text)
 
@@ -2314,7 +2333,7 @@ func (r *Renderer) writeEntry(vw *verbatimWriter, entry Node, coll collection, i
 		lead = asIndent(lead)
 	}
 	vw.raw(lead)
-	vw.raw(withBreak(text, brk))
+	vw.raw(withBreak(indentLinesAfterFirst(text, lead), brk))
 	vw.wroteWhole(entry, text)
 	if vw.cursor < len(vw.src) || endsOnABreak(vw.src) {
 		// A document that ends without a line break keeps ending without one: the entry takes the last line, and

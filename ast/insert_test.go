@@ -275,6 +275,72 @@ func TestVerbatimBracesAPairThatGainsAnEntry(t *testing.T) {
 	}
 }
 
+// TestVerbatimIndentsAnInsertedCollection inserts a collection written on several lines, byte for byte.
+//
+// An inserted entry is rendered at depth 0 and placed after the indentation the copy has written. Only its first
+// line went in at that column: "- a: 1" over "b: 2" put into "msgs:" over "  - a: 1" came out as "  - a: 9" over
+// "b: x", and b read back as a key of the root.
+func TestVerbatimIndentsAnInsertedCollection(t *testing.T) {
+	t.Parallel()
+
+	pair := func() ast.Node { return ast.Map(ast.Entry("x", ast.Text("one")), ast.Entry("z", ast.Text("two"))) }
+	list := func() ast.Node { return ast.Seq(ast.Text("one"), ast.Text("two")) }
+
+	for _, tc := range []struct {
+		name   string
+		src    string
+		nested bool
+		at     int
+		value  func() ast.Node
+		want   string
+	}{
+		{
+			"a mapping into an indented sequence, at the front", "msgs:\n  - a: 1\n    b: 2\n", true, 0, pair,
+			"msgs:\n  - x: one\n    z: two\n  - a: 1\n    b: 2\n",
+		},
+		{
+			"a mapping into an indented sequence, after the last", "msgs:\n  - a: 1\n    b: 2\n", true, 1, pair,
+			"msgs:\n  - a: 1\n    b: 2\n  - x: one\n    z: two\n",
+		},
+		{
+			"a mapping into a flush sequence, in between", "msgs:\n- a\n- b\n", true, 1, pair,
+			"msgs:\n- a\n- x: one\n  z: two\n- b\n",
+		},
+		{"a mapping into a sequence at the root", "- a: 1\n", false, 1, pair, "- a: 1\n- x: one\n  z: two\n"},
+		{"a sequence into a sequence", "- a\n", false, 1, list, "- a\n- - one\n  - two\n"},
+
+		{"a mapping under a key, at the front", "top:\n  a: 1\n", true, 0, pair, "top:\n  k:\n    x: one\n    z: two\n  a: 1\n"},
+		{"a mapping under a key, after the last", "top:\n  a: 1\n", true, 1, pair, "top:\n  a: 1\n  k:\n    x: one\n    z: two\n"},
+		{"a sequence under a key, after the last", "top:\n  a: 1\n", true, 1, list, "top:\n  a: 1\n  k:\n  - one\n  - two\n"},
+		{"four-space indentation", "root:\n    a: 1\n", true, 1, pair, "root:\n    a: 1\n    k:\n      x: one\n      z: two\n"},
+		{"carriage returns", "top:\r\n  a: 1\r\n  b: 2\r\n", true, 1, pair, "top:\r\n  a: 1\r\n  k:\r\n    x: one\r\n    z: two\r\n  b: 2\r\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			file, err := parser.ParseBytes([]byte(tc.src), parser.WithComments())
+			require.NoError(t, err)
+
+			body := file.Docs[0].Body
+			if tc.nested {
+				body = onlyValueOf(t, body)
+			}
+			switch c := body.(type) {
+			case *ast.MappingNode:
+				c.Values = append(c.Values[:tc.at], append([]*ast.MappingValueNode{ast.Entry("k", tc.value())}, c.Values[tc.at:]...)...)
+			case *ast.SequenceNode:
+				require.NoError(t, c.Insert(tc.at, tc.value()))
+			default:
+				t.Fatalf("%T is not a collection", body)
+			}
+
+			var out bytes.Buffer
+			require.NoError(t, ast.NewRenderer(ast.WithSource([]byte(tc.src))).VerbatimFile(&out, file))
+			require.Equal(t, tc.want, out.String())
+		})
+	}
+}
+
 // insertInto puts an entry into a collection at index at.
 func insertInto(t *testing.T, body ast.Node, at int) {
 	t.Helper()
@@ -348,6 +414,324 @@ func TestInsertingIntoTheCorpus(t *testing.T) {
 			require.Emptyf(t, failed, "insertions failed: %v", failed)
 		})
 	}
+}
+
+// TestInsertingACollectionIntoTheCorpus puts a collection written on several lines into every document the corpus
+// holds: a mapping entry holding a mapping into the first block mapping, and a mapping into the first block
+// sequence, each at the front, in the middle and at the back.
+//
+// Each document must still parse, hold the values put in, and decode to the source's value once they are taken out
+// again. The same document with a one-line entry put in the same place is the control: a document the one-line
+// insert fails is held out, and counted in heldOutCollectionInserts. A collection must go in wherever a line does.
+func TestInsertingACollectionIntoTheCorpus(t *testing.T) {
+	t.Parallel()
+
+	for _, into := range []string{"mapping", "sequence"} {
+		for _, where := range []string{"front", "middle", "back"} {
+			t.Run("into a "+into+" at the "+where, func(t *testing.T) {
+				t.Parallel()
+
+				var tried, heldOut int
+				failed := map[insertionFault]int{}
+				for _, src := range renderSources(t) {
+					control, measured := insertCollectionInto(t, src.text, into, where, false)
+					if !measured {
+						continue
+					}
+					tried++
+					if control != insertedFine {
+						heldOut++
+
+						continue
+					}
+					if fault, _ := insertCollectionInto(t, src.text, into, where, true); fault != insertedFine {
+						failed[fault]++
+						if failed[fault] <= 3 {
+							t.Logf("%s: %s", fault, src.name)
+						}
+					}
+				}
+
+				t.Logf("into a %s at the %s: %d documents measured, %d held out, %v", into, where, tried, heldOut, failed)
+				require.GreaterOrEqualf(t, tried, collectionInsertableDocuments[into],
+					"%d documents reach the insertion where %d did: the harness or the parser lost ground",
+					tried, collectionInsertableDocuments[into])
+				require.Emptyf(t, failed, "insertions failed: %v", failed)
+				require.Equalf(t, heldOutCollectionInserts[into+" "+where], heldOut,
+					"the one-line insert fails another number of documents: update heldOutCollectionInserts")
+			})
+		}
+	}
+}
+
+// heldOutCollectionInserts is how many documents the one-line control fails, by place. Inserting into a mapping fails
+// none. Inserting into a sequence fails where an element is written on the line below its "-" ("-" over " - 42": the
+// entry copies the value's indentation and not the "-"), where an element is empty ("-" alone, "- # c"), where a tab
+// follows the "-" (copied in front of a mapping, which YAML rejects), and where the "-" follows another indicator
+// (": - b"). A fix lowers these counts.
+var heldOutCollectionInserts = map[string]int{
+	"mapping front": 0, "mapping middle": 0, "mapping back": 0,
+	"sequence front": 415, "sequence middle": 441, "sequence back": 150,
+}
+
+// collectionInsertableDocuments is how many corpus documents hold a block mapping, and a block sequence, that
+// TestInsertingACollectionIntoTheCorpus inserts into. The counts may not fall, as for insertableDocuments.
+var collectionInsertableDocuments = map[string]int{"mapping": 2494, "sequence": 933}
+
+// insertedCollections is what the collections insertCollectionInto puts in decode to, keyed by where they go. Both
+// controls decode to insertedLine.
+var insertedCollections = map[string]string{
+	"mapping":  corpusMarker + ":\n  a: one\n  b: [two, three]\n",
+	"sequence": corpusMarker + ": one\n" + corpusMarker + "-b: [two, three]\n",
+}
+
+const insertedLine = corpusMarker + ": one\n"
+
+// insertCollectionInto puts a collection into the first block mapping or block sequence of src, at where, and returns
+// the first check the rendering fails. It returns false for a document with nothing to insert into.
+//
+// With multiLine false it puts in the control, one line: "x-mark-9: one".
+func insertCollectionInto(t *testing.T, src, into, where string, multiLine bool) (insertionFault, bool) {
+	t.Helper()
+
+	file, err := parser.ParseBytes([]byte(src), parser.WithComments())
+	if err != nil || len(file.Docs) == 0 {
+		return insertedFine, false
+	}
+	doc := file.Docs[0].Body
+
+	var (
+		size   int
+		insert func(at int)
+	)
+	switch into {
+	case "mapping":
+		mapping := firstPlainMapping(doc, src)
+		if mapping == nil {
+			return insertedFine, false
+		}
+		if isOrderedMapEntry(doc, mapping) {
+			// An entry of an "!!omap" or a "!!pairs" holds one pair, and the decoder rejects a second one.
+			return insertedFine, false
+		}
+		size = len(mapping.Values)
+		insert = func(at int) {
+			entry := ast.Entry(corpusMarker, ast.Text("one"))
+			if multiLine {
+				entry = ast.Entry(corpusMarker, ast.Map(
+					ast.Entry("a", ast.Text("one")),
+					ast.Entry("b", ast.Seq(ast.Text("two"), ast.Text("three"))),
+				))
+			}
+			mapping.Values = append(mapping.Values[:at], append([]*ast.MappingValueNode{entry}, mapping.Values[at:]...)...)
+		}
+	default:
+		seq := firstPlainSequence(doc, src)
+		if seq == nil || isOrderedMap(doc, seq) {
+			return insertedFine, false
+		}
+		size = len(seq.Values)
+		insert = func(at int) {
+			value := ast.Map(ast.Entry(corpusMarker, ast.Text("one")))
+			if multiLine {
+				value.Values = append(value.Values, ast.Entry(corpusMarker+"-b", ast.Seq(ast.Text("two"), ast.Text("three"))))
+			}
+			require.NoError(t, seq.Insert(at, value))
+		}
+	}
+
+	switch where {
+	case "middle":
+		insert(size / 2)
+	case "back":
+		insert(size)
+	default:
+		insert(0)
+	}
+
+	var out bytes.Buffer
+	require.NoError(t, ast.NewRenderer(ast.WithSource([]byte(src))).VerbatimFile(&out, file))
+	rendered := out.Bytes()
+
+	var want, got, inserted any
+	expected := insertedLine
+	if multiLine {
+		expected = insertedCollections[into]
+	}
+	require.NoError(t, codec.Unmarshal([]byte(expected), &inserted))
+	if err := codec.Unmarshal([]byte(src), &want); err != nil {
+		return insertedFine, false
+	}
+
+	switch {
+	case parsesNot(string(rendered)):
+		return insertionUnreadable, true
+	case codec.Unmarshal(rendered, &got) != nil:
+		return insertionUnreadable, true
+	case fmt.Sprintf("%#v", markersIn(got)) != fmt.Sprintf("%#v", markersIn(inserted)):
+		return insertionLost, true
+	case fmt.Sprintf("%#v", withoutInserted(got)) != fmt.Sprintf("%#v", withoutInserted(want)):
+		return insertionChanged, true
+	default:
+		return insertedFine, true
+	}
+}
+
+// firstPlainSequence is the first block sequence of a document whose first "-" opens a line of its own.
+func firstPlainSequence(n ast.Node, src string) *ast.SequenceNode {
+	var found *ast.SequenceNode
+	walkEveryNode(n, func(n ast.Node) {
+		if found != nil {
+			return
+		}
+		seq, isSeq := n.(*ast.SequenceNode)
+		if !isSeq || seq.IsFlowStyle || len(seq.Values) == 0 || seq.Start == nil {
+			return
+		}
+		if int(seq.Start.Position.Column) != len(indentBefore(src, seq.Start.Position.Offset()))+1 {
+			return
+		}
+		found = seq
+	})
+
+	return found
+}
+
+// isOrderedMap reports whether seq is an "!!omap" or a "!!pairs" under doc, whose entries hold one pair each.
+func isOrderedMap(doc ast.Node, seq *ast.SequenceNode) bool {
+	var found bool
+	ast.EachNode(doc, func(n ast.Node) {
+		tag, isTag := n.(*ast.TagNode)
+		if found || !isTag || (!strings.HasSuffix(tag.URI, ":omap") && !strings.HasSuffix(tag.URI, ":pairs")) {
+			return
+		}
+		found = ast.Unwrap(tag.Value) == ast.Node(seq)
+	})
+
+	return found
+}
+
+// isMarker reports whether k is a key insertCollectionInto puts in.
+func isMarker(k any) bool {
+	s, isString := k.(string)
+
+	return isString && strings.HasPrefix(s, corpusMarker)
+}
+
+// markersIn collects the entries under a marker key, wherever they stand in v.
+func markersIn(v any) map[string]any {
+	found := map[string]any{}
+	var walk func(v any)
+	walk = func(v any) {
+		if list, isList := v.([]any); isList {
+			for _, e := range list {
+				walk(e)
+			}
+
+			return
+		}
+		for k, e := range entriesOf(v) {
+			if isMarker(k) {
+				found[k.(string)] = e
+
+				continue
+			}
+			walk(e)
+		}
+	}
+	walk(v)
+
+	return found
+}
+
+// entriesOf iterates over the entries of v where it is a decoded mapping, and over nothing where it is not.
+func entriesOf(v any) iter.Seq2[any, any] {
+	return func(yield func(any, any) bool) {
+		switch x := v.(type) {
+		case map[string]any:
+			for k, e := range x {
+				if !yield(k, e) {
+					return
+				}
+			}
+		case map[any]any:
+			for k, e := range x {
+				if !yield(k, e) {
+					return
+				}
+			}
+		case codec.MapSliceSeq:
+			x.All()(yield)
+		case codec.MapSlice:
+			x.All()(yield)
+		}
+	}
+}
+
+// withoutInserted returns v with the marker entries taken out, and an element of a sequence that held nothing else
+// taken out with them. An ordered map is written as the list of its pairs, as withoutMarkerKey writes it.
+func withoutInserted(v any) any {
+	pairs := func(all iter.Seq2[any, any]) []any {
+		var out []any
+		for k, e := range all {
+			if !isMarker(k) {
+				out = append(out, []any{k, withoutInserted(e)})
+			}
+		}
+
+		return out
+	}
+
+	switch x := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, e := range x {
+			if !isMarker(k) {
+				out[k] = withoutInserted(e)
+			}
+		}
+
+		return out
+	case map[any]any:
+		out := make(map[any]any, len(x))
+		for k, e := range x {
+			if !isMarker(k) {
+				out[k] = withoutInserted(e)
+			}
+		}
+
+		return out
+	case codec.MapSliceSeq:
+		return pairs(x.All())
+	case codec.MapSlice:
+		return pairs(x.All())
+	case []any:
+		out := make([]any, 0, len(x))
+		for _, e := range x {
+			if onlyMarkers(e) {
+				continue
+			}
+			out = append(out, withoutInserted(e))
+		}
+
+		return out
+	default:
+		return v
+	}
+}
+
+// onlyMarkers reports whether v is a mapping whose keys are all marker keys: the element insertCollectionInto puts
+// into a sequence. A marker deeper in v does not count, as it does for an alias of the mapping the marker went into.
+func onlyMarkers(v any) bool {
+	var keys int
+	for k := range entriesOf(v) {
+		if !isMarker(k) {
+			return false
+		}
+		keys++
+	}
+
+	return keys > 0
 }
 
 // insertionFault is the first check an insertion fails.
