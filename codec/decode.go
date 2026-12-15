@@ -472,11 +472,11 @@ func (d *Decoder) setToMapValue(node ast.Node, m *codecutils.KeyedMap, merged bo
 		if err != nil {
 			return err
 		}
+		if m.FloatErr == nil {
+			m.FloatErr = d.refuseFloatCollision(&m.Floats, key, n.Key)
+		}
 		if merged && m.Holds(key) {
 			return nil
-		}
-		if !merged && m.FloatErr == nil {
-			m.FloatErr = d.refuseFloatCollision(&m.Floats, key, n.Key)
 		}
 
 		v, err := d.nodeToValue(n.Value)
@@ -528,11 +528,11 @@ func (d *Decoder) setToOrderedMapValue(node ast.Node, m *orderedBuilder, merged 
 		if err != nil {
 			return err
 		}
+		if m.floatErr == nil {
+			m.floatErr = d.refuseFloatCollision(&m.floats, key, n.Key)
+		}
 		if merged && m.holds(key) {
 			return nil
-		}
-		if !merged && m.floatErr == nil {
-			m.floatErr = d.refuseFloatCollision(&m.floats, key, n.Key)
 		}
 		value, err := d.nodeToValue(n.Value)
 		if err != nil {
@@ -3075,8 +3075,10 @@ func (d *Decoder) admitRepeatedMapKey(
 	return false, nil
 }
 
-// refuseFloatCollision returns an error for an own key of an any or a MapSlice that decodes to the float64 of an earlier key
-// written under another name, such as "1.0" and "1.00000000000000000001". The parse records no repeat for them.
+// refuseFloatCollision returns an error for a key of an any or a MapSlice that decodes to the float64 of an earlier
+// key written under another name, such as "1.0" and "1.00000000000000000001". The parse records no repeat for them.
+// The tree reads a mapping's own keys before the keys a "<<" brings in. A merged key under the name of an own key is
+// the override a merge means; one under another name is a second key on the same float64.
 // The caller keeps writing the mapping and returns the error once it is complete, as for a repeat the parse records.
 // Under AllowDuplicateMapKey the last value wins.
 func (d *Decoder) refuseFloatCollision(names *codecutils.FloatNames, key any, keyNode ast.Node) error {
@@ -3084,11 +3086,14 @@ func (d *Decoder) refuseFloatCollision(names *codecutils.FloatNames, key any, ke
 		return nil
 	}
 	name, _, named := ast.ComparedKeyName(keyNode, nil)
-	if !named || !names.Collides(key, name) {
+	if !named {
 		return nil
 	}
-
-	return yamlerrors.NewDuplicateKey(fmt.Sprintf(`duplicate key "%v"`, key), keyNode.GetToken())
+	held, collides := names.Collision(key, name)
+	if !collides {
+		return nil
+	}
+	return yamlerrors.NewDuplicateKey(codecutils.FloatCollision(held, name), keyNode.GetToken())
 }
 
 // validateDuplicateKey rejects two entries that land on one key of the Go

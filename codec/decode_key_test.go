@@ -1209,3 +1209,61 @@ func TestFixedAFloatKeyIsNamedByEveryDigit(t *testing.T) {
 		}
 	}
 }
+
+// TestFixedAMergedFloatKeyIsNotOverriddenUnderAnotherName holds a key a "<<" brings in apart from an own key that
+// rounds to the same float64.
+//
+// The merge lets an own key override a merged key of the same name. "1.0" and "1.00000000000000000001" are two
+// names, and so two YAML keys, but one float64: a reader keyed by value kept the own key and dropped the merged
+// one with no error. The walk builds the source mapping before the "<<" reads it, so it keeps the names of a
+// mapping whose float keys have more digits than a float64 holds.
+func TestFixedAMergedFloatKeyIsNotOverriddenUnderAnotherName(t *testing.T) {
+	t.Parallel()
+
+	const (
+		header = "%YAML 1.1\n---\n"
+		want   = `keys "1.0" and "1.00000000000000000001" decode to one float64`
+	)
+	routes := []struct {
+		name string
+		opts []codec.DecodeOption
+	}{
+		{"the walk into an any", nil},
+		{"the tree into an any", []codec.DecodeOption{treeOnly()}},
+		{"the walk into a MapSlice", []codec.DecodeOption{codec.UseOrderedMap()}},
+		{"the tree into a MapSlice", []codec.DecodeOption{codec.UseOrderedMap(), treeOnly()}},
+	}
+
+	for _, src := range []string{
+		"a: &m {1.0: merged}\nb: {<<: *m, 1.00000000000000000001: own}\n",
+		"a: &m {1.0: merged}\nb: {1.00000000000000000001: own, <<: *m}\n",
+		"a: &m {1.00000000000000000001: merged}\nb: {<<: *m, 1.0: own}\n",
+		"a: &m {1.0: x}\nc: &n {1.00000000000000000001: z}\nb: {<<: [*m, *n]}\n",
+		"b: {<<: {1.00000000000000000001: merged}, 1.0: own}\n",
+		"a: &m {1.00000000000000000001: deep}\nc: &n {<<: *m, z: 1}\nb: {<<: *n, 1.0: own}\n",
+	} {
+		for _, route := range routes {
+			var got any
+			err := codec.Unmarshal([]byte(header+src), &got, route.opts...)
+			require.ErrorIsf(t, err, yamlerrors.ErrDuplicateKey, "%s: %q", route.name, src)
+			assert.Containsf(t, err.Error(), want, "%s: %q", route.name, src)
+
+			var last any
+			require.NoErrorf(t, codec.Unmarshal([]byte(header+src), &last, append(route.opts, codec.AllowDuplicateMapKey())...),
+				"%s, AllowDuplicateMapKey: %q", route.name, src)
+		}
+	}
+
+	for _, src := range []string{
+		// One name: the own key overrides the merged one, as a merge does.
+		"a: &m {1.00000000000000000001: merged}\nb: {<<: *m, 1.00000000000000000001: own}\n",
+		"a: &m {1.0: merged}\nb: {<<: *m, 1.0: own}\n",
+		// An integer and a float: two Go keys.
+		"a: &m {1: merged}\nb: {<<: *m, 1.0: own}\n",
+	} {
+		for _, route := range routes {
+			var got any
+			assert.NoErrorf(t, codec.Unmarshal([]byte(header+src), &got, route.opts...), "%s: %q", route.name, src)
+		}
+	}
+}
