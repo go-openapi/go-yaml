@@ -2275,7 +2275,7 @@ func (r *Renderer) writeEntry(vw *verbatimWriter, entry Node, coll collection, i
 	}
 
 	if coll.flow {
-		r.writeFlowEntry(vw, r.flowing().render(entry).string(), coll, i)
+		r.writeFlowEntry(vw, r.entryOfFlow().render(entry).string(), coll, i)
 
 		return
 	}
