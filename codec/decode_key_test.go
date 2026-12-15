@@ -1210,6 +1210,31 @@ func TestFixedAFloatKeyIsNamedByEveryDigit(t *testing.T) {
 	}
 }
 
+// mergeSpelling writes a document's "<<" as one of the two spellings that merge.
+type mergeSpelling struct{ name, header, merge string }
+
+// mergeSpellings holds a bare "<<" under %YAML 1.1, and "!!merge <<", which merges at any version.
+var mergeSpellings = []mergeSpelling{
+	{"a bare << under YAML 1.1", "%YAML 1.1\n---\n", "<<"},
+	{"!!merge << under YAML 1.2", "", "!!merge <<"},
+}
+
+// of returns src with each "<<" in this spelling.
+func (s mergeSpelling) of(src string) string {
+	return s.header + strings.ReplaceAll(src, "<<", s.merge)
+}
+
+// message returns want as the error message under this spelling. The positions in want hold for the 1.1 spelling;
+// "!!merge <<" moves them, so message drops them for that spelling.
+func (s mergeSpelling) message(want string) string {
+	if s.header != "" {
+		return want
+	}
+	before, _, _ := strings.Cut(want, ", first defined at")
+
+	return before
+}
+
 // TestFixedAMergedFloatKeyIsNotOverriddenUnderAnotherName holds a key a "<<" brings in apart from an own key that
 // rounds to the same float64.
 //
@@ -1220,9 +1245,20 @@ func TestFixedAFloatKeyIsNamedByEveryDigit(t *testing.T) {
 func TestFixedAMergedFloatKeyIsNotOverriddenUnderAnotherName(t *testing.T) {
 	t.Parallel()
 
+	for _, spelling := range mergeSpellings {
+		t.Run(spelling.name, func(t *testing.T) {
+			t.Parallel()
+			checkAMergedFloatKeyIsNotOverriddenUnderAnotherName(t, spelling)
+		})
+	}
+}
+
+// checkAMergedFloatKeyIsNotOverriddenUnderAnotherName runs TestFixedAMergedFloatKeyIsNotOverriddenUnderAnotherName with each "<<" written in spelling.
+func checkAMergedFloatKeyIsNotOverriddenUnderAnotherName(t *testing.T, spelling mergeSpelling) {
+	t.Helper()
+
 	const (
-		header = "%YAML 1.1\n---\n"
-		want   = `keys "1.0" and "1.00000000000000000001" decode to one float64`
+		want = `keys "1.0" and "1.00000000000000000001" decode to one float64`
 	)
 	routes := []struct {
 		name string
@@ -1244,12 +1280,12 @@ func TestFixedAMergedFloatKeyIsNotOverriddenUnderAnotherName(t *testing.T) {
 	} {
 		for _, route := range routes {
 			var got any
-			err := codec.Unmarshal([]byte(header+src), &got, route.opts...)
+			err := codec.Unmarshal([]byte(spelling.of(src)), &got, route.opts...)
 			require.ErrorIsf(t, err, yamlerrors.ErrDuplicateKey, "%s: %q", route.name, src)
-			assert.Containsf(t, err.Error(), want, "%s: %q", route.name, src)
+			assert.Containsf(t, err.Error(), spelling.message(want), "%s: %q", route.name, src)
 
 			var last any
-			require.NoErrorf(t, codec.Unmarshal([]byte(header+src), &last, append(route.opts, codec.AllowDuplicateMapKey())...),
+			require.NoErrorf(t, codec.Unmarshal([]byte(spelling.of(src)), &last, append(route.opts, codec.AllowDuplicateMapKey())...),
 				"%s, AllowDuplicateMapKey: %q", route.name, src)
 		}
 	}
@@ -1263,7 +1299,7 @@ func TestFixedAMergedFloatKeyIsNotOverriddenUnderAnotherName(t *testing.T) {
 	} {
 		for _, route := range routes {
 			var got any
-			assert.NoErrorf(t, codec.Unmarshal([]byte(header+src), &got, route.opts...), "%s: %q", route.name, src)
+			assert.NoErrorf(t, codec.Unmarshal([]byte(spelling.of(src)), &got, route.opts...), "%s: %q", route.name, src)
 		}
 	}
 }
@@ -1277,13 +1313,24 @@ func TestFixedAMergedFloatKeyIsNotOverriddenUnderAnotherName(t *testing.T) {
 func TestFixedAMergedKeyIsNotFoldedIntoATypedKey(t *testing.T) {
 	t.Parallel()
 
+	for _, spelling := range mergeSpellings {
+		t.Run(spelling.name, func(t *testing.T) {
+			t.Parallel()
+			checkAMergedKeyIsNotFoldedIntoATypedKey(t, spelling)
+		})
+	}
+}
+
+// checkAMergedKeyIsNotFoldedIntoATypedKey runs TestFixedAMergedKeyIsNotFoldedIntoATypedKey with each "<<" written in spelling.
+func checkAMergedKeyIsNotFoldedIntoATypedKey(t *testing.T, spelling mergeSpelling) {
+	t.Helper()
+
 	type field struct {
 		One string `yaml:"1"`
 	}
 	type unknown struct {
 		Z string `yaml:"z"`
 	}
-	const header = "%YAML 1.1\n---\n"
 	routes := []struct {
 		name string
 		opts []codec.DecodeOption
@@ -1312,14 +1359,14 @@ func TestFixedAMergedKeyIsNotFoldedIntoATypedKey(t *testing.T) {
 		for _, route := range routes {
 			check := func(dst any, want string) {
 				t.Helper()
-				err := codec.Unmarshal([]byte(header+tc.src), dst, route.opts...)
+				err := codec.Unmarshal([]byte(spelling.of(tc.src)), dst, route.opts...)
 				if want == "" {
 					require.NoErrorf(t, err, "%s into %T: %q", route.name, dst, tc.src)
 
 					return
 				}
 				require.ErrorIsf(t, err, yamlerrors.ErrDuplicateKey, "%s into %T: %q", route.name, dst, tc.src)
-				assert.Containsf(t, err.Error(), want, "%s into %T: %q", route.name, dst, tc.src)
+				assert.Containsf(t, err.Error(), spelling.message(want), "%s into %T: %q", route.name, dst, tc.src)
 			}
 			check(&map[string]map[string]string{}, tc.byName)
 			check(&map[string]field{}, tc.byName)
@@ -1330,11 +1377,11 @@ func TestFixedAMergedKeyIsNotFoldedIntoATypedKey(t *testing.T) {
 			}
 			allow := append(slices.Clone(route.opts), codec.AllowDuplicateMapKey())
 			var floats map[string]map[float64]string
-			require.NoErrorf(t, codec.Unmarshal([]byte(header+tc.src), &floats, allow...), "%s: %q", route.name, tc.src)
+			require.NoErrorf(t, codec.Unmarshal([]byte(spelling.of(tc.src)), &floats, allow...), "%s: %q", route.name, tc.src)
 			assert.Equalf(t, map[float64]string{1: "own"}, floats["b"], "%s: %q", route.name, tc.src)
 			if tc.byName != "" {
 				var structs map[string]field
-				require.NoErrorf(t, codec.Unmarshal([]byte(header+tc.src), &structs, allow...), "%s: %q", route.name, tc.src)
+				require.NoErrorf(t, codec.Unmarshal([]byte(spelling.of(tc.src)), &structs, allow...), "%s: %q", route.name, tc.src)
 				assert.Equalf(t, "own", structs["b"].One, "%s: %q", route.name, tc.src)
 			}
 		}
@@ -1348,26 +1395,26 @@ func TestFixedAMergedKeyIsNotFoldedIntoATypedKey(t *testing.T) {
 	} {
 		for _, route := range routes {
 			var strs map[string]map[string]string
-			require.NoErrorf(t, codec.Unmarshal([]byte(header+src), &strs, route.opts...), "%s: %q", route.name, src)
+			require.NoErrorf(t, codec.Unmarshal([]byte(spelling.of(src)), &strs, route.opts...), "%s: %q", route.name, src)
 			assert.Equalf(t, "own", strs["b"]["1"], "%s: %q", route.name, src)
 			var structs map[string]field
-			require.NoErrorf(t, codec.Unmarshal([]byte(header+src), &structs, route.opts...), "%s: %q", route.name, src)
+			require.NoErrorf(t, codec.Unmarshal([]byte(spelling.of(src)), &structs, route.opts...), "%s: %q", route.name, src)
 			assert.Equalf(t, "own", structs["b"].One, "%s: %q", route.name, src)
 		}
 	}
 
 	// A mapping under a field the struct does not hold sits between the own key and the "<<".
 	for _, route := range routes {
-		src := header + "b: {1: own, zz: {q: 1}, <<: {\"1\": merged}}\n"
+		src := spelling.of("b: {1: own, zz: {q: 1}, <<: {\"1\": merged}}\n")
 		var structs map[string]field
 		err := codec.Unmarshal([]byte(src), &structs, route.opts...)
 		require.ErrorIsf(t, err, yamlerrors.ErrDuplicateKey, "%s", route.name)
-		assert.Containsf(t, err.Error(), `two keys name the entry "1", first defined at [3:5]`, "%s", route.name)
+		assert.Containsf(t, err.Error(), spelling.message(`two keys name the entry "1", first defined at [3:5]`), "%s", route.name)
 	}
 
 	// A struct with no field named "1" drops both keys, and an any holds both: neither loses a value.
 	for _, route := range routes {
-		src := header + "a: &m {1: merged}\nb: {<<: *m, \"1\": own}\n"
+		src := spelling.of("a: &m {1: merged}\nb: {<<: *m, \"1\": own}\n")
 		var structs map[string]unknown
 		require.NoErrorf(t, codec.Unmarshal([]byte(src), &structs, route.opts...), "%s", route.name)
 		var anys map[string]map[any]string
