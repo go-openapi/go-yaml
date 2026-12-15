@@ -401,7 +401,7 @@ default	suite/yaml-directive-without-document-end-marker	refused
 default	suite/zero-indented-block-scalar	96d20ea23ff3d888
 default	suite/zero-indented-block-scalar-with-line-that-looks-like-a-comment	5cb40cfbe3ac00e8
 default	suite/zero-indented-sequences-in-explicit-mapping-keys	892393d883c8f837
-default	seeds-aggregate	19ca9f0a42df1f57edd1cc7b3f603d80fc0c3e64d1139292aa9743cf523de440
+default	seeds-aggregate	84ab11ac274fbf2f6d3a750ee3ba1744c1b694a62c1133e98100ced4caaa9f6f
 nocomments	suite/aliases-in-block-sequence	c3257c52c7ceaed0
 nocomments	suite/aliases-in-explicit-block-mapping	fb58d00e3fefa58e
 nocomments	suite/aliases-in-flow-objects	3ea0a458126c1608
@@ -1207,7 +1207,7 @@ indent4	suite/yaml-directive-without-document-end-marker	refused
 indent4	suite/zero-indented-block-scalar	b5b8de23ec2cc27e
 indent4	suite/zero-indented-block-scalar-with-line-that-looks-like-a-comment	62e85933f841e569
 indent4	suite/zero-indented-sequences-in-explicit-mapping-keys	892393d883c8f837
-indent4	seeds-aggregate	fd328fcc9f409e0a8136c2e128530ddc2996ba2eb5cb6b2223925b87ea2e5589
+indent4	seeds-aggregate	042dff55a260b56faeecad59ea345a0e000cb6cd9633d0056880e4aefdec4a70
 indentseq	suite/aliases-in-block-sequence	c3257c52c7ceaed0
 indentseq	suite/aliases-in-explicit-block-mapping	fb58d00e3fefa58e
 indentseq	suite/aliases-in-flow-objects	3ea0a458126c1608
@@ -1610,4 +1610,4 @@ indentseq	suite/yaml-directive-without-document-end-marker	refused
 indentseq	suite/zero-indented-block-scalar	96d20ea23ff3d888
 indentseq	suite/zero-indented-block-scalar-with-line-that-looks-like-a-comment	5cb40cfbe3ac00e8
 indentseq	suite/zero-indented-sequences-in-explicit-mapping-keys	932337a2ed55ff89
-indentseq	seeds-aggregate	baa601e4fbff61580598a301c72ffefeba2e53c49451ca8da20343db8c329abf
+indentseq	seeds-aggregate	033c378c19533b8526a223f72c04d98b3bc1b81274fef058207b09cbcb46005f

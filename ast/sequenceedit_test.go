@@ -148,6 +148,90 @@ func TestSequenceRemoveTakesTheValueAndWhatWasWrittenForIt(t *testing.T) {
 	assert.Equal(t, "s:\n- a\n# about c\n- c\n", ast.NewRenderer().File(file))
 }
 
+// TestSequenceRemoveTakesTheFirstEntrysComment removes the first entry of a block sequence with a comment above it.
+//
+// The parse gave that comment to the sequence, where Remove(0) left it standing above the next entry. It now goes to
+// the first entry, as the comment above a mapping goes to its first entry, and the entry takes it along.
+func TestSequenceRemoveTakesTheFirstEntrysComment(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		src  string
+		want string
+	}{
+		{"under a key, indented", "msgs:\n  # about one\n  - one\n  # about two\n  - two\n", "msgs:\n  # about two\n  - two\n"},
+		{"under a key, flush", "msgs:\n# about one\n- one\n- two\n", "msgs:\n- two\n"},
+		{"at the root", "# about one\n- one\n- two\n", "- two\n"},
+		{"after a document marker", "---\n# about one\n- one\n- two\n", "---\n- two\n"},
+		{"two lines", "msgs:\n  # about\n  # one\n  - one\n  - two\n", "msgs:\n  - two\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			file, err := parser.ParseBytes([]byte(tc.src), parser.WithComments())
+			require.NoError(t, err)
+			seq := firstSequence(t, file.Docs[0].Body)
+
+			assert.Nil(t, seq.GetComment(), "the sequence holds no comment of its own")
+			require.NotEmpty(t, seq.ValueHeadComments)
+			require.NotNil(t, seq.ValueHeadComments[0])
+			assert.Contains(t, seq.ValueHeadComments[0].String(), "one")
+			assert.Same(t, seq.ValueHeadComments[0], seq.Entries[0].HeadComment)
+
+			require.NoError(t, seq.Remove(0))
+			var out bytes.Buffer
+			require.NoError(t, ast.NewRenderer(ast.WithSource([]byte(tc.src))).VerbatimFile(&out, file))
+			assert.Equal(t, tc.want, out.String())
+		})
+	}
+}
+
+// TestSequenceKeepsTheCommentsThatAreNotTheFirstEntrys holds the comments the parse leaves where they were: above a
+// flow sequence, and on the line of a "?" whose key is a block sequence.
+func TestSequenceKeepsTheCommentsThatAreNotTheFirstEntrys(t *testing.T) {
+	t.Parallel()
+
+	t.Run("a flow sequence", func(t *testing.T) {
+		t.Parallel()
+
+		const src = "k:\n  # about the list\n  [a, b]\n"
+		file, err := parser.ParseBytes([]byte(src), parser.WithComments())
+		require.NoError(t, err)
+		seq := firstSequence(t, file.Docs[0].Body)
+		assert.Empty(t, seq.ValueHeadComments)
+		assert.Equal(t, src, file.String())
+	})
+
+	t.Run("the line of a question mark", func(t *testing.T) {
+		t.Parallel()
+
+		const src = "? # on the key\n  # about a\n  - a\n  - b\n: v\n"
+		file, err := parser.ParseBytes([]byte(src), parser.WithComments())
+		require.NoError(t, err)
+		seq := firstSequence(t, file.Docs[0].Body)
+		require.NotEmpty(t, seq.ValueHeadComments)
+		assert.Equal(t, "# about a", seq.ValueHeadComments[0].String())
+		assert.Nil(t, seq.GetComment(), "the key keeps the comment on its line")
+		assert.Equal(t, src, file.String())
+	})
+}
+
+// firstSequence is the first sequence under n, a key's included.
+func firstSequence(t *testing.T, n ast.Node) *ast.SequenceNode {
+	t.Helper()
+
+	var found *ast.SequenceNode
+	walkEveryNode(n, func(n ast.Node) {
+		if seq, isSeq := n.(*ast.SequenceNode); isSeq && found == nil {
+			found = seq
+		}
+	})
+	require.NotNil(t, found)
+
+	return found
+}
+
 // TestSequenceRemoveRefusesAnIndexOutsideTheSequence checks the bounds and that
 // a refusal changes nothing.
 func TestSequenceRemoveRefusesAnIndexOutsideTheSequence(t *testing.T) {
