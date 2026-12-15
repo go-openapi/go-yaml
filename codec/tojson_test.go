@@ -927,6 +927,67 @@ func aFloatPastTheExponentBoundIsAnInfinityOrZeroCases() iter.Seq[aFloatPastTheE
 // document spelled them as JSON does. "+1e1001", "1.e1001" and every spelling
 // under "!!float" were read as the infinity and written as null, and
 // "!!float 1e-1001" as 0.0.
+// TestFixedAMergedKeyIsNotFoldedIntoAJSONMember merges a key that writes the JSON member of a key of another kind,
+// 1 and "1", under both spellings of a merge: a bare "<<" under %YAML 1.1, and "!!merge <<" under 1.2.
+//
+// YAML holds both keys. The converter compared a merged key with the mapping's keys by JSON name alone, so it dropped
+// the merged value with no error: "b: {<<: *m, 1: own}" over m = {"1": merged} gave {"1":"own"}. The same two keys
+// written in one mapping are rejected with ErrNotJSON. A merged key of the same kind is still overridden.
+func TestFixedAMergedKeyIsNotFoldedIntoAJSONMember(t *testing.T) {
+	const clash = `two keys write the JSON member "1", first defined at`
+	spellings := []struct{ header, merge string }{
+		{"%YAML 1.1\n---\n", "<<"},
+		{"", "!!merge <<"},
+	}
+
+	for _, tc := range []struct {
+		src     string
+		want    string // the JSON, where the document converts
+		allowed string // the JSON under parser.WithAllowDuplicateMapKey, where it does not
+	}{
+		// From an alias, the own key after the merge and before it.
+		{src: "a: &m {\"1\": merged}\nb: {M: *m, 1: own}\n", allowed: `{"a":{"1":"merged"},"b":{"1":"own"}}`},
+		{src: "a: &m {\"1\": merged}\nb: {1: own, M: *m}\n", allowed: `{"a":{"1":"merged"},"b":{"1":"own"}}`},
+		// From a mapping written in place.
+		{src: "b: {M: {\"1\": merged}, 1: own}\n", allowed: `{"b":{"1":"own"}}`},
+		// Between two sources of one merge.
+		{src: "b: {M: [{1: first}, {\"1\": second}]}\n", allowed: `{"b":{"1":"first"}}`},
+		// From a source that brings the key in by a merge of its own.
+		{src: "a: &a {\"1\": m}\nc: &c {M: *a}\nb: {M: *c, 1: own}\n", allowed: `{"a":{"1":"m"},"c":{"1":"m"},"b":{"1":"own"}}`},
+		// Inside a source the converter reads whole from the tree.
+		{src: "b: {M: &k {M: {\"1\": m}, 1: own}}\n", allowed: `{"b":{"1":"own"}}`},
+		// Keys of one kind: the own key overrides, and an earlier source a later one.
+		{src: "a: &m {1: merged}\nb: {M: *m, 1: own}\n", want: `{"a":{"1":"merged"},"b":{"1":"own"}}`},
+		{src: "b: {M: {\"1\": merged}, \"1\": own}\n", want: `{"b":{"1":"own"}}`},
+		{src: "b: {M: [{1: first}, {1: second}]}\n", want: `{"b":{"1":"first"}}`},
+	} {
+		for _, spelling := range spellings {
+			src := []byte(spelling.header + strings.ReplaceAll(tc.src, "M", spelling.merge))
+
+			out, err := codec.ToJSON(src)
+			tokens := codec.ToJSONTokens(src)
+			for range tokens.Tokens() {
+			}
+			if tc.want != "" {
+				require.NoErrorf(t, err, "%q", src)
+				assert.JSONEqf(t, tc.want, string(out), "%q", src)
+				require.NoErrorf(t, tokens.Err(), "%q: ToJSONTokens", src)
+
+				continue
+			}
+
+			require.ErrorIsf(t, err, yamlerrors.ErrNotJSON, "%q", src)
+			assert.Containsf(t, err.Error(), clash, "%q", src)
+			require.ErrorIsf(t, tokens.Err(), yamlerrors.ErrNotJSON, "%q: ToJSONTokens", src)
+			assert.Containsf(t, tokens.Err().Error(), clash, "%q: ToJSONTokens", src)
+
+			out, err = codec.ToJSON(src, parser.WithAllowDuplicateMapKey())
+			require.NoErrorf(t, err, "%q: allowed", src)
+			assert.JSONEqf(t, tc.allowed, string(out), "%q: allowed", src)
+		}
+	}
+}
+
 func TestAFloatPastTheExponentBoundConvertsToTheNumberWritten(t *testing.T) {
 	for tc := range aFloatPastTheExponentBoundConvertsToTheNumberWrittenCases() {
 		src, want := tc.src, tc.want

@@ -524,8 +524,9 @@ func jsonTokensPointAKeyAtItsScalarCases() iter.Seq[jsonTokensPointAKeyAtItsScal
 //
 // ⚠️ The two questions are not the same one. The ledger compares a key by the name and the node it resolves
 // to, since 3.2.1.1 makes "7" and "007" one key and "1" and "1.0" two. HoldsKey compares the name alone,
-// which is what a JSON member is named by: "1: a" and "\"1\": b" are two YAML keys writing one member.
-// The cases below are the ones that tell the two readings apart, so a swap back to comparing nodes fails here.
+// and a JSON member is named by the name alone: "1: a" and "\"1\": b" are two YAML keys writing one member.
+// The merge does not override such a key, and ToJSON rejects the pair with ErrNotJSON, as it does when one
+// mapping writes both. The cases below tell the readings apart, so a swap back to comparing nodes fails here.
 func TestAMergedKeyLosesToTheMappingsOwn(t *testing.T) {
 	t.Parallel()
 
@@ -534,6 +535,12 @@ func TestAMergedKeyLosesToTheMappingsOwn(t *testing.T) {
 			t.Parallel()
 
 			out, err := codec.ToJSON([]byte(tc.src), parser.WithMergeKeys())
+			if tc.want == "" {
+				require.ErrorIsf(t, err, yamlerrors.ErrNotJSON, "%q", tc.src)
+				assert.ErrorContainsf(t, err, "two keys write the JSON member", "%q", tc.src)
+
+				return
+			}
 			require.NoErrorf(t, err, "%q", tc.src)
 
 			assert.JSONEq(t, tc.want, string(out))
@@ -550,7 +557,8 @@ func TestAMergedKeyLosesToTheMappingsOwn(t *testing.T) {
 	})
 }
 
-// aMergedKeyLosesToTheMappingsOwnCase holds a document with a merge and the JSON it converts to.
+// aMergedKeyLosesToTheMappingsOwnCase holds a document with a merge and the JSON it converts to, or "" where the
+// merged key and the own key are two YAML keys writing one JSON member.
 type aMergedKeyLosesToTheMappingsOwnCase struct {
 	name, src, want string
 }
@@ -564,11 +572,11 @@ func aMergedKeyLosesToTheMappingsOwnCases() iter.Seq[aMergedKeyLosesToTheMapping
 		}, {
 			"an integer own key against a quoted merged one, which JSON names alike",
 			"base: &b\n  \"1\": merged\nm:\n  <<: *b\n  1: own\n",
-			`{"base":{"1":"merged"},"m":{"1":"own"}}`,
+			"",
 		}, {
 			"a quoted own key against an integer merged one",
 			"base: &b\n  1: merged\nm:\n  <<: *b\n  \"1\": own\n",
-			`{"base":{"1":"merged"},"m":{"1":"own"}}`,
+			"",
 		}, {
 			"a float own key against an integer merged one, which JSON names apart",
 			"base: &b\n  1: merged\nm:\n  <<: *b\n  1.0: own\n",
@@ -580,7 +588,7 @@ func aMergedKeyLosesToTheMappingsOwnCases() iter.Seq[aMergedKeyLosesToTheMapping
 		}, {
 			"a bool own key against the quoted merged one",
 			"base: &b\n  \"true\": merged\nm:\n  <<: *b\n  true: own\n",
-			`{"base":{"true":"merged"},"m":{"true":"own"}}`,
+			"",
 		}, {
 			"the earlier of two merge sources wins",
 			"one: &x {a: 1}\ntwo: &y {a: 2, b: 3}\nm:\n  <<: [*x, *y]\n",
@@ -667,21 +675,20 @@ func TestEveryRouteToAMergeAnswersAlike(t *testing.T) {
 		})
 	}
 
-	// The reading HoldsKey answers on -- a name shared by two keys YAML tells apart -- has to be the
-	// same whichever route the merge took, since each reaches collectMerge by a different node shape.
-	t.Run("the name a merged key loses on does not depend on the route", func(t *testing.T) {
+	// A name shared by two keys YAML tells apart is rejected whichever route the merge took, since each
+	// reaches collectMerge by a different node shape.
+	t.Run("the name a merged key clashes on does not depend on the route", func(t *testing.T) {
 		t.Parallel()
 
-		const want = `{"base":{"1":"merged"},"m":{"1":"own"}}`
+		const want = `two keys write the JSON member "1", first defined at`
 
-		byDirective, err := codec.ToJSON([]byte("%YAML 1.1\n---\nbase: &b\n  \"1\": merged\nm:\n  <<: *b\n  1: own\n"))
-		require.NoError(t, err)
+		_, err := codec.ToJSON([]byte("%YAML 1.1\n---\nbase: &b\n  \"1\": merged\nm:\n  <<: *b\n  1: own\n"))
+		require.ErrorIs(t, err, yamlerrors.ErrNotJSON)
+		assert.ErrorContains(t, err, want)
 
-		byTag, err := codec.ToJSON([]byte("base: &b\n  \"1\": merged\nm:\n  !!merge <<: *b\n  1: own\n"))
-		require.NoError(t, err)
-
-		assert.Equal(t, want, string(byDirective))
-		assert.Equal(t, want, string(byTag))
+		_, err = codec.ToJSON([]byte("base: &b\n  \"1\": merged\nm:\n  !!merge <<: *b\n  1: own\n"))
+		require.ErrorIs(t, err, yamlerrors.ErrNotJSON)
+		assert.ErrorContains(t, err, want)
 	})
 }
 
