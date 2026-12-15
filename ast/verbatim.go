@@ -1414,11 +1414,52 @@ func (r *Renderer) writeSequenceEntry(vw *verbatimWriter, n *SequenceNode, value
 		r.writeTokenOf(vw, entry.Start, n)
 	}
 
-	r.writeEntry(vw, value, collection{
+	coll := collection{
 		siblings: sliceSiblings(n.Values),
 		flow:     n.IsFlowStyle,
 		seq:      !n.IsFlowStyle,
-	}, i)
+	}
+	if coll.seq {
+		coll.dash = func(j int) (int, bool) { return vw.dashOf(n, j) }
+	}
+	r.writeEntry(vw, value, coll, i)
+}
+
+// dashOf returns the offset of the "-" Values[j] of n was written with, and
+// false where the document holds none: an element a caller put in.
+//
+// The entry holds it under parser.WithComments. Without comments the parse
+// keeps no entries, and the "-" is read back from the value: the first
+// character before it that is not a space or a line break. A comment between
+// the two hides it, and an empty element has no value to read back from.
+func (vw *verbatimWriter) dashOf(n *SequenceNode, j int) (int, bool) {
+	if j < 0 || j >= len(n.Values) {
+		return 0, false
+	}
+	if len(n.Entries) != 0 {
+		entry := entryAt(n, j)
+		if entry == nil || !entry.Start.FromSource() {
+			return 0, false
+		}
+
+		return entry.Start.Position.Offset(), true
+	}
+
+	span := sourceExtent(n.Values[j])
+	if !span.found() {
+		return 0, false
+	}
+	for k := min(span.from, len(vw.src)) - 1; k >= 0; k-- {
+		switch vw.src[k] {
+		case ' ', '\t', '\n', '\r':
+		case '-':
+			return k, true
+		default:
+			return 0, false
+		}
+	}
+
+	return 0, false
 }
 
 // entryAt is the block entry at index i, or nil where the sequence is written in
@@ -2174,7 +2215,7 @@ func indentLinesAfterFirst(text, lead string) string {
 		return text
 	}
 
-	return first + "\n" + indentBlockWith(rest, strings.Repeat(" ", utf8.RuneCountInString(lead)))
+	return first + "\n" + indentBlockWith(rest, asSpaces(lead))
 }
 
 // indentBlockWith puts indent in front of every line of text that holds
@@ -2279,6 +2320,9 @@ func (r *Renderer) writeEntry(vw *verbatimWriter, entry Node, coll collection, i
 
 		return
 	}
+	if coll.seq && r.writeSequenceElement(vw, entry, text, coll, i) {
+		return
+	}
 
 	if next, found := nextFromSource(coll.siblings, i); found {
 		indent := vw.indentAt(next.from)
@@ -2340,6 +2384,81 @@ func (r *Renderer) writeEntry(vw *verbatimWriter, entry Node, coll collection, i
 		// the break goes in front of it, where the line before needs one.
 		vw.raw(brk)
 	}
+}
+
+// writeSequenceElement places an element inserted into a block sequence by the "-" of the elements the document
+// holds, and returns false where it finds none.
+//
+// The value of an element is no guide: it may stand on the line below its "-" ("-" over "  name: x"), or be empty
+// ("-" alone, "- # c"), and the text in front of it holds the "-" itself, with a tab after it in "-\t1", or another
+// indicator, as in ": - b". So the element gets a "- " of its own, at the column of the "-" beside it, and the lines
+// after its first are indented two past that column.
+func (r *Renderer) writeSequenceElement(vw *verbatimWriter, entry Node, text string, coll collection, i int) bool {
+	if dash, found := nextDash(coll, i); found {
+		// The copy stops on the next "-", having written what stands in front of it on its line, so the element
+		// goes in there and the "-" goes back on a line of its own, at the same column.
+		lead := vw.indentAt(dash)
+		brk := vw.breakNear(dash)
+		vw.settleGap(lineStartIn(vw.src, dash))
+		vw.upTo(dash)
+		vw.raw(withBreak("- "+indentLinesAfterFirst(text, lead+"- "), brk))
+		vw.raw(brk + asSpaces(lead))
+		vw.wroteWhole(entry, text)
+
+		return true
+	}
+
+	previous, dash, found := lastDash(coll, i)
+	if !found {
+		return false
+	}
+	// As after the last entry of a mapping: the rest of the previous element's line goes out first, and the blank
+	// lines a block scalar keeps.
+	brk := vw.breakNear(dash)
+	vw.upTo(vw.restOfLine())
+	if endsOnBlockScalar(previous) {
+		vw.upTo(vw.blankLinesFrom(vw.cursor))
+	}
+	if !vw.atLineStart {
+		vw.raw(brk)
+	}
+	lead := asSpaces(vw.indentAt(dash))
+	vw.raw(lead)
+	vw.raw(withBreak("- "+indentLinesAfterFirst(text, lead+"- "), brk))
+	vw.wroteWhole(entry, text)
+	if vw.cursor < len(vw.src) || endsOnABreak(vw.src) {
+		vw.raw(brk)
+	}
+
+	return true
+}
+
+// nextDash is the offset of the "-" of the first element after i the document holds.
+func nextDash(coll collection, i int) (int, bool) {
+	for j := i + 1; coll.siblings(j) != nil; j++ {
+		if dash, found := coll.dash(j); found {
+			return dash, true
+		}
+	}
+
+	return 0, false
+}
+
+// lastDash is the nearest element before i the document holds, and the offset of its "-".
+func lastDash(coll collection, i int) (Node, int, bool) {
+	for j := i - 1; j >= 0; j-- {
+		if dash, found := coll.dash(j); found {
+			return coll.siblings(j), dash, true
+		}
+	}
+
+	return nil, 0, false
+}
+
+// asSpaces is a run of spaces as wide as lead. YAML indents with spaces only, and lead may hold a "-", a ":" or a
+// tab after one.
+func asSpaces(lead string) string {
+	return strings.Repeat(" ", utf8.RuneCountInString(lead))
 }
 
 // breakNear is the line break the document uses near at: the one ending the line before at, or failing that the
@@ -2429,6 +2548,10 @@ type collection struct {
 	// seq is true when the entries are elements of a block sequence, where the
 	// text in front of an element is the "-" the next one has to repeat.
 	seq bool
+	// dash returns the offset of the "-" element j was written with, and false
+	// for an element the document does not hold. It is nil outside a block
+	// sequence.
+	dash func(j int) (int, bool)
 }
 
 // writeFlowEntry puts an inserted entry inside "{...}" or "[...]", where
