@@ -16,14 +16,14 @@
     <YamlError {doc} problem={doc.jsonError} title="codec.ToJSON rejects the document." />
   {:else}
     {#if more}
-      <p class="yp-faint note">The stream holds {doc.tree?.children?.length} documents; ToJSON converts the first.</p>
+      <p class="pg-faint note">The stream holds {doc.tree?.children?.length} documents; ToJSON converts the first.</p>
     {/if}
-    <pre class="yp-mono">{doc.json}</pre>
+    <pre class="pg-mono">{doc.json}</pre>
   {/if}
 </ViewBody>
 
 <style>
   .note {
-    margin: 0 0 var(--yp-s2);
+    margin: 0 0 var(--pg-s2);
   }
 </style>

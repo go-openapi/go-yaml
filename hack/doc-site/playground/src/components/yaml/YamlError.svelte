@@ -13,26 +13,26 @@
 <div class="problem" role="alert">
   <strong>{title}</strong>
   {#if problem.line}
-    <button class="yp-btn-quiet at yp-mono" onclick={() => playground.goToLine(fileLine(doc, problem.line!))}>
+    <button class="pg-btn-quiet at pg-mono" onclick={() => playground.goToLine(fileLine(doc, problem.line!))}>
       {doc.name}:{problem.line}:{problem.col}
     </button>
   {/if}
-  <pre class="yp-mono">{problem.window || problem.message}</pre>
+  <pre class="pg-mono">{problem.window || problem.message}</pre>
 </div>
 
 <style>
   .problem {
     display: flex;
     flex-direction: column;
-    gap: var(--yp-s1);
-    margin-bottom: var(--yp-s3);
-    padding: var(--yp-s2) var(--yp-s3);
-    border-left: 3px solid var(--yp-error);
-    background: var(--yp-bg-inset);
+    gap: var(--pg-s1);
+    margin-bottom: var(--pg-s3);
+    padding: var(--pg-s2) var(--pg-s3);
+    border-left: 3px solid var(--pg-error);
+    background: var(--pg-bg-inset);
   }
 
   .at {
     align-self: flex-start;
-    color: var(--yp-error);
+    color: var(--pg-error);
   }
 </style>

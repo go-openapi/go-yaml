@@ -1,7 +1,7 @@
 <script lang="ts">
   import { usePlayground, type View } from '../lib/store.svelte';
   import { documentLabel } from '../lib/documents';
-  import Tabs, { type Tab } from './Tabs.svelte';
+  import { Tabs, type Tab } from '@go-openapi/playground/components';
   import OutputPane from './OutputPane.svelte';
   import TokensView from './yaml/TokensView.svelte';
   import TreeView from './yaml/TreeView.svelte';
@@ -29,7 +29,7 @@
     <Tabs {tabs} bind:active={() => playground.view, (v) => (playground.view = v as View)} label="Results" idPrefix={id} />
     {#if playground.view !== 'output' && documents.length > 1}
       <label class="picker">
-        <span class="yp-faint">document</span>
+        <span class="pg-faint">document</span>
         <select value={doc?.name} onchange={(e) => (playground.documentName = e.currentTarget.value)}>
           {#each documents as d (d.name)}
             <option value={d.name}>{documentLabel(d)}</option>
@@ -69,8 +69,8 @@
     display: flex;
     align-items: stretch;
     flex: none;
-    background: var(--yp-bg-sunken);
-    border-bottom: 1px solid var(--yp-line);
+    background: var(--pg-bg-sunken);
+    border-bottom: 1px solid var(--pg-line);
   }
 
   .bar :global(.tabs) {
@@ -81,18 +81,18 @@
   .picker {
     display: flex;
     align-items: center;
-    gap: var(--yp-s2);
-    padding: 0 var(--yp-s3);
-    font-size: var(--yp-fs-sm);
+    gap: var(--pg-s2);
+    padding: 0 var(--pg-s3);
+    font-size: var(--pg-fs-sm);
   }
 
   .picker select {
     font: inherit;
-    color: var(--yp-fg);
-    background: var(--yp-bg);
-    border: 1px solid var(--yp-line);
-    border-radius: var(--yp-r1);
-    padding: 0 var(--yp-s1);
+    color: var(--pg-fg);
+    background: var(--pg-bg);
+    border: 1px solid var(--pg-line);
+    border-radius: var(--pg-r1);
+    padding: 0 var(--pg-s1);
   }
 
   .panel {

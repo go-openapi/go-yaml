@@ -1,31 +1,13 @@
 import { defineConfig } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
+import { playgroundConfig } from '@go-openapi/playground/vite';
 
-// The playground is an app embedded in a Hugo page, so it builds with a relative base.
-//
-// yamlplay.wasm lives in public/, not in the bundle: Vite has nothing to do to it, and Hugo serves it
-// from static/ beside the app.
-export default defineConfig({
-  base: './',
+// The playground is an app embedded in a Hugo page: playgroundConfig builds it with a relative base
+// and fixed names for the entry pair (assets/playground.js and assets/playground.css), which the
+// shortcode links. yamlplay.wasm lives in public/, not in the bundle.
+export default defineConfig(playgroundConfig({
+  port: 5175,
+  // src/lib/examples.ts reads the recipes from docs/examples, at the repository root.
+  fsAllow: ['../../..'],
   plugins: [svelte()],
-  server: {
-    port: 5175,
-    open: false,
-    // src/lib/examples.ts reads the recipes from docs/examples, at the repository root.
-    fs: { allow: ['../../..'] },
-  },
-  build: {
-    target: 'es2022',
-    assetsDir: 'assets',
-    rollupOptions: {
-      output: {
-        // Fixed names for the entry pair, so the Hugo shortcode can write a <script> and a <link>
-        // without reading a manifest. The worker chunk keeps its hash.
-        entryFileNames: 'assets/playground.js',
-        assetFileNames: (info) =>
-          info.names?.includes('index.css') ? 'assets/playground.css' : 'assets/[name]-[hash][extname]',
-      },
-    },
-  },
-  worker: { format: 'es' },
-});
+}));

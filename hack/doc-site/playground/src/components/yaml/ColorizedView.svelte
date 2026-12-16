@@ -17,7 +17,7 @@
   {#if doc.error}
     <YamlError {doc} problem={doc.error} title="The document does not parse." />
   {:else}
-    <pre class="yp-mono">{#each parts as part, i (i)}{#if part.class}<span
+    <pre class="pg-mono">{#each parts as part, i (i)}{#if part.class}<span
             class="c-{part.class}"
             title={part.class}
             role="button"
@@ -34,44 +34,44 @@
   }
 
   span:hover {
-    background: var(--yp-bg-hover);
+    background: var(--pg-bg-hover);
   }
 
   .c-key {
-    color: var(--yp-syn-property);
+    color: var(--pg-syn-property);
   }
 
   .c-string {
-    color: var(--yp-syn-string);
+    color: var(--pg-syn-string);
   }
 
   .c-integer,
   .c-float,
   .c-bool {
-    color: var(--yp-syn-number);
+    color: var(--pg-syn-number);
   }
 
   .c-null {
-    color: var(--yp-error);
+    color: var(--pg-error);
   }
 
   .c-anchor,
   .c-alias {
-    color: var(--yp-warning);
+    color: var(--pg-warning);
   }
 
   .c-tag,
   .c-directive {
-    color: var(--yp-syn-type);
+    color: var(--pg-syn-type);
   }
 
   .c-comment {
-    color: var(--yp-syn-comment);
+    color: var(--pg-syn-comment);
     font-style: italic;
   }
 
   .c-indicator,
   .c-marker {
-    color: var(--yp-fg-muted);
+    color: var(--pg-fg-muted);
   }
 </style>

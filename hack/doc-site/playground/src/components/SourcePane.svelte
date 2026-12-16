@@ -1,8 +1,7 @@
 <script lang="ts">
   import { go } from '@codemirror/lang-go';
   import { usePlayground } from '../lib/store.svelte';
-  import Editor from './Editor.svelte';
-  import type { GutterMark } from '../lib/editor';
+  import { Editor, type GutterMark } from '@go-openapi/playground/components';
 
   const playground = usePlayground();
 
@@ -19,8 +18,8 @@
 
 <section class="pane">
   <header class="head">
-    <span class="yp-label">Source</span>
-    <span class="name yp-mono">{playground.file.name}</span>
+    <span class="pg-label">Source</span>
+    <span class="name pg-mono">{playground.file.name}</span>
   </header>
 
   <Editor
@@ -45,16 +44,16 @@
   .head {
     display: flex;
     align-items: center;
-    gap: var(--yp-s2);
+    gap: var(--pg-s2);
     flex: none;
-    height: var(--yp-tab-h);
-    padding: 0 var(--yp-s2) 0 var(--yp-s3);
-    background: var(--yp-bg-sunken);
-    border-bottom: 1px solid var(--yp-line);
+    height: var(--pg-tab-h);
+    padding: 0 var(--pg-s2) 0 var(--pg-s3);
+    background: var(--pg-bg-sunken);
+    border-bottom: 1px solid var(--pg-line);
   }
 
   .name {
-    font-size: var(--yp-fs-sm);
-    color: var(--yp-fg-muted);
+    font-size: var(--pg-fs-sm);
+    color: var(--pg-fg-muted);
   }
 </style>

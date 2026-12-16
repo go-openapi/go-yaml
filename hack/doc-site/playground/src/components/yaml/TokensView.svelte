@@ -23,7 +23,7 @@
           title="{tk.type} at {tk.line}:{tk.col}, value {JSON.stringify(tk.value)}"
           onclick={() => playground.goToRange(doc.from + tk.from, doc.from + tk.to)}
         >
-          <span class="text yp-mono">{playground.ranText.slice(doc.from + tk.from, doc.from + tk.to) || '∅'}</span>
+          <span class="text pg-mono">{playground.ranText.slice(doc.from + tk.from, doc.from + tk.to) || '∅'}</span>
           <span class="type">{tk.type}</span>
         </button>
       </li>
@@ -35,7 +35,7 @@
   .tokens {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--yp-s1);
+    gap: var(--pg-s1);
     margin: 0;
     padding: 0;
     list-style: none;
@@ -47,16 +47,16 @@
     align-items: flex-start;
     gap: 1px;
     height: auto;
-    padding: 2px var(--yp-s2);
-    border: 1px solid var(--yp-line);
-    border-radius: var(--yp-r1);
-    background: var(--yp-bg-sunken);
-    color: var(--yp-fg);
+    padding: 2px var(--pg-s2);
+    border: 1px solid var(--pg-line);
+    border-radius: var(--pg-r1);
+    background: var(--pg-bg-sunken);
+    color: var(--pg-fg);
     cursor: pointer;
   }
 
   .chip:hover {
-    border-color: var(--yp-accent);
+    border-color: var(--pg-accent);
   }
 
   .text {
@@ -67,7 +67,7 @@
   }
 
   .type {
-    font-size: var(--yp-fs-xs);
-    color: var(--yp-fg-muted);
+    font-size: var(--pg-fs-xs);
+    color: var(--pg-fg-muted);
   }
 </style>

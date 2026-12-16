@@ -1,5 +1,7 @@
 import { getContext, setContext } from 'svelte';
-import type { Envelope, Progress, RunResult, SourceFile, WorkerMessage, WorkerReply, YamlDocument } from './types';
+import { WasiSession } from '@go-openapi/playground/svelte';
+import type { CursorRequest } from '@go-openapi/playground/components';
+import type { Envelope, RunRequest, SourceFile, YamlDocument } from './types';
 import { exampleById, fileFor, firstExample } from './examples';
 
 // The playground's state. Created per mount and handed down through context, so two playgrounds on
@@ -9,40 +11,46 @@ export class Playground {
   example = $state<string>(firstExample);
   file = $state<SourceFile>(exampleById(firstExample).source());
 
-  /** yamlplay's last answer, or null before the first run. */
-  result = $state<Envelope | null>(null);
-
-  /** The Go text the last answer came from. The YAML tabs cut their text from it. */
-  ranText = $state('');
-  #sentText = '';
-
   /** The tab the output pane shows. */
   view = $state<View>('output');
 
   /** The YAML document the tabs draw, by the name of its constant. */
   documentName = $state('');
 
-  /** A failure of the playground itself: the .wasm did not load, or yamlplay wrote no result. */
-  error = $state('');
-
-  running = $state(false);
-  progress = $state<Progress | null>(null);
-
-  compileMs = $state(0);
-  instantiateMs = $state(0);
-  guestMs = $state(0);
-  memoryBytes = $state(0);
-
-  /** Where the .wasm is served from. src/main.ts sets it from the mount element. */
+  /** Where the .wasm is served from. App.svelte sets it from the mount element. */
   wasmUrl = $state(new URL(`${import.meta.env.BASE_URL}yamlplay.wasm`, location.href).href);
 
   /** A request to move the cursor in the source pane. The nonce makes a repeat request move it again. */
   sourceCursor = $state<CursorRequest | null>(null);
   #nonce = 0;
 
-  #worker: Worker | null = null;
-  #timer: ReturnType<typeof setTimeout> | null = null;
-  #stale = false;
+  /**
+   * The runs: one at a time, 700 ms after the last edit, and once more when the file changed during
+   * a run. A failed run clears the result.
+   */
+  readonly session = new WasiSession<RunRequest, Envelope>({
+    spawn: () => new Worker(new URL('../worker/run-worker.ts', import.meta.url), { type: 'module' }),
+    request: () => ({ wasm: this.wasmUrl, file: this.file }),
+  });
+
+  /** yamlplay's last answer, or null before the first run and after a failed one. */
+  get result(): Envelope | null {
+    return this.session.result;
+  }
+
+  /** A failure of the playground itself: the .wasm did not load, or yamlplay wrote no result. */
+  get error(): string {
+    return this.session.error;
+  }
+
+  get running(): boolean {
+    return this.session.running;
+  }
+
+  /** The Go text the last answer came from. The YAML tabs cut their text from it. */
+  get ranText(): string {
+    return this.session.sent?.file.text ?? '';
+  }
 
   /** The chosen YAML document, or the file's first one. */
   get document(): YamlDocument | null {
@@ -61,14 +69,7 @@ export class Playground {
       return;
     }
     this.file = fileFor(text);
-
-    if (this.#timer !== null) {
-      clearTimeout(this.#timer);
-    }
-    this.#timer = setTimeout(() => {
-      this.#timer = null;
-      this.run();
-    }, 700);
+    this.session.schedule();
   }
 
   goToLine(line: number) {
@@ -86,8 +87,7 @@ export class Playground {
     this.example = chosen.id;
     this.documentName = '';
     this.file = chosen.source();
-    this.result = null;
-    this.error = '';
+    this.session.clear();
   }
 
   openExample(id: string) {
@@ -100,66 +100,16 @@ export class Playground {
   }
 
   run() {
-    if (this.#timer !== null) {
-      clearTimeout(this.#timer);
-      this.#timer = null;
-    }
-    // One run at a time. An edit during a run marks the result stale, and the run starts again when
-    // it ends.
-    if (this.running) {
-      this.#stale = true;
-
-      return;
-    }
-    this.running = true;
-    this.progress = { phase: 'running' };
-
-    this.#worker ??= new Worker(new URL('../worker/run-worker.ts', import.meta.url), { type: 'module' });
-    this.#worker.onmessage = (event: MessageEvent<WorkerMessage>) => {
-      const message = event.data;
-      if (message.kind === 'progress') {
-        this.progress = message;
-
-        return;
-      }
-      this.progress = null;
-      this.#accept(message);
-    };
-
-    this.#sentText = this.file.text;
-    this.#worker.postMessage({ wasmUrl: this.wasmUrl, file: $state.snapshot(this.file) });
+    this.session.run();
   }
 
-  #accept(reply: WorkerReply) {
-    this.running = false;
-
-    if (this.#stale) {
-      this.#stale = false;
-      queueMicrotask(() => this.run());
-    }
-
-    if (!reply.ok) {
-      this.error = reply.error;
-      this.result = null;
-
-      return;
-    }
-
-    const { compileMs, instantiateMs, guestMs, memoryBytes, ...envelope }: RunResult = reply;
-    this.error = '';
-    this.result = envelope;
-    this.ranText = this.#sentText;
-    this.compileMs = compileMs;
-    this.instantiateMs = instantiateMs;
-    this.guestMs = guestMs;
-    this.memoryBytes = memoryBytes;
+  /** Stops the worker. Call it when the app unmounts. */
+  dispose() {
+    this.session.dispose();
   }
 }
 
 export type View = 'output' | 'tokens' | 'ast' | 'json' | 'colorized';
-
-/** Moves the editor's cursor: to the start of a line, or onto a range. */
-export type CursorRequest = { nonce: number } & ({ line: number } | { from: number; to: number });
 
 const key = Symbol('yamlplay');
 

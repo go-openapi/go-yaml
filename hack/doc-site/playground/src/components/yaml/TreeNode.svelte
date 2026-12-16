@@ -14,7 +14,7 @@
 {#snippet label()}
   <button class="label" {title} onclick={() => playground.goToRange(doc.from + node.from)}>
     <span class="type">{node.type}</span>
-    {#if node.value !== undefined}<span class="value yp-mono">{JSON.stringify(node.value)}</span>{/if}
+    {#if node.value !== undefined}<span class="value pg-mono">{JSON.stringify(node.value)}</span>{/if}
   </button>
 {/snippet}
 
@@ -34,9 +34,9 @@
 <style>
   ul {
     margin: 0;
-    padding-left: var(--yp-s4);
+    padding-left: var(--pg-s4);
     list-style: none;
-    border-left: 1px solid var(--yp-line);
+    border-left: 1px solid var(--pg-line);
   }
 
   summary {
@@ -49,15 +49,15 @@
 
   .label {
     height: auto;
-    padding: 0 var(--yp-s1);
+    padding: 0 var(--pg-s1);
     border: 0;
     background: transparent;
-    color: var(--yp-fg);
+    color: var(--pg-fg);
     cursor: pointer;
   }
 
   .label:hover {
-    background: var(--yp-bg-hover);
+    background: var(--pg-bg-hover);
   }
 
   .type {
@@ -65,7 +65,7 @@
   }
 
   .value {
-    margin-left: var(--yp-s2);
-    color: var(--yp-syn-string);
+    margin-left: var(--pg-s2);
+    color: var(--pg-syn-string);
   }
 </style>
