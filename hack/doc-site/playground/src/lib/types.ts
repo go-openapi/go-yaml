@@ -1,11 +1,11 @@
+import { isBaseEnvelope, type BaseEnvelope } from '@go-openapi/playground/core';
+
 // The Go file the reader edits. name is what yamlplay sees under /src: main.go for package main,
 // example_test.go otherwise.
 export type SourceFile = {
   name: string;
   text: string;
 };
-
-export type Severity = 'error' | 'warning' | 'hint';
 
 // An error with its position in the file, when it has one. See hack/playground/run.Problem.
 export type Problem = {
@@ -76,60 +76,25 @@ export type ExampleRun = {
   ms: number;
 };
 
-// The Go runtime's memory figures inside the guest, read after the run.
-export type RuntimeStats = {
-  /** Memory obtained from the host. Under wasm it never shrinks, so this is the high-water mark. */
-  sys: number;
-  heapAlloc: number;
-  totalAlloc: number;
-  collections: number;
-};
-
-// What yamlplay writes on stdout. See hack/playground/run.Envelope.
-export type Envelope = {
+// What yamlplay writes on stdout. See hack/playground/run.Envelope. The embedded base carries the
+// Go runtime's memory figures and two timings: "load" (parsing, type-checking and building SSA) and
+// "run" (running main or every example).
+export type Envelope = BaseEnvelope & {
   mode?: 'examples' | 'main';
   stdout?: string;
   error?: Problem;
   examples?: ExampleRun[];
   /** Set whenever the file parses, even when it does not type-check. */
   documents?: YamlDocument[];
-  /** Parsing, type-checking and building SSA, inside the guest. */
-  loadMs: number;
-  /** Running main or every example, inside the guest. */
-  runMs: number;
-  runtime?: RuntimeStats;
 };
 
-export type RunResult = Envelope & {
-  /** Fetching and compiling the .wasm. Zero on every run after the first: the worker keeps the module. */
-  compileMs: number;
-  /** Building an instance, which every run needs afresh. */
-  instantiateMs: number;
-  /** The whole guest run, from _start to proc_exit: Go and ixgo start-up, load and run. */
-  guestMs: number;
-  /** The guest's linear memory after the run. WebAssembly memory never shrinks, so this is the peak. */
-  memoryBytes: number;
-};
+/** isEnvelope accepts any object with a well-formed base: a file that fails to parse gets no timings. */
+export function isEnvelope(v: unknown): v is Envelope {
+  return isBaseEnvelope(v);
+}
 
 export type RunRequest = {
-  wasmUrl: string;
+  /** The .wasm URL, absolute. */
+  wasm: string;
   file: SourceFile;
 };
-
-// What the worker is doing. The first run of a session spends most of its time fetching the .wasm.
-export type Progress = {
-  phase: 'fetching' | 'compiling' | 'running';
-  /** Bytes of the .wasm received so far. */
-  received?: number;
-  /** Bytes expected, when the response gives an uncompressed length. */
-  total?: number;
-};
-
-export type WorkerMessage =
-  | ({ kind: 'done'; ok: true } & RunResult)
-  | { kind: 'done'; ok: false; error: string }
-  | ({ kind: 'progress' } & Progress);
-
-export type WorkerReply =
-  | ({ ok: true } & RunResult)
-  | { ok: false; error: string };

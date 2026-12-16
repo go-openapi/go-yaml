@@ -51,6 +51,10 @@ module:
     - source: layouts
       target: layouts
 
+    # The playground shortcode, fetched by fetch-playground.sh (not committed).
+    - source: themes/playground-hugo/layouts
+      target: layouts
+
     # Generated documentation content
     - source: '../../../docs/doc-site'
       target: content
@@ -125,9 +129,15 @@ params:
     versionMessage: ''
     buildTime: ''
 
-  # The playground: the code shortcode links no page to these examples, which it cannot run.
-  # src/lib/examples.ts in hack/doc-site/playground keeps the same list.
+  # The playground shortcode, from github.com/go-openapi/playground: see fetch-playground.sh.
   playground:
+    mount: data-yamlplay
+    wasm: yamlplay.wasm
+    staticRoot: themes/goyaml-static
+    build: Run <code>npm run dist</code> in <code>hack/doc-site/playground</code>, then rebuild the site.
+    noscript: The playground runs Go in your browser, so it needs JavaScript.
+    # The code shortcode links no page to these examples, which the playground cannot run.
+    # src/lib/examples.ts in hack/doc-site/playground keeps the same list.
     unsupported:
       - decoding/selfdecode
 

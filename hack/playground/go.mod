@@ -6,6 +6,7 @@ replace github.com/go-openapi/go-yaml => ../..
 
 require (
 	github.com/go-openapi/go-yaml v0.0.7
+	github.com/go-openapi/playground v0.1.2
 	github.com/goplus/ixgo v1.2.9
 	golang.org/x/tools v0.52.0
 )

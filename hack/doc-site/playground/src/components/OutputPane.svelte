@@ -1,7 +1,7 @@
 <script lang="ts">
   import { usePlayground } from '../lib/store.svelte';
-  import { humanDuration } from '../lib/format';
-  import Booting from './Booting.svelte';
+  import { humanDuration } from '@go-openapi/playground/core';
+  import { Booting } from '@go-openapi/playground/components';
 
   const playground = usePlayground();
   const result = $derived(playground.result);
@@ -45,7 +45,7 @@
   <div class="body">
     {#if modeLabel || summary}
       <p class="status">
-        {#if modeLabel}<span class="yp-faint mode">{modeLabel}</span>{/if}
+        {#if modeLabel}<span class="pg-faint mode">{modeLabel}</span>{/if}
         <span class="grow"></span>
         {#if summary}
           <span
@@ -56,56 +56,59 @@
       </p>
     {/if}
     {#if booting}
-      <Booting />
+      <Booting progress={playground.session.progress} program="the interpreter">
+        go-yaml and the ixgo Go interpreter, compiled to WebAssembly. Your browser fetches it once and
+        caches it, so later runs start straight away.
+      </Booting>
     {:else if playground.error}
       <div class="problem" role="alert">
         <strong>The playground failed.</strong>
-        <pre class="yp-mono">{playground.error}</pre>
+        <pre class="pg-mono">{playground.error}</pre>
       </div>
     {:else if result}
       {#if result.error}
         <div class="problem" role="alert">
           {#if result.error.line}
-            <button class="yp-btn-quiet at yp-mono" onclick={() => playground.goToLine(result.error!.line!)}>
+            <button class="pg-btn-quiet at pg-mono" onclick={() => playground.goToLine(result.error!.line!)}>
               {playground.file.name}:{result.error.line}:{result.error.col}
             </button>
           {/if}
-          <pre class="yp-mono">{result.error.message}</pre>
+          <pre class="pg-mono">{result.error.message}</pre>
         </div>
       {/if}
 
       {#if result.mode === 'main' && result.stdout}
-        <pre class="out yp-mono">{result.stdout}</pre>
+        <pre class="out pg-mono">{result.stdout}</pre>
       {:else if result.mode === 'main' && !result.error}
-        <p class="yp-faint quiet">main printed nothing.</p>
+        <p class="pg-faint quiet">main printed nothing.</p>
       {/if}
 
       {#each result.examples ?? [] as ex (ex.name)}
         <article class="example" class:failed={!ex.passed}>
           <header class="ex-head">
             <span class="mark" aria-hidden="true">{ex.passed ? '✓' : '✗'}</span>
-            <span class="yp-mono ex-name">{ex.name}</span>
-            <span class="yp-faint">{ex.hasOutput ? (ex.passed ? 'pass' : 'FAIL') : ex.error ? 'FAIL' : 'ran, no // Output: comment to check'}</span>
+            <span class="pg-mono ex-name">{ex.name}</span>
+            <span class="pg-faint">{ex.hasOutput ? (ex.passed ? 'pass' : 'FAIL') : ex.error ? 'FAIL' : 'ran, no // Output: comment to check'}</span>
             <span class="grow"></span>
-            <span class="yp-faint ms">{humanDuration(ex.ms)}</span>
+            <span class="pg-faint ms">{humanDuration(ex.ms)}</span>
           </header>
 
           {#if ex.error}
-            <pre class="yp-mono err">{ex.error}</pre>
+            <pre class="pg-mono err">{ex.error}</pre>
           {/if}
 
           {#if ex.passed || !ex.hasOutput}
-            {#if ex.got}<pre class="out yp-mono">{ex.got}</pre>{/if}
+            {#if ex.got}<pre class="out pg-mono">{ex.got}</pre>{/if}
           {:else}
             <div class="diff">
               <div>
-                <span class="yp-label">got</span> <span class="yp-faint yp-mono src">printed</span>
-                <pre class="out yp-mono">{ex.got}</pre>
+                <span class="pg-label">got</span> <span class="pg-faint pg-mono src">printed</span>
+                <pre class="out pg-mono">{ex.got}</pre>
               </div>
               <div>
-                <span class="yp-label">want</span>
-                <span class="yp-faint yp-mono src">{ex.unordered ? '// Unordered output:' : '// Output:'}</span>
-                <pre class="out yp-mono">{ex.want}</pre>
+                <span class="pg-label">want</span>
+                <span class="pg-faint pg-mono src">{ex.unordered ? '// Unordered output:' : '// Output:'}</span>
+                <pre class="out pg-mono">{ex.want}</pre>
               </div>
             </div>
           {/if}
@@ -127,8 +130,8 @@
   .status {
     display: flex;
     align-items: baseline;
-    gap: var(--yp-s2);
-    margin: 0 0 var(--yp-s2);
+    gap: var(--pg-s2);
+    margin: 0 0 var(--pg-s2);
   }
 
   .mode,
@@ -136,20 +139,20 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    font-size: var(--yp-fs-sm);
-    color: var(--yp-fg-muted);
+    font-size: var(--pg-fs-sm);
+    color: var(--pg-fg-muted);
   }
 
   .summary.bad {
-    color: var(--yp-error);
+    color: var(--pg-error);
   }
 
   .body {
     flex: 1;
     min-height: 0;
     overflow: auto;
-    padding: var(--yp-s2) var(--yp-s3);
-    background: var(--yp-bg);
+    padding: var(--pg-s2) var(--pg-s3);
+    background: var(--pg-bg);
   }
 
   /* .body raises the specificity above the Relearn theme's pre:not(.mermaid). */
@@ -163,52 +166,52 @@
     box-shadow: none;
     white-space: pre-wrap;
     word-break: break-word;
-    font-size: var(--yp-fs-sm);
-    line-height: var(--yp-lh-code);
+    font-size: var(--pg-fs-sm);
+    line-height: var(--pg-lh-code);
   }
 
   .problem {
     display: flex;
     flex-direction: column;
-    gap: var(--yp-s1);
-    margin-bottom: var(--yp-s3);
-    padding: var(--yp-s2) var(--yp-s3);
-    border-left: 3px solid var(--yp-error);
-    background: var(--yp-bg-inset);
+    gap: var(--pg-s1);
+    margin-bottom: var(--pg-s3);
+    padding: var(--pg-s2) var(--pg-s3);
+    border-left: 3px solid var(--pg-error);
+    background: var(--pg-bg-inset);
   }
 
   .at {
     align-self: flex-start;
-    font-size: var(--yp-fs-sm);
-    color: var(--yp-error);
+    font-size: var(--pg-fs-sm);
+    color: var(--pg-error);
   }
 
   .quiet {
-    font-size: var(--yp-fs-sm);
+    font-size: var(--pg-fs-sm);
   }
 
   .example {
-    margin-bottom: var(--yp-s3);
-    border-bottom: 1px solid var(--yp-line);
-    padding-bottom: var(--yp-s2);
+    margin-bottom: var(--pg-s3);
+    border-bottom: 1px solid var(--pg-line);
+    padding-bottom: var(--pg-s2);
   }
 
   .ex-head {
     display: flex;
     align-items: baseline;
-    gap: var(--yp-s2);
-    margin-bottom: var(--yp-s1);
-    font-size: var(--yp-fs-sm);
+    gap: var(--pg-s2);
+    margin-bottom: var(--pg-s1);
+    font-size: var(--pg-fs-sm);
   }
 
   .mark {
-    color: var(--yp-accent);
+    color: var(--pg-accent);
     font-weight: 700;
   }
 
   .failed .mark,
   .err {
-    color: var(--yp-error);
+    color: var(--pg-error);
   }
 
   .ex-name {
@@ -224,12 +227,12 @@
   }
 
   .src {
-    font-size: var(--yp-fs-xs);
+    font-size: var(--pg-fs-xs);
   }
 
   .diff {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: var(--yp-s3);
+    gap: var(--pg-s3);
   }
 </style>

@@ -12,9 +12,9 @@
     flex: 1;
     min-height: 0;
     overflow: auto;
-    padding: var(--yp-s2) var(--yp-s3);
-    background: var(--yp-bg);
-    font-size: var(--yp-fs-sm);
+    padding: var(--pg-s2) var(--pg-s3);
+    background: var(--pg-bg);
+    font-size: var(--pg-fs-sm);
   }
 
   /* .body raises the specificity above the Relearn theme's pre:not(.mermaid). */
@@ -28,7 +28,7 @@
     box-shadow: none;
     white-space: pre-wrap;
     word-break: break-word;
-    font-size: var(--yp-fs-sm);
-    line-height: var(--yp-lh-code);
+    font-size: var(--pg-fs-sm);
+    line-height: var(--pg-lh-code);
   }
 </style>

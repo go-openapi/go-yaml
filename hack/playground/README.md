@@ -41,11 +41,14 @@ missing. The `selfdecode` recipe fails to load for that reason.
   "examples": [{"name": "Example", "got": "...", "want": "...", "hasOutput": true, "passed": true, "ms": 2.2}],
   "stdout": "...",
   "documents": [{"name": "src", "line": 17, "from": 412, "tokens": [], "tree": {}, "json": "...", "spans": []}],
-  "loadMs": 106.5,
-  "runMs": 7.8,
+  "timings": [{"name": "load", "ms": 106.5}, {"name": "run", "ms": 7.8}],
   "runtime": {"sys": 15073280, "heapAlloc": 10455528, "totalAlloc": 13667184, "collections": 2}
 }
 ```
+
+`timings` and `runtime` come from `envelope.Base` of
+[github.com/go-openapi/playground](https://github.com/go-openapi/playground): `load` covers parsing, type-checking
+and building SSA, `run` covers running `main` or every example. The page's status bar shows both.
 
 `error` holds the first problem that stopped the file: a syntax or type error with its position, a panic, or a
 non-zero exit from `main`. An example that fails keeps its own `error`. The command exits 0 whenever it wrote the

@@ -66,6 +66,11 @@ jobs:
           mv "hugo-theme-relearn-${RELEARN_VERSION}" hugo-relearn
           mv hugo-relearn themes/
       -
+        name: Fetch the playground shortcode
+        # The script pins the release of github.com/go-openapi/playground and checks the
+        # tarball's SHA-256 before it extracts it.
+        run: hack/doc-site/hugo/fetch-playground.sh
+      -
         name: Set up Go
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
