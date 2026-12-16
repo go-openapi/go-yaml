@@ -17,10 +17,11 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/go-openapi/playground/envelope"
 
 	"github.com/go-openapi/go-yaml/hack/playground/run"
 )
@@ -34,14 +35,12 @@ func main() {
 	path := os.Args[1]
 	src, err := os.ReadFile(path) //nolint:gosec // the path is this command's only argument, and WASI confines it to the host's preopens
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "yamlplay:", err)
-		os.Exit(1)
+		os.Exit(envelope.Fail(os.Stderr, fmt.Errorf("yamlplay: %w", err)))
 	}
 
 	env := run.File(filepath.Base(path), src)
 
-	if err := json.NewEncoder(os.Stdout).Encode(env); err != nil {
-		fmt.Fprintln(os.Stderr, "yamlplay:", err)
-		os.Exit(1)
+	if err := envelope.Write(os.Stdout, env); err != nil {
+		os.Exit(envelope.Fail(os.Stderr, fmt.Errorf("yamlplay: %w", err)))
 	}
 }

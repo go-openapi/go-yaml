@@ -17,11 +17,11 @@ import (
 	"go/scanner"
 	"go/token"
 	"regexp"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/go-openapi/playground/envelope"
 	"github.com/goplus/ixgo"
 	"golang.org/x/tools/go/ssa"
 
@@ -47,7 +47,13 @@ const (
 )
 
 // Envelope is the result of one run, written as JSON on the host's stdout.
+//
+// The embedded [envelope.Base] carries the Go runtime's memory figures and two
+// timings: "load" covers parsing, type-checking and building SSA, "run" covers
+// running main or every example.
 type Envelope struct {
+	envelope.Base
+
 	// Mode is ModeExamples or ModeMain. It is empty when the file did not
 	// parse.
 	Mode string `json:"mode,omitempty"`
@@ -64,13 +70,6 @@ type Envelope struct {
 	// Documents are the file's YAML documents, drawn by the host. They are
 	// set whenever the file parses, even if it does not type-check.
 	Documents []Document `json:"documents,omitempty"`
-
-	// LoadMs covers parsing, type-checking and building SSA. RunMs covers
-	// running main or every example.
-	LoadMs float64 `json:"loadMs"`
-	RunMs  float64 `json:"runMs"`
-
-	Runtime *Runtime `json:"runtime,omitempty"`
 }
 
 // Problem is an error with its position in the file, when it has one.
@@ -93,15 +92,6 @@ type Example struct {
 	Passed    bool    `json:"passed"`
 	Error     string  `json:"error,omitempty"`
 	Ms        float64 `json:"ms"`
-}
-
-// Runtime holds the Go runtime's memory figures, read after the run. Under
-// WebAssembly, Sys is the high-water mark: linear memory never shrinks.
-type Runtime struct {
-	Sys         uint64 `json:"sys"`
-	HeapAlloc   uint64 `json:"heapAlloc"`
-	TotalAlloc  uint64 `json:"totalAlloc"`
-	Collections uint32 `json:"collections"`
 }
 
 // File runs src, the text of one Go file called name.
@@ -144,10 +134,10 @@ func File(name string, src []byte) Envelope {
 	ctx := ixgo.NewContext(0)
 	start := time.Now()
 	pkg, err := load(ctx, loadName, string(src))
-	env.LoadMs = millis(time.Since(start))
+	env.Since("load", start)
 	if err != nil {
 		env.Error = loadProblem(err)
-		env.Runtime = measure()
+		env.Runtime = envelope.Measure()
 
 		return env
 	}
@@ -160,8 +150,8 @@ func File(name string, src []byte) Envelope {
 			env.Examples = append(env.Examples, runExample(ctx, pkg, ex))
 		}
 	}
-	env.RunMs = millis(time.Since(start))
-	env.Runtime = measure()
+	env.Since("run", start)
+	env.Runtime = envelope.Measure()
 
 	return env
 }
@@ -305,13 +295,6 @@ func runProblem(err error) *Problem {
 	}
 
 	return &Problem{Message: err.Error()}
-}
-
-func measure() *Runtime {
-	var m runtime.MemStats
-	runtime.ReadMemStats(&m)
-
-	return &Runtime{Sys: m.Sys, HeapAlloc: m.HeapAlloc, TotalAlloc: m.TotalAlloc, Collections: m.NumGC}
 }
 
 func millis(d time.Duration) float64 {

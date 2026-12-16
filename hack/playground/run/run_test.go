@@ -118,6 +118,12 @@ func main() {
 	if got, want := env.Stdout, "{API [80 443]} <nil>\n"; got != want {
 		t.Fatalf("stdout %q, want %q", got, want)
 	}
+	if len(env.Timings) != 2 || env.Timings[0].Name != "load" || env.Timings[1].Name != "run" {
+		t.Errorf("timings %+v, want load then run", env.Timings)
+	}
+	if env.Runtime == nil || env.Runtime.Sys == 0 {
+		t.Errorf("runtime %+v, want the memory figures", env.Runtime)
+	}
 }
 
 func TestATypeErrorKeepsItsPosition(t *testing.T) {
