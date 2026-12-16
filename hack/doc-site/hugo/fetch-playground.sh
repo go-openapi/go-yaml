@@ -10,7 +10,7 @@
 # ../playground/package.json. Take the hash from the release's .sha256 file.
 set -euo pipefail
 
-version=v0.1.2
+version=v0.2.1
 sha256=08faef47544163d4afe4bf3befed543de2a2901a3fe91de9216923d7cc90bb31
 
 cd "$(dirname "$0")"
