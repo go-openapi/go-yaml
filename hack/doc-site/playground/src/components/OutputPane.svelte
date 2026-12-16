@@ -41,7 +41,7 @@
   });
 </script>
 
-<section class="pane">
+<section class="pg-pane">
   <div class="body">
     {#if modeLabel || summary}
       <p class="status">
@@ -119,14 +119,6 @@
 </section>
 
 <style>
-  .pane {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-    min-height: 0;
-    flex: 1;
-  }
-
   .status {
     display: flex;
     align-items: baseline;
@@ -155,19 +147,10 @@
     background: var(--pg-bg);
   }
 
-  /* .body raises the specificity above the Relearn theme's pre:not(.mermaid). */
   .body pre {
-    margin: 0;
-    padding: 0;
-    border: 0;
-    border-radius: 0;
-    background: transparent;
-    color: inherit;
-    box-shadow: none;
     white-space: pre-wrap;
     word-break: break-word;
     font-size: var(--pg-fs-sm);
-    line-height: var(--pg-lh-code);
   }
 
   .problem {

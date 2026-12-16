@@ -24,20 +24,21 @@
   ];
 </script>
 
-<section class="pane">
-  <div class="bar">
-    <Tabs {tabs} bind:active={() => playground.view, (v) => (playground.view = v as View)} label="Results" idPrefix={id} />
-    {#if playground.view !== 'output' && documents.length > 1}
-      <label class="picker">
-        <span class="pg-faint">document</span>
-        <select value={doc?.name} onchange={(e) => (playground.documentName = e.currentTarget.value)}>
-          {#each documents as d (d.name)}
-            <option value={d.name}>{documentLabel(d)}</option>
-          {/each}
-        </select>
-      </label>
-    {/if}
-  </div>
+<section class="pg-pane">
+  <Tabs {tabs} bind:active={() => playground.view, (v) => (playground.view = v as View)} label="Results" idPrefix={id}>
+    {#snippet end()}
+      {#if playground.view !== 'output' && documents.length > 1}
+        <label class="picker">
+          <span class="pg-faint">document</span>
+          <select value={doc?.name} onchange={(e) => (playground.documentName = e.currentTarget.value)}>
+            {#each documents as d (d.name)}
+              <option value={d.name}>{documentLabel(d)}</option>
+            {/each}
+          </select>
+        </label>
+      {/if}
+    {/snippet}
+  </Tabs>
 
   <div class="panel" role="tabpanel" id="{id}-panel-{playground.view}" aria-labelledby="{id}-tab-{playground.view}">
     {#if playground.view === 'output'}
@@ -57,32 +58,11 @@
 </section>
 
 <style>
-  .pane {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-    min-height: 0;
-    flex: 1;
-  }
-
-  .bar {
-    display: flex;
-    align-items: stretch;
-    flex: none;
-    background: var(--pg-bg-sunken);
-    border-bottom: 1px solid var(--pg-line);
-  }
-
-  .bar :global(.tabs) {
-    flex: 1;
-    border-bottom: 0;
-  }
-
   .picker {
     display: flex;
     align-items: center;
     gap: var(--pg-s2);
-    padding: 0 var(--pg-s3);
+    padding: 0 var(--pg-s1);
     font-size: var(--pg-fs-sm);
   }
 

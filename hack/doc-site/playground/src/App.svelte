@@ -26,21 +26,14 @@
   }
 
   // Run on arrival, so the first thing a visitor sees is a recipe beside its output.
-  $effect(() => {
-    if (!playground.result && !playground.error && !playground.running) {
-      playground.run();
-    }
-  });
+  $effect(() => playground.run());
 
   const entries = examples.map((e) => ({ id: e.id, label: e.title, group: e.group, description: e.blurb }));
   const lines = $derived(playground.file.text.split('\n').length);
 
-  // Our own width decides whether two panes fit: on a doc-site page the app may get half the window.
-  let width = $state(0);
-  const stacked = $derived(width > 0 && width < 720);
 </script>
 
-<div class="pg-root shell" data-theme={theme.resolved} bind:clientWidth={width}>
+<div class="pg-root shell" data-theme={theme.resolved}>
   <Toolbar brand="go-yaml" tag="playground">
     {#snippet end()}
       <Examples {entries} current={playground.example} onOpen={(id) => playground.openExample(id)}
@@ -54,7 +47,7 @@
     {/snippet}
   </Toolbar>
 
-  <SplitPane startLabel="the source pane" {stacked}>
+  <SplitPane startLabel="the source pane" stackBelow={720}>
     {#snippet start()}<SourcePane />{/snippet}
     {#snippet end()}<ResultsPane />{/snippet}
   </SplitPane>
