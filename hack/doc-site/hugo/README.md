@@ -33,8 +33,8 @@ The script reads the Go version from `go.mod` and the latest tag from git,
 writes `go-yaml.yaml` from the template, and starts Hugo with live reload on
 http://localhost:1313/go-yaml/.
 
-It needs `hugo` (extended, v0.153.3 — CI pins the version because Hugo breaks
-things between releases) and the Relearn theme unpacked into
+It needs `hugo` (v0.172.3 — CI pins the version because Hugo breaks things
+between releases) and the Relearn theme (9.6.0) unpacked into
 `themes/hugo-relearn`.
 
 ## Configuration

@@ -6,4 +6,4 @@ description: |
   anchors and key order.
 ---
 
-{{< children type="card" description="true" >}}
+{{< pages display="cards" description="true" >}}

@@ -52,12 +52,12 @@ included.
 what YAML measures indentation in. `Position.IndentNum()` gives the indentation
 the token sits at.
 
-{{% notice style="note" %}}
+{{% callout style="note" %}}
 Offsets address the token for 97.1% of the YAML Test Suite's tokens, and line and
 column for 94.2%. Two kinds of token are still reported early. Reconstructing a
 document byte for byte is a [target, not a feature](../../about/status/), and
 those percentages are the distance to it.
-{{% /notice %}}
+{{% /callout %}}
 
 ## A block scalar splits over two nodes
 

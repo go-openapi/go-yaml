@@ -41,7 +41,7 @@ ports:
 - 443
 ```
 
-{{% notice style="warning" title="The layout is the renderer's, not the document's" %}}
+{{% callout style="warning" title="The layout is the renderer's, not the document's" %}}
 Compare that output with the input. Three things moved that you did not ask to
 move:
 
@@ -56,7 +56,7 @@ document, not just the line you touched.
 
 To keep the rest of the file as it was written, render it with
 [`VerbatimFile`](#writing-a-document-back-as-it-was).
-{{% /notice %}}
+{{% /callout %}}
 
 ## The node types
 
@@ -93,12 +93,12 @@ ast.FilterFile(typ, file)   // the same, over every document
 ast.Parent(root, child)     // the node that holds child
 ```
 
-{{% notice style="warning" title="A node pointer does not outlive the walk" %}}
+{{% callout style="warning" title="A node pointer does not outlive the walk" %}}
 Nodes come from an arena that recycles them. A pointer you keep across a walk —
 `AliasNode.Target` in particular — can end up naming a different part of the
 document. Read what you need out of a node while you hold it, rather than storing
 the node and coming back to it.
-{{% /notice %}}
+{{% /callout %}}
 
 ## Rendering
 

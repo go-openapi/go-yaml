@@ -84,56 +84,56 @@ finds each `!reference` in a parsed document and splices in the entries it names
 
 {{< code file="tutorial/advanced/testdata/merge-list.yaml" lang="yaml" nolink="true" >}}
 
-{{% expand title="What does c hold, with merge keys on?" %}}
+{{< details summary="What does c hold, with merge keys on?" >}}
 {{< code file="tutorial/advanced/example_test.go" lang="json" output="Example_mergeListKeys" nolink="true" >}}
 
 `<<` may name a list of mappings. They merge in order, and the first one to hold a key wins: `y` comes from `a`.
 Under YAML 1.2 without the option, `<<` is an ordinary key holding a list of two mappings.
-{{% /expand %}}
+{{< /details >}}
 
 {{< code file="tutorial/advanced/testdata/keep-trailing.yaml" lang="yaml" nolink="true" >}}
 
-{{% expand title="What does it hold?" %}}
+{{< details summary="What does it hold?" >}}
 {{< code file="tutorial/advanced/example_test.go" lang="json" output="Example_keepTrailing" nolink="true" >}}
 
 `|+` keeps every line break: the blank line before the text, and the blank line after it.
-{{% /expand %}}
+{{< /details >}}
 
 {{< code file="tutorial/advanced/testdata/anchored-key.yaml" lang="yaml" nolink="true" >}}
 
-{{% expand title="What does it hold?" %}}
+{{< details summary="What does it hold?" >}}
 {{< code file="tutorial/advanced/example_test.go" lang="text" output="Example_anchoredKey" nolink="true" >}}
 
 Nothing: the document is not valid. A key can carry an anchor, and an alias can stand as a key. Here the alias stands
 for `key`, so the mapping holds the same key twice, and YAML forbids that.
-{{% /expand %}}
+{{< /details >}}
 
 The last three use types from the [YAML 1.1 type repository](https://yaml.org/type/): standard tags, outside the core
 schema, that a document must name to get.
 
 {{< code file="tutorial/advanced/testdata/set.yaml" lang="yaml" nolink="true" >}}
 
-{{% expand title="What does it hold?" %}}
+{{< details summary="What does it hold?" >}}
 {{< code file="tutorial/advanced/example_test.go" lang="text" output="Example_set" nolink="true" >}}
 
 Nothing: `!!set` is a mapping of keys with no values, and a set holds each member once. `red` appears twice, so go-yaml
 rejects the document.
-{{% /expand %}}
+{{< /details >}}
 
 {{< code file="tutorial/advanced/testdata/pairs.yaml" lang="yaml" nolink="true" >}}
 
-{{% expand title="What does it hold?" %}}
+{{< details summary="What does it hold?" >}}
 {{< code file="tutorial/advanced/example_test.go" lang="json" output="Example_pairs" nolink="true" >}}
 
 `!!pairs` is a sequence of single-pair mappings that keeps their order and, unlike a mapping or an `!!omap`, may repeat
 a key: `e2` moves twice. JSON has no such type, so the JSON holds a list of one-member objects.
-{{% /expand %}}
+{{< /details >}}
 
 {{< code file="tutorial/advanced/testdata/timestamp.yaml" lang="yaml" nolink="true" >}}
 
-{{% expand title="What does it hold?" %}}
+{{< details summary="What does it hold?" >}}
 {{< code file="tutorial/advanced/example_test.go" lang="json" output="Example_timestamp" nolink="true" >}}
 
 `!!timestamp` reads a date and time written with a space before the time and before the offset, as YAML 1.1 allows.
 go-yaml writes the instant in RFC 3339, with a `T` and the offset it was given.
-{{% /expand %}}
+{{< /details >}}

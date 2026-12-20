@@ -5,4 +5,4 @@ description: |
   The motivation for this library and its design goals.
 ---
 
-{{< children type="card" description="true" >}}
+{{< pages display="cards" description="true" >}}

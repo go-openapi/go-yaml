@@ -1,7 +1,7 @@
 baseURL: https://go-openapi.github.io/go-yaml/
 title: go-yaml
 theme: hugo-relearn
-languageCode: en-us
+locale: en-us
 
 # Enable features
 enableEmoji: true
@@ -79,7 +79,8 @@ module:
 params:
   # Edit links - point at the hand-written content
   editURL: 'https://github.com/go-openapi/go-yaml/edit/master/docs/doc-site/'
-  externalLinkTarget: _blank
+  link:
+    externalTarget: _blank
 
   # Repository info
   sourceRepository: 'https://github.com/go-openapi/go-yaml'

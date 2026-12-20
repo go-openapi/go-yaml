@@ -6,10 +6,10 @@ description: |
   document's depth and not its length.
 ---
 
-{{% notice style="warning" title="Experimental" %}}
+{{% callout style="warning" title="Experimental" %}}
 `Parser.Walk` is marked experimental in its godoc: its contract may change
 without a deprecation. `Parser.Parse` is the stable route.
-{{% /notice %}}
+{{% /callout %}}
 
 ## Why walk
 

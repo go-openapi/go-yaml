@@ -6,4 +6,4 @@ description: |
   round trip.
 ---
 
-{{< children type="card" description="true" >}}
+{{< pages display="cards" description="true" >}}

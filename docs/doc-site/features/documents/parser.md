@@ -46,14 +46,14 @@ document has one entry; `---` starts another.
 | `WithOnComplete` | calls a function with each node as the parser finishes it |
 | `WithTokens` | calls a function with every token the scanner cuts, comments included |
 
-{{% notice style="warning" title="WithOmitNodePaths also empties the comment map" %}}
+{{% callout style="warning" title="WithOmitNodePaths also empties the comment map" %}}
 Node paths are what `ast.Node.GetPath` returns and what a `CommentMap` is keyed
 by. Omit them and `GetPath` returns `""`, and the map `codec.CommentToMap` fills
 comes back keyed by empty strings. Neither reports anything.
 
 Paths are recorded by default and cost little. Use this option only when you
 have measured that they cost you.
-{{% /notice %}}
+{{% /callout %}}
 
 ## Anchors across a parse
 

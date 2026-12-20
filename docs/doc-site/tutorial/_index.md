@@ -13,6 +13,6 @@ Every snippet on these pages is a file in the documentation's examples, and ever
 `go test` checks each answer, so the pages cannot drift from the parser.
 The snippets and their examples are in [docs/examples/tutorial][tutorialexamples].
 
-{{< children type="card" description="true" >}}
+{{< pages display="cards" description="true" >}}
 
 [tutorialexamples]: https://github.com/go-openapi/go-yaml/tree/master/docs/examples/tutorial

@@ -51,16 +51,16 @@ entry is a slice, and each `*codec.Comment` carries its own `CommentPosition` â€
 `codec.HeadComment`, `LineComment` and `FootComment` build them, which is how you
 add a comment to a document that had none.
 
-{{% notice style="note" title="A leading comment belongs to the first key" %}}
+{{% callout style="note" title="A leading comment belongs to the first key" %}}
 `# head of doc` sits above the whole document, and it comes back as the head
 comment of `$.name`. There is no key for the document itself.
-{{% /notice %}}
+{{% /callout %}}
 
-{{% notice style="warning" title="Paths have to be on" %}}
+{{% callout style="warning" title="Paths have to be on" %}}
 The map is keyed by the node paths the parser records. `parser.WithOmitNodePaths`
 stops recording them, and the map then comes back keyed by empty strings, with no
 error. See [the parser](../../documents/parser/).
-{{% /notice %}}
+{{% /callout %}}
 
 ## On the tree instead
 

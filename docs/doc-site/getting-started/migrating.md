@@ -59,7 +59,7 @@ writes it. A byte array, `[N]byte`, stays a sequence.
 to get an `*ast.File`, and see [Documents](../../documents/). A v3 `yaml.Node`
 still works as a field or in a hook, as below.
 
-{{% notice style="info" title="Hooks written for v3 keep working" %}}
+{{% callout style="info" title="Hooks written for v3 keep working" %}}
 All three of v3's hook shapes are called:
 
 | v3 method | here |
@@ -74,7 +74,7 @@ back as YAML. v3 itself decodes a `*yaml.Node` field as a plain struct.
 The decoder builds the `yaml.Node` by reflection, so this library does not
 import v3. The node's tags follow this library's reading: under YAML 1.2, a
 plain `1_000` is `!!str`, where v3 gives `!!int`. The node carries no comments.
-{{% /notice %}}
+{{% /callout %}}
 
 ## From `goccy/go-yaml`
 

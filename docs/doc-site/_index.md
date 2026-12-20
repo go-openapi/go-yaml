@@ -36,6 +36,6 @@ See the shared [go-openapi contributing guidelines][contributing-doc-site].
 
 ---
 
-{{< children type="card" description="true" >}}
+{{< pages display="cards" description="true" >}}
 
 [contributing-doc-site]: https://go-openapi.github.io/doc-site/contributing/contributing/index.html
