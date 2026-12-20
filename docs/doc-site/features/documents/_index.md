@@ -114,4 +114,4 @@ the value.
 | [`expressions`](yamlpath/) | `Path` and `PathString`, to address a node by path |
 | [`codec`](json/) | `ToJSON` and `FromJSON`, which convert without building a Go value |
 
-{{< children type="card" description="true" >}}
+{{< pages display="cards" description="true" >}}

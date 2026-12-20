@@ -21,6 +21,6 @@ go test -run Example -v ./decoding/unknownfields/
 > Examples for [Decoding into Go values](../values/) and [Working with documents](../documents/)
 > each describe how to use options and type in full. The dedicated examples below show them at work.
 
-{{< children type="card" description="true" depth=1 >}}
+{{< pages display="cards" description="true" >}}
 
 [examples]: https://github.com/go-openapi/go-yaml/tree/master/docs/examples

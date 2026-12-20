@@ -5,10 +5,10 @@ description: |
   The API is still in flux. The list of what is not built yet.
 ---
 
-{{% notice style="warning" title="Experimental" %}}
+{{% callout style="warning" title="Experimental" %}}
 There is no tagged release yet. `go get github.com/go-openapi/go-yaml` resolves a
 pseudo-version on `master`, and the API changes without notice.
-{{% /notice %}}
+{{% /callout %}}
 
 ## Can I depend on this?
 

@@ -10,9 +10,9 @@ description: |
 Everything below runs in this tab. There is no server: go-yaml and the [ixgo](https://github.com/goplus/ixgo) Go
 interpreter are compiled to WebAssembly together, and your code never leaves your browser.
 
-{{% notice style="note" title="Experimental" %}}
+{{% callout style="note" title="Experimental" %}}
 A demonstration. The first run downloads 5.6 MB and takes about half a second; later runs take 0.1 to 0.2 s.
-{{% /notice %}}
+{{% /callout %}}
 
 {{< playground >}}
 

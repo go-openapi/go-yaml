@@ -72,13 +72,13 @@ Add a computed value to `metrics.yaml` instead.
 
 1. Create `docs/doc-site/<section>/<name>.md` with Hugo front matter.
 2. Set `weight:` to place it in the sidebar.
-3. Use Relearn shortcodes: `{{% notice %}}`, `{{% expand %}}`, `{{< tabs >}}`, etc.
+3. Use Relearn shortcodes: `{{% callout %}}`, `{{< details >}}`, `{{< tabs >}}`, etc.
 4. Link a Go symbol to pkg.go.dev on its first mention in a page.
 
 ## Relearn theme features used
 
-- `{{% notice style="info" %}}` -- callout boxes
-- `{{% expand title="..." %}}` -- collapsible sections
+- `{{% callout style="info" %}}` -- callout boxes
+- `{{< details summary="..." >}}` -- collapsible sections
 - `{{< tabs >}}` / `{{% tab %}}` -- tabbed content
 - `{{< cards >}}` / `{{% card %}}` -- side-by-side cards
 - `{{% icon icon="star" color=orange %}}` -- inline icons

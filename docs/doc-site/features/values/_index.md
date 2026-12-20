@@ -13,4 +13,4 @@ Everything on these pages is reachable from
 package re-exports `Marshal`, `Unmarshal`, `ToJSON` and `FromJSON`; anything
 with options lives in `codec`.
 
-{{< children type="card" description="true" >}}
+{{< pages display="cards" description="true" >}}

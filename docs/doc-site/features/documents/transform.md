@@ -88,7 +88,7 @@ indentation, `---`, a directive's words and a block scalar's body.
 | `Depth` | the number of nodes enclosing `Node`. A root mapping's keys are at 1. |
 | `Key` | the piece is a mapping key |
 
-{{% notice style="warning" title="Text can end in blanks" %}}
+{{% callout style="warning" title="Text can end in blanks" %}}
 `Text` runs to the end of the token's extent, which can hold the spaces after
 it: the `2` of `b: 2  # c` arrives as `"2  "`. Compare against `Trimmed()`, or
 read `Token.Value`. To replace a value, write `Lead`, the new text, then
@@ -96,7 +96,7 @@ read `Token.Value`. To replace a value, write `Lead`, the new text, then
 
 `Trimmed` also cuts the line break a block scalar's body ends in. Do not use it
 to rebuild the document.
-{{% /notice %}}
+{{% /callout %}}
 
 `Role` is one of `RoleKey`, `RoleValue`, `RoleAnchor`, `RoleAlias`, `RoleTag`,
 `RoleComment`, `RoleIndicator`, `RoleMarker` (`---`, `...`), `RoleDirective`,

@@ -19,7 +19,7 @@ Options go to `codec.Unmarshal` for one call, or to
 | `Validator(fn)` | calls `fn` with each decoded struct, such as go-playground's `validate.Struct` |
 | `Strict()` | **only** `DisallowUnknownField` |
 
-{{% notice style="warning" title="A repeated key keeps the last value here, and the first in `ToJSON`" %}}
+{{% callout style="warning" title="A repeated key keeps the last value here, and the first in `ToJSON`" %}}
 Under `AllowDuplicateMapKey`, `a: 1` followed by `a: 2` decodes to `a: 2`. A `MapSlice` keeps the
 value at the place the key was first written.
 
@@ -34,13 +34,13 @@ off where a decode and a conversion must agree.
 Two keys YAML tells apart that share one name, such as `1` and `"1"`, are a repeat for a
 destination keyed by name: a struct, a `map[string]T`, an inline map, or an `any` under
 `UseStringKeys`. An `any` and a `MapSlice` key entries by value and hold both.
-{{% /notice %}}
+{{% /callout %}}
 
-{{% notice style="warning" title="`Strict()` is one option, not a posture" %}}
+{{% callout style="warning" title="`Strict()` is one option, not a posture" %}}
 `Strict()` enables `DisallowUnknownField` and nothing else. It does not refuse
 duplicate keys — those are refused by default — and it does not tighten type
 conversion. Read it as an alias, not as a mode.
-{{% /notice %}}
+{{% /callout %}}
 
 ## Naming
 

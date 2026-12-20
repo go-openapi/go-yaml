@@ -11,7 +11,7 @@ description: |
 A field with no `yaml` tag is named after its Go field, lowercased. A `json` tag
 is **not** read.
 
-{{% notice style="warning" title="A json tag alone does nothing" %}}
+{{% callout style="warning" title="A json tag alone does nothing" %}}
 ```go
 type J struct {
 	A int `json:"foo"`
@@ -23,7 +23,7 @@ codec.Unmarshal([]byte("foo: 1\n"), &j)  // err == nil, j.A == 0
 The document says `foo`, the field wants `a`, nothing matches, and the decode
 succeeds. There is no error and no warning. The same struct marshals to
 `a: 7`, not `foo: 7`.
-{{% /notice %}}
+{{% /callout %}}
 
 That is v3's model, and a 35-row parity table in the test suite holds it against
 v3 itself. If you want `encoding/json`'s model, ask for it.
@@ -47,11 +47,11 @@ type Both struct {
 
 The encoder has the mirror pair, `WriteJSONTags` and `WriteInferredNames`.
 
-{{% notice style="note" %}}
+{{% callout style="note" %}}
 The two directions are separate options. Setting `UseJSONTags` on a decode
 without setting `WriteJSONTags` on the matching encode gives you an asymmetric
 round trip, and nothing reports it.
-{{% /notice %}}
+{{% /callout %}}
 
 ## The tag itself
 

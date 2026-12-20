@@ -49,7 +49,7 @@ people:
 
 ## Reading a merge key
 
-{{% notice style="warning" title="A plain `<<` does nothing under YAML 1.2" %}}
+{{% callout style="warning" title="A plain `<<` does nothing under YAML 1.2" %}}
 `<<` is a plain scalar that a 1.1 processor resolves to the merge type. YAML 1.2
 dropped resolution by scalar shape, and this library follows the schema — so
 under the 1.2 default `<<` is an ordinary key, the merge never happens, and
@@ -96,7 +96,7 @@ Reading a whole document under 1.1 to get one merge key changes far more than th
 merge: `0100` becomes 64, `1_000` becomes 1000, `1:30` becomes 90 and `yes`
 becomes `true`. Reach for `WithMergeKeys` instead, or write `!!merge <<:` in the
 document if you control it.
-{{% /notice %}}
+{{% /callout %}}
 
 This follows from one rule the library holds everywhere: **a written tag is
 honoured at any version, and only resolution by scalar shape is version-gated.**
@@ -120,12 +120,12 @@ b: *x
 `a` and `b` are two Go values, and changing one does not change the other.
 `codec.ShareAliases` makes them the same value.
 
-{{% notice style="note" title="Sharing and round-tripping go together" %}}
+{{% callout style="note" title="Sharing and round-tripping go together" %}}
 The encoder finds anchors by pointer address. Two independent values are two
 anchors, so a decode without `ShareAliases` followed by an encode writes the
 shared subtree out twice instead of anchoring it once. If you are reading a
 document in order to write it back, pass `ShareAliases`.
-{{% /notice %}}
+{{% /callout %}}
 
 ## Anchors declared in another file
 

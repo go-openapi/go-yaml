@@ -87,7 +87,7 @@ the conversion stops there. go-yaml reads the document, and `ToJSON` returns an 
 
 {{< code file="tutorial/intermediate/testdata/norway.yaml" lang="yaml" nolink="true" >}}
 
-{{% expand title="What does it hold?" %}}
+{{< details summary="What does it hold?" >}}
 {{< code file="tutorial/intermediate/example_test.go" lang="json" output="Example_norway" nolink="true" >}}
 
 Under YAML 1.2 the only booleans are `true` and `false`, so `NO` and `yes` are strings. `1.10` is a number, and go-yaml
@@ -98,57 +98,57 @@ The same document read as YAML 1.1, where `NO`, `yes`, `on` and their kin are bo
 {{< code file="tutorial/intermediate/example_test.go" lang="json" output="Example_norway11" nolink="true" >}}
 
 The country code for Norway reads as `false`, and this is known as the *Norway problem*.
-{{% /expand %}}
+{{< /details >}}
 
 {{< code file="tutorial/intermediate/testdata/anchor-again.yaml" lang="yaml" nolink="true" >}}
 
-{{% expand title="What does it hold?" %}}
+{{< details summary="What does it hold?" >}}
 {{< code file="tutorial/intermediate/example_test.go" lang="json" output="Example_anchorAgain" nolink="true" >}}
 
 An anchor name may be used again. An alias stands for the latest anchor of its name, so `b` reads `1` and `d` reads `2`.
-{{% /expand %}}
+{{< /details >}}
 
 {{< code file="tutorial/intermediate/testdata/empty-entries.yaml" lang="yaml" nolink="true" >}}
 
-{{% expand title="What does it hold?" %}}
+{{< details summary="What does it hold?" >}}
 {{< code file="tutorial/intermediate/example_test.go" lang="json" output="Example_emptyEntries" nolink="true" >}}
 
 A `-` with nothing after it is an entry with no value, which is null.
-{{% /expand %}}
+{{< /details >}}
 
 {{< code file="tutorial/intermediate/testdata/folded-indent.yaml" lang="yaml" nolink="true" >}}
 
-{{% expand title="What does it hold?" %}}
+{{< details summary="What does it hold?" >}}
 {{< code file="tutorial/intermediate/example_test.go" lang="json" output="Example_foldedIndent" nolink="true" >}}
 
 A folded scalar does not fold a line indented further than the others. The breaks around it are kept, and its extra
 indentation stays in the text.
-{{% /expand %}}
+{{< /details >}}
 
 {{< code file="tutorial/intermediate/testdata/core-tags.yaml" lang="yaml" nolink="true" >}}
 
-{{% expand title="What does it hold?" %}}
+{{< details summary="What does it hold?" >}}
 {{< code file="tutorial/intermediate/example_test.go" lang="json" output="Example_coreTags" nolink="true" >}}
 
 A core tag sets the type whatever the text looks like. `!!str` makes `true` a string, `!!float` makes `1` the float
 `1.0`, `!!bool` reads the quoted `"false"` as a boolean, and `!!null` makes the empty string a null.
-{{% /expand %}}
+{{< /details >}}
 
 {{< code file="tutorial/intermediate/testdata/sequence-key.yaml" lang="yaml" nolink="true" >}}
 
-{{% expand title="What does it hold?" %}}
+{{< details summary="What does it hold?" >}}
 {{< code file="tutorial/intermediate/example_test.go" lang="text" output="Example_sequenceKey" nolink="true" >}}
 
 A mapping whose one key is the sequence `[a, b]`. A flow collection may stand as an implicit key, with no `?` in front
 of it. The YAML is valid, but JSON has only string keys, so `ToJSON` stops at the key.
-{{% /expand %}}
+{{< /details >}}
 
 {{< code file="tutorial/intermediate/testdata/non-specific-list.yaml" lang="yaml" nolink="true" >}}
 
-{{% expand title="What does it hold?" %}}
+{{< details summary="What does it hold?" >}}
 {{< code file="tutorial/intermediate/example_test.go" lang="json" output="Example_nonSpecificList" nolink="true" >}}
 
 The non-specific tag `!` tells the reader not to guess a plain scalar's type from its text, so `42`, `true` and `null`
 are all strings. On a collection it applies to the collection, not to its entries: `[1, 2]` stays a sequence of
 numbers.
-{{% /expand %}}
+{{< /details >}}

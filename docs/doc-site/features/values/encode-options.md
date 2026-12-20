@@ -73,10 +73,10 @@ key comes first whatever order the map iterates in.
 `map[string]float64{"a": 1.0}` gives `a: 1.0` by default and `a: 1` with the
 option.
 
-{{% notice style="note" %}}
+{{% callout style="note" %}}
 There is no decode counterpart, so `AutoInt` breaks the round trip on purpose: a
 `float64(1.0)` written as `1` reads back as an integer.
-{{% /notice %}}
+{{% /callout %}}
 
 ## Anchors
 

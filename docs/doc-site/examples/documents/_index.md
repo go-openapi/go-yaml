@@ -6,4 +6,4 @@ description: |
   position, reading part of a large file, rewriting and coloring it.
 ---
 
-{{< children type="card" description="true" >}}
+{{< pages display="cards" description="true" >}}
