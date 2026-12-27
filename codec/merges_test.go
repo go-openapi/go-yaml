@@ -39,6 +39,30 @@ other: {!!merge <<: &o {port: 3}}
 	}
 }
 
+// TestAliasOfASourceWrittenInPlace checks that an alias reads a merge source whole, although the mapping it merges
+// into reads its entries and its sources apart.
+func TestAliasOfASourceWrittenInPlace(t *testing.T) {
+	t.Parallel()
+
+	const src = `
+a: {!!merge <<: &m {!!merge <<: {x: 1, y: 1}, y: 2}, y: 3, in: *m}
+b: *m
+`
+	want := map[string]any{"x": uint64(1), "y": uint64(2)}
+	for _, opts := range [][]codec.DecodeOption{nil, {codec.ShareAliases()}, {codec.CommentToMap(codec.CommentMap{})}} {
+		var v any
+		require.NoError(t, codec.Unmarshal([]byte(src), &v, opts...))
+		assert.Equal(t, map[string]any{
+			"a": map[string]any{"x": uint64(1), "y": uint64(3), "in": want},
+			"b": want,
+		}, v)
+	}
+
+	out, err := codec.ToJSON([]byte(src))
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"a":{"x":1,"y":3,"in":{"x":1,"y":2}},"b":{"x":1,"y":2}}`, string(out))
+}
+
 // TestMergedKeysOfOneName checks that the destination decides whether true and "true" are one key. A destination keyed
 // by value holds both. One keyed by name holds one, and rejects the pair wherever a "<<" brings it from.
 func TestMergedKeysOfOneName(t *testing.T) {
