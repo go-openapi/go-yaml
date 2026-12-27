@@ -4,6 +4,8 @@
 package ast_test
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/go-openapi/testify/v2/assert"
@@ -141,4 +143,23 @@ func TestLookupInReadsAMergeSource(t *testing.T) {
 	require.Len(t, merge.Sources, 1)
 
 	assert.Equal(t, "1", found(ast.LookupIn(merge.Sources[0], "a")))
+}
+
+// TestLookupMergedReadsASourceOnce checks that a key missing from a chain of merges is searched in time. Each of the
+// 40 levels names the one below ten times, so reading a source each time it is named takes 10^40 steps.
+func TestLookupMergedReadsASourceOnce(t *testing.T) {
+	t.Parallel()
+
+	var b strings.Builder
+	b.WriteString("m0: &m0 {k: 1}\n")
+	for i := 1; i <= 40; i++ {
+		fmt.Fprintf(&b, "m%d: &m%d {<<: [%s]}\n", i, i, strings.TrimSuffix(strings.Repeat(fmt.Sprintf("*m%d, ", i-1), 10), ", "))
+	}
+	file, err := parser.ParseBytes([]byte(b.String()), parser.WithMergeKeys())
+	require.NoError(t, err)
+	last := ast.Lookup(file.Docs[0].Body, "m40")
+	require.NotNil(t, last)
+
+	assert.Nil(t, ast.LookupMerged(last.Value, "missing"))
+	assert.NotNil(t, ast.LookupMerged(last.Value, "k"))
 }
