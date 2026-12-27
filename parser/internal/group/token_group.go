@@ -320,12 +320,17 @@ func (g *Grouper) Reset() {
 	g.groups.ResetWithPoison(poisonGroups)
 	clear(g.grouped[:cap(g.grouped)])
 	clear(g.LineComments)
+	clear(g.keys.held[:cap(g.keys.held)])
 	*g = Grouper{
 		block:        g.block,
 		leaves:       g.leaves,
 		groups:       g.groups,
 		grouped:      g.grouped[:0],
 		LineComments: g.LineComments,
+		keys: keyWindow{
+			held:    g.keys.held[:0],
+			openers: g.keys.openers[:0], seq: g.keys.seq[:0], canKey: g.keys.canKey[:0], exempt: g.keys.exempt[:0],
+		},
 	}
 }
 

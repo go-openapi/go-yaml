@@ -112,9 +112,11 @@ func asSyntaxError(err error) error {
 }
 
 func (p *Parser) parse(ctx context) (*ast.File, error) {
-	file := &ast.File{Docs: []*ast.DocumentNode{}}
+	var file *ast.File
 	if p.walk != nil {
-		p.walk.file = file
+		file = p.walk.file
+	} else {
+		file = &ast.File{Docs: []*ast.DocumentNode{}}
 	}
 	for {
 		p.openWalkDocument(len(file.Docs))
