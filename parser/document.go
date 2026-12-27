@@ -47,6 +47,9 @@ func (p *Parser) begin(src []byte) {
 	}
 	p.scan.SetSchema(p.opts.version.Schema())
 	p.scan.SetLaxIndent(p.opts.laxIndent)
+	if p.opts.firstLine > 1 {
+		p.scan.SetFirstLine(p.opts.firstLine)
+	}
 
 	// Estimated from the source length, since counting tokens would mean reading the document through first.
 	// It sizes buffers and nothing else.
@@ -95,7 +98,7 @@ func (p *Parser) drawUnder(src []byte, err error) error {
 		}
 	}
 
-	return yamlerrors.WithSource(err, yamlerrors.Source{Text: nocopy.String(src), FirstLine: 1})
+	return yamlerrors.WithSource(err, yamlerrors.Source{Text: nocopy.String(src), FirstLine: max(p.opts.firstLine, 1)})
 }
 
 // asSyntaxError converts a scanner error into a syntax error,
