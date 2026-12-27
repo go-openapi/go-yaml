@@ -30,6 +30,7 @@ import (
 	yamlerrors "github.com/go-openapi/go-yaml/errors"
 	"github.com/go-openapi/go-yaml/internal/format"
 	"github.com/go-openapi/go-yaml/internal/limits"
+	"github.com/go-openapi/go-yaml/internal/merges"
 	"github.com/go-openapi/go-yaml/internal/nocopy"
 	"github.com/go-openapi/go-yaml/parser"
 	"github.com/go-openapi/go-yaml/token"
@@ -462,10 +463,14 @@ func (d *Decoder) setToMapValue(node ast.Node, m *codecutils.KeyedMap, merged bo
 	switch n := node.(type) {
 	case *ast.MappingValueNode:
 		if n.Key.IsMergeKey() {
-			return d.eachMergeSource(n.Value, func(value ast.MapNode) error {
-				return astutils.EachMergedEntry(value, func(v ast.Node) error {
-					return d.setToMapValue(v, m, true)
-				})
+			return d.eachMergedEntry([]ast.Node{n.Value}, func(entry *ast.MappingValueNode) error {
+				if entry.Key.IsMergeKey() {
+					d.setPathToCommentMap(entry)
+
+					return nil
+				}
+
+				return d.setToMapValue(entry, m, true)
 			})
 		}
 		key, err := d.mapKeyNodeToValue(n.Key)
@@ -518,10 +523,14 @@ func (d *Decoder) setToOrderedMapValue(node ast.Node, m *orderedBuilder, merged 
 	switch n := node.(type) {
 	case *ast.MappingValueNode:
 		if n.Key.IsMergeKey() {
-			return d.eachMergeSource(n.Value, func(value ast.MapNode) error {
-				return astutils.EachMergedEntry(value, func(v ast.Node) error {
-					return d.setToOrderedMapValue(v, m, true)
-				})
+			return d.eachMergedEntry([]ast.Node{n.Value}, func(entry *ast.MappingValueNode) error {
+				if entry.Key.IsMergeKey() {
+					d.setPathToCommentMap(entry)
+
+					return nil
+				}
+
+				return d.setToOrderedMapValue(entry, m, true)
 			})
 		}
 		key, err := d.mapKeyNodeToValue(n.Key)
@@ -832,44 +841,6 @@ func (d *Decoder) nodeToValue(node ast.Node) (any, error) {
 	return nil, nil
 }
 
-// eachMergeSource calls fn on each mapping named by a "<<", one at a time and in the
-// order written: the mapping itself, or each mapping of a sequence of them.
-//
-// getMapNode folds a sequence into one MapNode, which loses the end of each of its
-// mappings. Each mapping must be read whole, its own keys and then the entries
-// of its own "<<", before the next, because an earlier mapping wins over a
-// later one. "<<: [*a, *b]" takes a key merged in by a over the same key written by b.
-func (d *Decoder) eachMergeSource(node ast.Node, fn func(ast.MapNode) error) error {
-	return d.eachMergeNode(node, func(one ast.Node, inSequence bool) error {
-		value, err := d.getMapNode(one, !inSequence)
-		if err != nil {
-			return err
-		}
-
-		return fn(value)
-	})
-}
-
-// eachMergeNode calls fn on the node of each mapping named by a "<<", in the
-// order eachMergeSource reads them. inSequence marks a node that is an element of a
-// sequence. Such an element must be a mapping, and a sequence there is rejected.
-func (d *Decoder) eachMergeNode(node ast.Node, fn func(one ast.Node, inSequence bool) error) error {
-	if err := d.refuseMergeTags(node); err != nil {
-		return err
-	}
-	seq := d.mergeSequence(node)
-	if seq == nil {
-		return fn(node, false)
-	}
-	for _, one := range seq.Values {
-		if err := fn(one, true); err != nil {
-			return err
-		}
-	}
-
-	return nil
-}
-
 // mergeSequence returns the sequence named by a "<<", through an anchor, an alias
 // or a tag. It returns nil when the "<<" names anything else. It records an anchor on the
 // way, as getMapNode does.
@@ -1139,19 +1110,23 @@ func (d *Decoder) binaryBytes(node ast.Node) ([]byte, bool) {
 func (d *Decoder) mergeKeyValue(node ast.Node) (any, error) {
 	if d.useOrderedMap {
 		var m orderedBuilder
-		err := d.eachMergeSource(node, func(value ast.MapNode) error {
-			return astutils.EachMergedEntry(value, func(v ast.Node) error {
-				return d.setToOrderedMapValue(v, &m, true)
-			})
+		err := d.eachMergedEntry([]ast.Node{node}, func(entry *ast.MappingValueNode) error {
+			if entry.Key.IsMergeKey() {
+				return nil
+			}
+
+			return d.setToOrderedMapValue(entry, &m, true)
 		})
 
 		return m.value(), err
 	}
 	m := codecutils.NewKeyedMap(0)
-	err := d.eachMergeSource(node, func(value ast.MapNode) error {
-		return astutils.EachMergedEntry(value, func(v ast.Node) error {
-			return d.setToMapValue(v, m, true)
-		})
+	err := d.eachMergedEntry([]ast.Node{node}, func(entry *ast.MappingValueNode) error {
+		if entry.Key.IsMergeKey() {
+			return nil
+		}
+
+		return d.setToMapValue(entry, m, true)
 	})
 	if err != nil {
 		return nil, err
@@ -1835,18 +1810,14 @@ func (d *Decoder) keyToNodeMap(node ast.Node, ignoreMergeKey bool, getKeyOrValue
 		}
 	}
 	keyToNodeMap := map[string]ast.Node{}
-	var merged []map[string]ast.Node
+	var from []ast.Node
 	for _, entry := range astutils.EntriesOf(mapNode) {
 		keyNode := entry.Key
 		if keyNode.IsMergeKey() {
 			if ignoreMergeKey {
 				continue
 			}
-			mergeMap, err := d.mergedKeyToNodeMap(entry.Value, ignoreMergeKey, getKeyOrValueNode)
-			if err != nil {
-				return nil, err
-			}
-			merged = append(merged, mergeMap)
+			from = append(from, entry.Value)
 
 			continue
 		}
@@ -1874,13 +1845,22 @@ func (d *Decoder) keyToNodeMap(node ast.Node, ignoreMergeKey bool, getKeyOrValue
 	// beside a key also written by the base was rejected as a duplicate, though
 	// overriding is the purpose of a merge. The key is not written twice: it is written once
 	// here and once in another mapping.
-	for _, m := range merged {
-		for k, v := range m {
-			if _, own := keyToNodeMap[k]; own {
-				continue
-			}
-			keyToNodeMap[k] = v
+	err = d.eachMergedEntry(from, func(entry *ast.MappingValueNode) error {
+		if entry.Key.IsMergeKey() {
+			return nil
 		}
+		key, named, err := d.entryName(entry.Key)
+		if err != nil {
+			return err
+		}
+		if _, held := keyToNodeMap[key]; named && !held {
+			keyToNodeMap[key] = getKeyOrValueNode(entry)
+		}
+
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 
 	return keyToNodeMap, nil
@@ -1911,66 +1891,69 @@ func tagErrorToken(n *ast.TagNode) *token.Token {
 	return n.Value.GetToken()
 }
 
-// mergedKeyToNodeMap reads the node named by a "<<", which is a mapping or a sequence
-// of them. getMapNode folds a sequence into one MapNode.
-//
-// The keys are not validated against one another, and the first one written wins.
-// Two mappings of a sequence may write the same key, as in "<<: [*one, *two]" where
-// both write "b". The YAML 1.1 merge spec gives the key to the mapping named first,
-// and does not reject the document.
-func (d *Decoder) mergedKeyToNodeMap(
-	node ast.Node, ignoreMergeKey bool, getKeyOrValueNode func(*ast.MappingValueNode) ast.Node,
-) (map[string]ast.Node, error) {
-	d.stepIn()
-	defer d.stepOut()
-	if d.isExceededMaxDepth() {
-		return nil, yamlerrors.ErrExceededMaxDepth
-	}
+// mergeSource is a node named by a "<<": a mapping, or a sequence of them.
+type mergeSource struct {
+	node ast.Node
+	// element marks an element of a merge sequence, which must be a mapping.
+	element bool
+	// depth counts the "<<" keys followed to reach the node.
+	depth int
+}
 
-	keyToNodeMap := map[string]ast.Node{}
-	hold := func(k string, v ast.Node) {
-		if _, held := keyToNodeMap[k]; !held {
-			keyToNodeMap[k] = v
-		}
+// eachMergedEntry calls visit on each entry that the "<<" keys of a mapping bring in. from holds the values of those
+// keys, in document order.
+//
+// It calls visit in the order of [merges.Fold], so a caller that has read the mapping's own entries, and keeps the
+// first entry of each key, applies the precedence of the merge type. An earlier mapping of a merge sequence is read
+// whole, with the entries of its own "<<", before the next.
+//
+// visit also receives the "<<" entries of the sources, for their comments. eachMergedEntry follows them itself.
+func (d *Decoder) eachMergedEntry(from []ast.Node, visit func(*ast.MappingValueNode) error) error {
+	if len(from) == 0 {
+		return nil
 	}
-	err := d.eachMergeSource(node, func(mapNode ast.MapNode) error {
-		// Read the own keys of the mapping first, then the entries brought in by its own "<<".
-		var merges []ast.Node
-		for _, entry := range astutils.EntriesOf(mapNode) {
-			keyNode := entry.Key
-			if keyNode.IsMergeKey() {
-				if !ignoreMergeKey {
-					merges = append(merges, entry.Value)
+	sources := make([]mergeSource, 0, len(from))
+	for _, node := range from {
+		sources = append(sources, mergeSource{node: node, depth: 1})
+	}
+	depth := d.decodeDepth
+	defer func() { d.decodeDepth = depth }()
+
+	return merges.Fold(sources, func(src mergeSource) ([]mergeSource, error) {
+		d.decodeDepth = depth + src.depth
+		if d.isExceededMaxDepth() {
+			return nil, yamlerrors.ErrExceededMaxDepth
+		}
+		if !src.element {
+			if err := d.refuseMergeTags(src.node); err != nil {
+				return nil, err
+			}
+			if seq := d.mergeSequence(src.node); seq != nil {
+				elements := make([]mergeSource, 0, len(seq.Values))
+				for _, one := range seq.Values {
+					elements = append(elements, mergeSource{node: one, element: true, depth: src.depth})
 				}
 
-				continue
-			}
-
-			key, named, err := d.entryName(keyNode)
-			if err != nil {
-				return err
-			}
-			if named {
-				hold(key, getKeyOrValueNode(entry))
-			}
-		}
-		for _, from := range merges {
-			nested, err := d.mergedKeyToNodeMap(from, ignoreMergeKey, getKeyOrValueNode)
-			if err != nil {
-				return err
-			}
-			for k, v := range nested {
-				hold(k, v)
+				return elements, nil
 			}
 		}
 
-		return nil
+		mapNode, err := d.getMapNode(src.node, false)
+		if err != nil {
+			return nil, err
+		}
+		var nested []mergeSource
+		for _, entry := range astutils.EntriesOf(mapNode) {
+			if entry.Key.IsMergeKey() {
+				nested = append(nested, mergeSource{node: entry.Value, depth: src.depth + 1})
+			}
+			if err := visit(entry); err != nil {
+				return nil, err
+			}
+		}
+
+		return nested, nil
 	})
-	if err != nil {
-		return nil, err
-	}
-
-	return keyToNodeMap, nil
 }
 
 func (d *Decoder) keyToValueNodeMap(node ast.Node, ignoreMergeKey bool) (map[string]ast.Node, error) {
@@ -2291,13 +2274,13 @@ func (d *Decoder) rangeMapEntries(src ast.Node, ignoreMergeKey bool, claims func
 		repeatErr = astutils.RefuseRepeats(m, true)
 	}
 
-	var merges []ast.Node
+	var from []ast.Node
 
 	for _, entry := range astutils.EntriesOf(mapNode) {
 		keyNode := entry.Key
 		if keyNode.IsMergeKey() {
 			if !ignoreMergeKey {
-				merges = append(merges, entry.Value)
+				from = append(from, entry.Value)
 			}
 
 			continue
@@ -2319,17 +2302,26 @@ func (d *Decoder) rangeMapEntries(src ast.Node, ignoreMergeKey bool, claims func
 		// The walk applies the merges once the mapping closes, after it finds the repeat, so it merges nothing.
 		return repeatErr
 	}
-	if len(merges) == 0 {
+	if len(from) == 0 {
 		return nil
 	}
 	var clashErr error
 	if claims != nil && !d.allowDuplicateMapKey {
 		visit = d.refuseNameClash(mapNode, claims, visit, &clashErr)
 	}
-	for _, from := range merges {
-		if err := d.rangeMergedEntries(from, ignoreMergeKey, visit); err != nil {
+	err = d.eachMergedEntry(from, func(entry *ast.MappingValueNode) error {
+		if entry.Key.IsMergeKey() {
+			return nil
+		}
+		name, named, err := d.entryName(entry.Key)
+		if err != nil || !named {
 			return err
 		}
+
+		return visit(name, entry.Key, entry.Value, entry, true)
+	})
+	if err != nil {
+		return err
 	}
 
 	return clashErr
@@ -2368,51 +2360,6 @@ func (d *Decoder) refuseNameClash(
 
 		return visit(name, keyNode, valueNode, entry, merged)
 	}
-}
-
-// rangeMergedEntries calls visit on the entries of the node named by a "<<". That node is a
-// mapping or a sequence of them, and each mapping is read whole before the next. See
-// eachMergeSource.
-func (d *Decoder) rangeMergedEntries(src ast.Node, ignoreMergeKey bool, visit mapEntryFunc) error {
-	d.stepIn()
-	defer d.stepOut()
-	if d.isExceededMaxDepth() {
-		return yamlerrors.ErrExceededMaxDepth
-	}
-
-	return d.eachMergeSource(src, func(mapNode ast.MapNode) error {
-		var merges []ast.Node
-
-		for _, entry := range astutils.EntriesOf(mapNode) {
-			keyNode := entry.Key
-			if keyNode.IsMergeKey() {
-				if !ignoreMergeKey {
-					merges = append(merges, entry.Value)
-				}
-
-				continue
-			}
-
-			name, named, err := d.entryName(keyNode)
-			if err != nil {
-				return err
-			}
-			if !named {
-				continue
-			}
-			if err := visit(name, keyNode, entry.Value, entry, true); err != nil {
-				return err
-			}
-		}
-
-		for _, from := range merges {
-			if err := d.rangeMergedEntries(from, ignoreMergeKey, visit); err != nil {
-				return err
-			}
-		}
-
-		return nil
-	})
 }
 
 // entryName returns the name of the entry for a mapping key. named is false
@@ -3257,23 +3204,15 @@ func (d *Decoder) orderedEntriesOf(src ast.Node) (MapSlice, error) {
 // over the default of a struct field. Only a key written by the mapping or by an earlier "<<"
 // stops it.
 func (d *Decoder) decodeMap(dst reflect.Value, src ast.Node) error {
-	_, err := d.decodeMapKeys(dst, src, false)
-
-	return err
-}
-
-// decodeMapKeys is decodeMap. When idsWanted is true, or when the mapping holds a "<<", it also returns the YAML
-// identity of each key it wrote, by Go key: mergeIntoMap compares them with the keys a merge brings in.
-func (d *Decoder) decodeMapKeys(dst reflect.Value, src ast.Node, idsWanted bool) (codecutils.KeyIDs, error) {
 	d.stepIn()
 	defer d.stepOut()
 	if d.isExceededMaxDepth() {
-		return nil, yamlerrors.ErrExceededMaxDepth
+		return yamlerrors.ErrExceededMaxDepth
 	}
 
 	mapNode, err := d.mapNodeOf(src, d.merging, d.merging)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	mapType := dst.Type()
 	// A repeat stops the document after this mapping, as on the walk: the entries are decoded first,
@@ -3284,7 +3223,6 @@ func (d *Decoder) decodeMapKeys(dst reflect.Value, src ast.Node, idsWanted bool)
 		mapValue = reflect.MakeMap(mapType)
 	}
 	keyType := mapValue.Type().Key()
-	valueType := mapValue.Type().Elem()
 	// keyMap records the keys written by this mapping, its own and the merged
 	// ones. A later merge must skip them. The keys held before in the map of the
 	// caller are not in keyMap.
@@ -3293,91 +3231,138 @@ func (d *Decoder) decodeMapKeys(dst reflect.Value, src ast.Node, idsWanted bool)
 	// Two equal keys in it come from the sequence, where the earlier
 	// mapping wins. They are not the repeated key rejected by 3.2.1.1.
 	folded := d.merging
-	var foundErr, clashErr error
+	var clashErr error
 	entries := astutils.MapEntriesOwnFirst(mapNode)
 	var ids codecutils.KeyIDs
-	if idsWanted || slices.ContainsFunc(entries, func(e astutils.MapEntry) bool { return e.Merged }) {
+	if slices.ContainsFunc(entries, func(e astutils.MapEntry) bool { return e.Merged }) {
 		ids = codecutils.KeyIDs{}
 	}
+	w := mapWriter{dst: dst, value: mapValue, written: keyMap}
+
+	var from []ast.Node
 	for _, entry := range entries {
-		key := entry.Key
-		value := entry.Value
-		if entry.Merged && repeatErr != nil {
-			// The walk applies the merges once the mapping closes, after it finds the repeat, so it merges nothing.
-			break
-		}
 		if entry.Merged {
-			// The merge type gives the own keys of a mapping precedence over the
-			// keys brought in by a "<<", and an earlier "<<" precedence over a
-			// later one. mergeIntoMap gets both by writing only keys not yet written.
-			// The own entries went in first, and the merges are read in
-			// document order.
-			//
-			// This branch does not call validateDuplicateKey. A merge sequence
-			// lets two of its mappings define one key, and a
-			// merged key equal to an own key is the override defined by the type.
-			// Neither is the repeated key rejected by 3.2.1.1.
-			if err := d.mergeIntoMap(mapValue, keyMap, ids, value, &clashErr); err != nil {
-				return nil, err
-			}
+			from = append(from, entry.Value)
 
 			continue
 		}
-
-		k, decodeKeyAs, skip, err := d.mapEntryKey(mapValue, keyMap, key, folded, repeatErr)
+		k, decodeKeyAs, skip, err := d.mapEntryKey(mapValue, keyMap, entry.Key, folded, repeatErr)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if skip {
 			continue
 		}
-		ids.Record(k, key)
-		if valueType.Kind() == reflect.Pointer && ast.IsNull(value) {
-			// Set the pointer to nil.
-			mapValue.SetMapIndex(k, reflect.Zero(valueType))
-			continue
+		ids.Record(k, entry.Key)
+		if err := d.writeMapEntry(&w, k, decodeKeyAs, entry.Key, entry.Value); err != nil {
+			return err
 		}
-		prevEntry := d.enterEntry(key.GetToken())
-		dstValue, err := d.createDecodedNewValue(valueType, reflect.Value{}, value)
-		d.entryKey = prevEntry
-		if stopsTheDocument(err) {
-			keepBeforeRepeat(err, dst, mapValue, k, dstValue, decodeKeyAs)
+	}
+	if repeatErr != nil {
+		// The walk applies the merges once the mapping closes, after it finds the repeat, so it merges nothing.
+		from = nil
+	}
 
-			return nil, err
+	// The merge type gives the own keys of a mapping precedence over the keys brought in by a "<<", so the own
+	// entries went in first. A merged key goes in only where neither the mapping nor an earlier source wrote it.
+	//
+	// This does not call validateDuplicateKey. A merge sequence lets two of its mappings define one key, and a
+	// merged key equal to an own key is the override defined by the type. Neither is the repeated key rejected by
+	// 3.2.1.1.
+	err = d.eachMergedEntry(from, func(entry *ast.MappingValueNode) error {
+		if entry.Key.IsMergeKey() {
+			return nil
 		}
-		if err != nil && foundErr == nil {
-			foundErr = err
+		k, decodeKeyAs, err := d.decodeMapKey(keyType, entry.Key)
+		if err != nil {
+			return err
 		}
-		if !dstValue.IsValid() {
-			// SetMapIndex deletes the key for an invalid value, and that removed the
-			// entry of the caller.
-			continue
-		}
+		held := k
 		if !k.IsValid() {
-			// Expect a nil key.
-			nilKey := d.createDecodableValue(decodeKeyAs)
-			keyMap[nilKey.Interface()] = struct{}{}
-			mapValue.SetMapIndex(nilKey, dstValue)
-			continue
+			held = d.createDecodableValue(decodeKeyAs)
 		}
-		if decodeKeyAs.Kind() != k.Kind() {
-			return nil, yamlerrors.NewSyntax(
-				fmt.Sprintf("cannot convert %q type to %q type", k.Kind(), keyType.Kind()),
-				key.GetToken(),
-			)
+		if !held.Comparable() {
+			return yamlerrors.NewUnhashableKey(codecutils.DynamicTypeOf(k), entry.Key.GetToken())
 		}
-		mapValue.SetMapIndex(k, dstValue)
+		if _, wrote := keyMap[held.Interface()]; wrote {
+			if id, named := codecutils.IDOf(entry.Key); named && clashErr == nil && !d.allowDuplicateMapKey {
+				clashErr = ids.Clash(held.Interface(), id, mapType)
+			}
+
+			return nil
+		}
+		keyMap[held.Interface()] = struct{}{}
+		ids.Record(k, entry.Key)
+
+		return d.writeMapEntry(&w, k, decodeKeyAs, entry.Key, entry.Value)
+	})
+	if err != nil {
+		return err
 	}
 	dst.Set(mapValue)
 	if repeatErr != nil {
 		// The repeat stops the document, so it goes up even after a field error.
-		return ids, repeatErr
+		return repeatErr
 	}
 	if clashErr != nil {
-		return ids, clashErr
+		return clashErr
 	}
 
-	return ids, foundErr
+	return w.fieldErr
+}
+
+// mapWriter holds the state of decodeMap: the map being filled, and the destination it goes to.
+type mapWriter struct {
+	dst, value reflect.Value
+	// written holds the keys the mapping has written, its own and the merged ones.
+	written map[any]struct{}
+	// fieldErr keeps the first error that does not stop the document.
+	fieldErr error
+}
+
+// writeMapEntry decodes value, and writes it in w under k, the decoded form of key. It returns an error that stops the
+// document, and keeps any other in w.
+func (d *Decoder) writeMapEntry(w *mapWriter, k reflect.Value, decodeKeyAs reflect.Type, key, value ast.Node) error {
+	valueType := w.value.Type().Elem()
+	if valueType.Kind() == reflect.Pointer && ast.IsNull(value) {
+		// Set the pointer to nil.
+		w.value.SetMapIndex(k, reflect.Zero(valueType))
+
+		return nil
+	}
+	prevEntry := d.enterEntry(key.GetToken())
+	dstValue, err := d.createDecodedNewValue(valueType, reflect.Value{}, value)
+	d.entryKey = prevEntry
+	if stopsTheDocument(err) {
+		keepBeforeRepeat(err, w.dst, w.value, k, dstValue, decodeKeyAs)
+
+		return err
+	}
+	if err != nil && w.fieldErr == nil {
+		w.fieldErr = err
+	}
+	if !dstValue.IsValid() {
+		// SetMapIndex deletes the key for an invalid value, and that removed the
+		// entry of the caller.
+		return nil
+	}
+	if !k.IsValid() {
+		// Expect a nil key.
+		nilKey := d.createDecodableValue(decodeKeyAs)
+		w.written[nilKey.Interface()] = struct{}{}
+		w.value.SetMapIndex(nilKey, dstValue)
+
+		return nil
+	}
+	if decodeKeyAs.Kind() != k.Kind() {
+		return yamlerrors.NewSyntax(
+			fmt.Sprintf("cannot convert %q type to %q type", k.Kind(), w.value.Type().Key().Kind()),
+			key.GetToken(),
+		)
+	}
+	w.value.SetMapIndex(k, dstValue)
+
+	return nil
 }
 
 // mapRepeat returns the error for a key the parse recorded as repeated in mapNode, read into a map of mapType.
@@ -3412,54 +3397,6 @@ func keepBeforeRepeat(err error, dst, mapValue, k, value reflect.Value, decodeKe
 	}
 	mapValue.SetMapIndex(k, value)
 	dst.Set(mapValue)
-}
-
-// mergeIntoMap decodes value, the mapping brought in by a "<<", into a map of its own. It copies into mapValue
-// each entry whose key is not yet in written, and records the key in written.
-//
-// The merged mapping is decoded apart because mapValue may be the map of the caller, which decodeMap writes into.
-// Decoding the merge straight into it would write over the own entries of the mapping.
-//
-// Each mapping of a merge sequence is decoded whole before the next, so an
-// earlier one wins with the entries of its own "<<". See eachMergeSource.
-//
-// ids holds the YAML identity of each key written so far, and is nil when nothing compares them. A merged key that
-// lands on a written Go key under another identity, such as 1 over "1" in a map[string]T or 1 over 1.0 in a
-// map[float64]T, is a second key and not the override a merge allows: clash keeps the first such error, and the
-// map is written on as for a repeat. Under AllowDuplicateMapKey the earlier key stays, as before.
-func (d *Decoder) mergeIntoMap(
-	mapValue reflect.Value, written map[any]struct{}, ids codecutils.KeyIDs, value ast.Node, clash *error,
-) error {
-	return d.eachMergeNode(value, func(source ast.Node, inSequence bool) error {
-		merged := reflect.New(mapValue.Type()).Elem()
-		leave := func() {}
-		if !inSequence {
-			// A sequence here belongs to the merge, and decodeMap reads it
-			// only under a merge.
-			leave = d.enterMerge()
-		}
-		sourceIDs, err := d.decodeMapKeys(merged, source, ids != nil)
-		leave()
-		if err != nil {
-			return err
-		}
-		iter := merged.MapRange()
-		for iter.Next() {
-			key := iter.Key().Interface()
-			if _, wrote := written[key]; wrote {
-				if *clash == nil && !d.allowDuplicateMapKey {
-					*clash = ids.Clash(key, sourceIDs[key], mapValue.Type())
-				}
-
-				continue
-			}
-			written[key] = struct{}{}
-			ids.Set(key, sourceIDs[key])
-			mapValue.SetMapIndex(iter.Key(), iter.Value())
-		}
-
-		return nil
-	})
 }
 
 // decodeMapKey decodes key into a map whose keys are of keyType, and returns the key with the type it was decoded as.

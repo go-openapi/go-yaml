@@ -96,18 +96,6 @@ func TestMapEntriesOwnFirst(t *testing.T) {
 	assert.True(t, entries[2].Merged)
 }
 
-func TestEachMergedEntry(t *testing.T) {
-	m := mappingOf(t, "a: 1\nb: 2\n")
-
-	var names []string
-	require.NoError(t, EachMergedEntry(m, func(v ast.Node) error {
-		names = append(names, v.(*ast.MappingValueNode).Key.GetToken().Value)
-
-		return nil
-	}))
-	assert.Equal(t, []string{"a", "b"}, names)
-}
-
 func TestCountNodes(t *testing.T) {
 	aliasCost := func(target string) int {
 		base := "a: &x " + target + "\n"
