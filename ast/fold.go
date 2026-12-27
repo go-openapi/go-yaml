@@ -31,12 +31,14 @@ var ErrMergeRefused = errors.New("the merge names no mapping")
 // 1.2 -- is an ordinary key, and stays.
 //
 // FoldMerges returns [ErrMergeRefused] for a "<<" that names no mapping, [ErrAliasCycle] for a merge whose source
-// holds it, and [ErrAliasBudget] for a tree whose merges read too many entries. The tree may be partly folded when it returns an error.
+// holds it, and [ErrAliasBudget] for a tree whose merges read too many entries or copy too many nodes. The tree may be partly folded when it returns an error.
 func FoldMerges(n Node) error {
 	names := &foldKeyNames{targets: make(map[Node]string)}
+	nodes := countNodes(n)
 	f := folder{folding: &folding{
 		dropped: make(map[Node]bool),
-		reader:  newMergeReader(countNodes(n), names.name),
+		reader:  newMergeReader(nodes, names.name),
+		budget:  limits.Values(nodes),
 	}}
 	Walk(f, n)
 	if f.err != nil || len(f.dropped) == 0 {
@@ -60,6 +62,9 @@ type folding struct {
 	// dropped holds every node under the "<<" entries the fold removed.
 	dropped map[Node]bool
 	reader  *mergeReader
+	// copied counts the nodes of the merged entries, which the fold clones, and budget bounds them. The reader counts
+	// an entry for one, whatever its value holds.
+	copied, budget int
 }
 
 // folder walks the tree.
@@ -91,6 +96,12 @@ func (f folder) Visit(n Node) Visitor {
 	}
 	for i, entry := range entries {
 		if merged[entry] {
+			f.copied += countNodes(entry)
+			if f.copied > f.budget {
+				f.err = fmt.Errorf("%w: the merged entries", ErrAliasBudget)
+
+				return nil
+			}
 			copied, _ := Clone(entry).(*MappingValueNode)
 			dropComments(copied)
 			entries[i] = copied
