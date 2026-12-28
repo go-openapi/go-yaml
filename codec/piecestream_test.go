@@ -293,3 +293,31 @@ func (r *repeated) Read(p []byte) (int, error) {
 
 	return n, nil
 }
+
+// TestKeptDocumentsKeepTheirStrings decodes into any and reads every document again at the end of the stream, because
+// the documents copy their strings into chunks they share.
+func TestKeptDocumentsKeepTheirStrings(t *testing.T) {
+	const docs = 3000
+	var src strings.Builder
+	for i := range docs {
+		fmt.Fprintf(&src, "---\nname: document %d\nlist: [a%d, b%d]\n", i, i, i)
+	}
+
+	for name, reader := range map[string]io.Reader{
+		"reader": strings.NewReader(src.String()), "buffer": bytes.NewBufferString(src.String()),
+	} {
+		t.Run(name, func(t *testing.T) {
+			dec := codec.NewDecoder(reader)
+			got := make([]any, docs)
+			for i := range got {
+				require.NoError(t, dec.Decode(&got[i]))
+			}
+			for i, v := range got {
+				require.Equal(t, map[string]any{
+					"name": fmt.Sprintf("document %d", i),
+					"list": []any{fmt.Sprintf("a%d", i), fmt.Sprintf("b%d", i)},
+				}, v)
+			}
+		})
+	}
+}

@@ -294,6 +294,7 @@ func (st *walkState) reset(v reflect.Value) {
 		// The budgets cover the stream, so the next document counts from where this one stopped.
 		st.built, st.merged = st.values.built, st.values.merged
 	}
+	previous := st.values
 	st.values, st.anyInto = nil, reflect.Value{}
 	st.broken = nil
 
@@ -304,6 +305,10 @@ func (st *walkState) reset(v reflect.Value) {
 			text: &st.text, share: st.share, declared: st.declared, stringKeys: st.stringKeys, ordered: st.ordered,
 			allowRepeats: st.allowRepeats,
 			built:        st.built, budget: st.budget, merged: st.merged, mergeBudget: st.mergeBudget,
+		}
+		if previous != nil {
+			st.values.strs = previous.strs
+			st.values.strs.NextDocument()
 		}
 
 		return
