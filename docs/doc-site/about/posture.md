@@ -68,6 +68,9 @@ Each document of a stream is read on its own:
 - A `codec.Decoder` reads one document per call to `Decode`. A document that fails to decode fails its own call, and
   the next call reads the next document.
 - A parse error stops the stream: every later call returns the same error.
+- A `...` line is optional between two documents, unless a directive follows. A `%YAML` or `%TAG` line may stand at the
+  start of the stream or after a `...`, as in the grammar's `l-yaml-stream`. Under a `---` with no `...` between them, it
+  is an error: `a '...' line must end the document above a directive`.
 - An anchor belongs to its document. An alias to an earlier document's anchor is an error.
 
 ### Anchors and aliases
