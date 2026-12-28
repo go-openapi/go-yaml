@@ -42,3 +42,19 @@ func TestArenaBoxHoldsWhatItWasGiven(t *testing.T) {
 	}
 	assert.Len(t, m, len(got), "boxed strings key a map, one entry each")
 }
+
+func TestNextDocumentSharesTheTextChunkOnly(t *testing.T) {
+	var a Arena
+	first := a.Value("first")
+	text, slab := &a.text[0], &a.strs[0]
+
+	a.Share(true)
+	a.NextDocument()
+	second := a.Value("second")
+
+	assert.Equal(t, "first", first)
+	assert.Equal(t, "second", second)
+	assert.Same(t, text, &a.text[0])
+	assert.NotSame(t, slab, &a.strs[0])
+	assert.Nil(t, a.shared)
+}

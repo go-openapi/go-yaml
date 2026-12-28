@@ -49,15 +49,35 @@ every: 7d
 
 // endsnippet:broken
 
+// snippet:long
+// The second document takes 48 bytes, its "---" line included.
+const long = `name: backup
+every: 1h
+---
+name: report-on-every-host-of-the-fleet
+every: 1d
+---
+name: purge
+every: 7d
+`
+
+// endsnippet:long
+
 // snippet:loop
 // stops reports an error after which the decoder reads nothing more of the stream.
+// An error without a position comes from the reader, or from MaxDocumentSize.
 func stops(err error) bool {
-	return errors.Is(err, yerrors.ErrSyntax) || errors.Is(err, yerrors.ErrExceededMaxDepth)
+	var inDocument *yerrors.Error
+
+	return !errors.As(err, &inDocument) ||
+		errors.Is(err, yerrors.ErrSyntax) ||
+		errors.Is(err, yerrors.ErrUnknownAnchor) ||
+		errors.Is(err, yerrors.ErrExceededMaxDepth)
 }
 
 // readJobs decodes one Job per document, and goes on past a document that fails.
-func readJobs(w io.Writer, r io.Reader) {
-	dec := codec.NewDecoder(r)
+func readJobs(w io.Writer, r io.Reader, opts ...codec.DecodeOption) {
+	dec := codec.NewDecoder(r, opts...)
 	for i := 0; ; i++ {
 		var j Job
 		err := dec.Decode(&j)
@@ -87,9 +107,9 @@ func firstLine(err error) string {
 
 // Example reads a stream whose second document holds a value that does not fit its field.
 func Example() {
-	// snippet:run
+	// snippet:runjobs
 	readJobs(os.Stdout, strings.NewReader(jobs))
-	// endsnippet:run
+	// endsnippet:runjobs
 
 	// Output:
 	// document 0: {Name:backup Every:1h}
@@ -105,5 +125,41 @@ func Example_syntaxError() {
 
 	// Output:
 	// document 0: {Name:backup Every:1h}
-	// document 1: stream stops: [5:1] a flow collection continues on a line that is not indented past the one it started on
+	// document 1: stream stops: [4:7] a flow sequence is not closed by ']'
+}
+
+// Example_maxDocumentSize reads a stream whose second document is longer than the limit.
+func Example_maxDocumentSize() {
+	// snippet:runlong
+	readJobs(os.Stdout, strings.NewReader(long), codec.MaxDocumentSize(32))
+	// endsnippet:runlong
+
+	// Output:
+	// document 0: {Name:backup Every:1h}
+	// document 1: stream stops: document too large: the document at line 3 holds more than 32 bytes
+}
+
+// Example_unknownAlias reads a stream whose second document names an anchor of the first.
+func Example_unknownAlias() {
+	readJobs(os.Stdout, strings.NewReader("name: &n backup\n---\nname: *n\n---\nname: purge\n"))
+
+	// Output:
+	// document 0: {Name:backup Every:}
+	// document 1: stream stops: [3:8] could not find alias "n"
+}
+
+// brokenConn is a connection that was reset.
+type brokenConn struct{}
+
+func (brokenConn) Read([]byte) (int, error) { return 0, errors.New("connection reset") }
+
+// Example_readerError reads a stream whose reader fails after two documents.
+func Example_readerError() {
+	sent := strings.NewReader("name: backup\n---\nname: report\n...\nname: pur")
+	readJobs(os.Stdout, io.MultiReader(sent, brokenConn{}))
+
+	// Output:
+	// document 0: {Name:backup Every:}
+	// document 1: {Name:report Every:}
+	// document 2: stream stops: connection reset
 }

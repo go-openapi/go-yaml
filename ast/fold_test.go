@@ -6,6 +6,7 @@ package ast_test
 import (
 	"fmt"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -198,4 +199,25 @@ func TestKYAMLMergeComparesKeysByText(t *testing.T) {
 	got, err := renderKYAML(t, "<<: {1: a}\n'1': b\n", ast.LayoutKYAMLCompact, parser.WithMergeKeys())
 	require.NoError(t, err)
 	assert.Equal(t, "---\n{\"1\": \"b\"}\n", got)
+}
+
+// TestFoldMergesBoundsTheNodesItCopies checks that a large value merged many times is rejected: 7 kB of source would
+// add a million nodes to the tree. A small value merged as often folds.
+func TestFoldMergesBoundsTheNodesItCopies(t *testing.T) {
+	t.Parallel()
+
+	fold := func(size int) error {
+		var b strings.Builder
+		b.WriteString("a: &a {k: [" + strings.Repeat("1,", size) + "]}\n")
+		for i := range 500 {
+			b.WriteString("b" + strconv.Itoa(i) + ": {<<: *a}\n")
+		}
+		file, err := parser.ParseBytes([]byte(b.String()), parser.WithMergeKeys())
+		require.NoError(t, err)
+
+		return ast.FoldMerges(file.Docs[0].Body)
+	}
+
+	require.NoError(t, fold(20))
+	require.ErrorIs(t, fold(2000), ast.ErrAliasBudget)
 }

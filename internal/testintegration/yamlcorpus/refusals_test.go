@@ -270,6 +270,12 @@ func TestARefusalSignatureKeepsTheParserAndDropsTheDocument(t *testing.T) {
 // cases: 9,421 of 28,289 refused. Four of the new ones draw "a flow collection
 // continues on a line that is not indented past the one it started on" and one
 // "a tag cannot hold _".
+//
+// Re-baselined on 2026-12-28 when "a _ line must end the document above a directive" arrived. It takes 5 of the cases
+// that "a directive must be followed by a _ line" held. The same cases are refused.
+//
+// Re-baselined the same day for conformance-suites v0.0.10: 9,427 of 28,385 refused. The curated cases on directives
+// draw 6 more of "a _ line must end the document above a directive".
 var parserComplaints = map[string]int{
 	"\\U takes eight hexadecimal digits":                                                     183,
 	"\\u takes four hexadecimal digits":                                                      169,
@@ -278,6 +284,7 @@ var parserComplaints = map[string]int{
 	"_ is not a scalar, and a flow collection has no sequence entries":                       28,
 	"_ is not a scalar, and an explicit key needs a space after it":                          6,
 	"a _ in a tag must be followed by two hexadecimal digits":                                39,
+	"a _ line must end the document above a directive":                                       11,
 	"a _ tag must stand on _":                                                                44,
 	"a block mapping cannot start on the _ line":                                             1,
 	"a block mapping cannot start on the line of its anchor":                                 3,
@@ -288,7 +295,7 @@ var parserComplaints = map[string]int{
 	"a block sequence cannot start on the line of its tag":                                   8,
 	"a comment must be preceded by a space, and a scalar cannot begin with _":                68,
 	"a comment must be separated from a block scalar header by a space":                      5,
-	"a directive must be followed by a _ line":                                               449,
+	"a directive must be followed by a _ line":                                               444,
 	"a directive must be named right after its _":                                            31,
 	"a document holds one root node, and this stands past it":                                1156,
 	"a document takes at most one YAML directive":                                            1,

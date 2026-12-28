@@ -56,6 +56,7 @@ func init() {
 			"IsNeedQuoted":             reflect.ValueOf(q.IsNeedQuoted),
 			"KeyName":                  reflect.ValueOf(q.KeyName),
 			"KeyNameOfBigFloat":        reflect.ValueOf(q.KeyNameOfBigFloat),
+			"KeyNameOfDecimal":         reflect.ValueOf(q.KeyNameOfDecimal),
 			"KeyNameOfFloat":           reflect.ValueOf(q.KeyNameOfFloat),
 			"LiteralBlockHeader":       reflect.ValueOf(q.LiteralBlockHeader),
 			"MakeMappingKey":           reflect.ValueOf(q.MakeMappingKey),

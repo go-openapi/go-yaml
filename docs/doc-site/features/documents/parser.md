@@ -41,6 +41,7 @@ document has one entry; `---` starts another.
 | `WithAllowDuplicateMapKey` | accepts a repeated key instead of refusing it: a decoder keeps the last value, `ToJSON` keeps the first |
 | `WithJSONCompatible` | rejects a document JSON cannot hold, with `ErrNotJSON`: a collection as a key, `.inf`, a cycle. `1:` and `"1":` in one mapping write one JSON name; the parse records that pair in `Duplicates`, and `ToJSON` rejects it |
 | `WithJSONSyntax` | rejects a document not written as JSON, with `ErrNotJSONSyntax`: `a: b`, a comment, an anchor, a single quote, a trailing `,` |
+| `WithFirstLine` | numbers the first line `n` instead of 1, to parse a part of a longer text; offsets still count from the start of the source |
 | `WithOmitNodePaths` | stops recording each node's path |
 | `WithChunkSize` | how many tokens one chunk of the token arena holds |
 | `WithOnComplete` | calls a function with each node as the parser finishes it |

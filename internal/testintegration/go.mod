@@ -5,7 +5,7 @@ go 1.26.0
 require (
 	github.com/go-openapi/go-yaml v0.0.8
 	github.com/go-openapi/jsonpointer v1.0.2
-	github.com/go-openapi/testify/v2 v2.8.1
+	github.com/go-openapi/testify/v2 v2.9.1
 	github.com/go-playground/validator/v10 v10.30.3
 	github.com/google/go-cmp v0.7.0
 	go.yaml.in/yaml/v3 v3.0.6
@@ -21,10 +21,10 @@ require (
 
 require (
 	github.com/gabriel-vasile/mimetype v1.4.15 // indirect
-	github.com/go-openapi/conformance-suites v0.0.6
-	github.com/go-openapi/conformance-suites/yaml/consensus v0.0.6
-	github.com/go-openapi/conformance-suites/yaml/corpus v0.0.6
-	github.com/go-openapi/conformance-suites/yaml/yamlgen v0.0.6
+	github.com/go-openapi/conformance-suites v0.0.10
+	github.com/go-openapi/conformance-suites/yaml/consensus v0.0.10
+	github.com/go-openapi/conformance-suites/yaml/corpus v0.0.10
+	github.com/go-openapi/conformance-suites/yaml/yamlgen v0.0.10
 	github.com/go-playground/locales v0.14.1 // indirect
 	github.com/go-playground/universal-translator v0.18.1 // indirect
 	github.com/leodido/go-urn v1.5.0 // indirect

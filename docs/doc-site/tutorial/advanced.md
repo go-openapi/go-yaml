@@ -15,7 +15,7 @@ all the same.
 
 A directive is a line starting with `%`, written before the `---` that opens a document. `%YAML 1.1` reads that one
 document as YAML 1.1, where `yes` is a boolean and `0100` an octal number, 64. The next document goes back to the
-reader's default, YAML 1.2. See [YAML versions](../../features/values/yaml-versions/) for every scalar the two versions
+reader's default, YAML 1.2. To put a directive on a later document, end the one above with `...`. See [YAML versions](../../features/values/yaml-versions/) for every scalar the two versions
 read differently.
 
 ## The %TAG directive
