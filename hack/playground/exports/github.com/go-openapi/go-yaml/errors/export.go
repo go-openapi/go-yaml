@@ -31,6 +31,7 @@ func init() {
 		AliasTypes: map[string]reflect.Type{},
 		Vars: map[string]reflect.Value{
 			"ErrDecodeRequiredPointerType":  reflect.ValueOf(&q.ErrDecodeRequiredPointerType),
+			"ErrDocumentTooLarge":           reflect.ValueOf(&q.ErrDocumentTooLarge),
 			"ErrDuplicateKey":               reflect.ValueOf(&q.ErrDuplicateKey),
 			"ErrExceededMaxDepth":           reflect.ValueOf(&q.ErrExceededMaxDepth),
 			"ErrExcessiveAliasing":          reflect.ValueOf(&q.ErrExcessiveAliasing),

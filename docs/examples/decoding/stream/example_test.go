@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"strings"
-	"testing/iotest"
 
 	"github.com/go-openapi/go-yaml/codec"
 	yerrors "github.com/go-openapi/go-yaml/errors"
@@ -149,10 +148,15 @@ func Example_unknownAlias() {
 	// document 1: stream stops: [3:8] could not find alias "n"
 }
 
+// brokenConn is a connection that was reset.
+type brokenConn struct{}
+
+func (brokenConn) Read([]byte) (int, error) { return 0, errors.New("connection reset") }
+
 // Example_readerError reads a stream whose reader fails after two documents.
 func Example_readerError() {
-	reset := iotest.ErrReader(errors.New("connection reset"))
-	readJobs(os.Stdout, io.MultiReader(strings.NewReader("name: backup\n---\nname: report\n...\nname: pur"), reset))
+	sent := strings.NewReader("name: backup\n---\nname: report\n...\nname: pur")
+	readJobs(os.Stdout, io.MultiReader(sent, brokenConn{}))
 
 	// Output:
 	// document 0: {Name:backup Every:}
