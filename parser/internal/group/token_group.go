@@ -569,6 +569,8 @@ type directiveState struct {
 	name     *TapeToken // the '%' joined with its name
 	values   []*TapeToken
 	comments []*TapeToken
+	// opened is set from a "---" to the next "...", where no directive may stand.
+	opened bool
 }
 
 // explicitKey is what groupExplicitKeys holds between two tokens: the '?' and

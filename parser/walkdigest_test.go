@@ -144,7 +144,11 @@ func TestTheWalkHandsOverTheSameTree(t *testing.T) {
 // Re-baselined on 2026-11-27 when an explicit entry with no ':' took its '?' as its token, as
 // ast.MappingValueNode.Start documents, where it held the key content's first token. Seven documents moved, each
 // holding such an entry ("? a", "? []: x", spec example 2.25's "!!set"), and no other.
-const fixedWalkDigest = "bc96af916ff19c2b0d558f5cfe756a6dca7b89ed1f7d625b7df6c685cf61c425"
+//
+// Re-baselined on 2026-12-28 when a directive began to need a "..." above it once a "---" has opened a document. Three
+// Test Suite documents moved, in the message only, and each was refused before: directive-variants/01,
+// missing-document-end-marker-before-directive and yaml-directive-without-document-end-marker.
+const fixedWalkDigest = "3dd95ba2935761e98f6aa2c44dde7065d36900cc3d593b150f4277af2b91f075"
 
 // digestVisitor writes each node it is handed, so a node the walk reads from a reused cell changes the digest.
 type digestVisitor struct {

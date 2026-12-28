@@ -46,10 +46,9 @@ func asking(t stance.Table, src []byte) ([]byte, bool) {
 		return nil, false
 	}
 
-	// A document already opening with a marker takes the directive above it;
-	// anything else needs the marker too, since a directive has to be followed
-	// by one.
-	if bytes.HasPrefix(src, []byte("---")) {
+	// A document opening with a marker or with a directive of its own takes the directive above it. Anything else needs
+	// the marker too, since a directive has to be followed by one, and none may stand under a "---" (9.2).
+	if bytes.HasPrefix(src, []byte("---")) || bytes.HasPrefix(src, []byte("%")) {
 		return append([]byte("%YAML 1.1\n"), src...), true
 	}
 
