@@ -46,6 +46,10 @@ Early days. The API remains subject to changes.
 > The [posture][doc-yamlposture] we have adopted for various YAML puzzles may be debatable and
 > might need to be revisited.
 
+See the activity of all go-openapi projects at a glance [here][dashboard-url].
+
+Monitor all security fixes and releases at a glance [there][security-url].
+
 ## Motivation & goals
 
 1. At `go-openapi` we consume and produce a lot of YAML. A typical API spec can be a fairly large document,
@@ -215,6 +219,8 @@ every other component this library is built on, are recorded in the [NOTICE](./N
 [doc-yamlposture]: https://go-openapi.github.io/go-yaml/about/posture/
 [doc-conformance-suites]: https://go-openapi.github.io/go-yaml/conformance-suites/
 [doc-consensus-report]: https://go-openapi.github.io/conformance-suites/reference/consensus/
+[dashboard-url]: https://go-openapi.github.io/doc-site/dashboard
+[security-url]: https://go-openapi.github.io/doc-site/security
 <!-- Reference material -->
 [yamlspec]: https://yaml.org/spec/1.2.2/
 [yamltypes]: https://yaml.org/type/
