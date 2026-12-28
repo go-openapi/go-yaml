@@ -203,8 +203,9 @@ const (
 //
 // A value that does not fit its field leaves that field alone, and Decode reads the rest of the document, then returns
 // the first such error. An error that stops one document, such as a repeated key, fails that call only: the next call
-// reads the next document. A syntax error, or a document nested past the depth limit, stops the stream, and every later
-// call returns it.
+// reads the next document. An error of the parser stops the stream, and every later call returns it: a syntax error, an
+// alias naming no anchor, or a document nested past the depth limit. So does an error of the reader, and a document
+// longer than [MaxDocumentSize] allows.
 //
 // A document ends at the "---" of the next one, at a "...", or at the end of the stream. Reading from a connection,
 // Decode returns the last document sent once one of them arrives, so a sender ends each document with "..." to have it

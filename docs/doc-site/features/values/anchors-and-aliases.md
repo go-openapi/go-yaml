@@ -174,16 +174,21 @@ apply the same limits, and return an error matching
   one. Keys do not count.
 - **Merges.** Each source of a `<<` counts for one, plus one for each entry
   written in it, every time it is read. `!!merge <<` counts the same.
-
 - **Text.** The bytes of keys and scalars count when an alias makes a copy of
   them: in the output of `ToJSON`, and in a `[]byte`, a `RawMessage` or the
   argument of an unmarshaler. Strings do not count, because the aliases of one
   string share it.
 
 The first two limits are 1024, plus 32 for each byte of the source. The limit on
-text is 1 MiB, plus 256 for each byte. They hold over the whole stream.
-A document with no alias never reaches them. `NodeToValue` has no source to
-measure, so it counts the nodes of the tree, and the bytes of their text.
+text is 1 MiB, plus 256 for each byte. A document with no alias never reaches
+them.
+
+A `Decoder` applies the limits to the stream: a document may use what the bytes
+read up to its end allow, less what the documents before it used. A document past
+a limit fails its own `Decode`, and the next call reads the next document.
+
+`NodeToValue` has no source to measure, so it counts the nodes of the tree, and
+the bytes of their text.
 
 `ToJSONTokens` limits the merges only; set `Budget` to limit the tokens.
 

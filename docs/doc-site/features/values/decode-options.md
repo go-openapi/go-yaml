@@ -2,7 +2,7 @@
 title: Decode options
 weight: 30
 description: |
-  The eighteen `DecodeOption`s, grouped by what they change, and the four
+  The nineteen `DecodeOption`s, grouped by what they change, and the four
   that do nothing on their own.
 ---
 
@@ -70,6 +70,14 @@ through the codec. When the rest of the document matters too, work on
 | `RecursiveDir(bool)` | `ReferenceDirs` walks subdirectories |
 
 See [Anchors and aliases](../anchors-and-aliases/).
+
+## A long stream
+
+`MaxDocumentSize(n)` caps the bytes of one document read by a `Decoder`, its
+directives, comments and `---` line included. Past the cap, `Decode` returns
+`errors.ErrDocumentTooLarge` and the stream stops. `codec.Unmarshal` ignores the
+option: its caller holds the document already. See
+[One document in memory](../marshal-unmarshal/#one-document-in-memory).
 
 ## The rest
 

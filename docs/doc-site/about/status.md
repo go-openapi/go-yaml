@@ -19,9 +19,6 @@ The parts that remain very much in flux are the `ast` and the `transform` packag
 
 ## Not built
 
-- **Streaming.** Every entry point holds the whole document. `codec.NewDecoder`
-  takes an `io.Reader`, but reads all of it on the first call to `Decode`, before
-  it parses the first document.
 - **Documents of 1 TiB or more.** The scanner rejects a source of 1 TiB or
   more, because a `token.Position` stores its offset in 40 bits. It also
   rejects a line of 2 GiB or more, a line indented by 16,777,216 blanks or more,
@@ -29,6 +26,8 @@ The parts that remain very much in flux are the `ast` and the `transform` packag
 
 ## Not planned
 
+- **Streaming inside a document.** `codec.NewDecoder` reads a stream one document
+  at a time, and holds the source of that document whole.
 - **Encodings other than UTF-8.** Convert a UTF-16 or UTF-32 document to UTF-8
   before you parse it.
 

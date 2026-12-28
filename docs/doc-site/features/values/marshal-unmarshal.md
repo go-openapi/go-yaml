@@ -80,6 +80,35 @@ for {
 Documents in one stream are independent: an anchor declared in one is not visible
 from the next. See [Anchors and aliases](../anchors-and-aliases/).
 
+An error in the values of a document fails its own `Decode`, and the next call
+reads the next document. A syntax error stops the stream: every later call
+returns it, so return on it instead of going on. See
+[A stream of documents](../../../examples/decoding/stream/) for a loop that tells the
+two apart.
+
+### One document in memory
+
+The decoder reads `r` as `Decode` needs it and holds one document at a time. A
+long stream takes the memory of its longest document, and the first `Decode`
+returns before the stream ends. Each document is still read whole before it is
+decoded.
+
+A document ends at the `---` of the next one, at a `...` line, or at the end of
+the stream. On a connection that stays open, `Decode` waits for one of them, so
+end each document with `...` to have it decoded at once.
+
+`codec.MaxDocumentSize(n)` caps the bytes of one document. `Decode` returns
+`errors.ErrDocumentTooLarge` past the cap, and the stream stops there. There is
+no cap by default, so set one when you read from a sender you do not trust.
+
+The line of an error counts from the start of the stream. The offset of its
+token counts from the start of the document.
+
+A `*bytes.Buffer` already holds the stream in memory. The decoder reads the
+documents in place, without copying them, so do not write to the buffer until the
+stream is decoded. Offsets then count from the start of the stream. With
+`MaxDocumentSize`, the decoder reads a buffer as it reads any other reader.
+
 ## Letting a type encode itself
 
 Five interfaces: two pairs, and `NodeUnmarshaler`. Implement one of the first two on your type and

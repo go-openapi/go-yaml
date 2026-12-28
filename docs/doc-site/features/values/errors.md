@@ -45,7 +45,12 @@ the token and therefore the position.
 The conditions the library distinguishes: syntax, type mismatch, overflow,
 duplicate key, unknown field, unknown anchor, recursive alias, excessive
 aliasing, exceeded depth, unhashable key, not-JSON, not-JSON syntax, unexpected
-node type, validation, and an error from a type that decodes itself.
+node type, a document too large for `codec.MaxDocumentSize`, validation, and an
+error from a type that decodes itself.
+
+An error in a document carries its position. An error of the reader has none, and
+neither has a document that is too large: `errors.As` finds no `*errors.Error` in
+them.
 
 ## A value that does not fit its field
 

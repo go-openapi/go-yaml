@@ -52,10 +52,13 @@ You do not have to choose once.
 
 ## Streaming
 
-Not built. A parse reads the whole document before it returns.
-`parser.WithOnComplete` is the seam a streaming API will use and is marked an
-experiment; it does not bound what the parse holds. See
-[Status](../../about/status/).
+`codec.NewDecoder` reads a stream of documents from an `io.Reader` and holds one
+document at a time. See
+[Reading a stream of documents](../../features/values/marshal-unmarshal/#reading-a-stream-of-documents).
+
+One document is always read whole. `parser.ParseBytes`, `Parser.Walk` and
+`codec.ToJSON` take the whole source as a `[]byte`. `Parser.Walk` hands over each
+node without building the tree.
 
 ## The packages, in dependency order
 

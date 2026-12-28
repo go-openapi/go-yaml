@@ -138,6 +138,14 @@ A few shapes in the document still send the rest of a decode to the tree,
 such as an anchor or an alias inside an `any` field of a struct, or used as a
 key.
 
+## A stream of documents
+
+A `codec.Decoder` holds one document of its stream at a time, on the walk and on
+the tree. Its peak follows the longest document, not the length of the stream. An
+option that sends a decode to the tree builds the tree of one document. A
+`*bytes.Buffer` holds the whole stream already, and with such an option the
+decoder builds the tree of every document in it at once.
+
 ## Other paths
 
 [`internal/benchmarks/README.md`](https://github.com/go-openapi/go-yaml/tree/master/internal/benchmarks/README.md)
