@@ -68,4 +68,4 @@ two names. A shared value is also built once, however many aliases name it.
 - **Into `any`.** Under the default, `<<` stays in the decoded map as a key
   whose value is the defaults mapping.
 
-The rules in full: [Anchors, aliases and merge keys](../../../values/anchors-and-aliases/).
+The rules in full: [Anchors, aliases and merge keys](../../../features/values/anchors-and-aliases/).

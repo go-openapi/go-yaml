@@ -76,7 +76,7 @@ Using a document generator allows us to stress the `go-yaml` parser with tens of
 The parser reads YAML 1.2 unless a document's `%YAML` directive or the option `parser.WithYAMLVersion` wants 1.1 explicitly.
 
 The two read some plain scalars differently: 1.1 reads `yes` as true and `0100` as 64.
-See also [YAML versions and tags](../../values/yaml-versions/).
+See also [YAML versions and tags](../../features/values/yaml-versions/).
 
 ## Reporting a new test case document
 

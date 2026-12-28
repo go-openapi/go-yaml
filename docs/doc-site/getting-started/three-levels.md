@@ -8,7 +8,7 @@ description: |
 
 ## Start here
 
-Answer yes to any of these and you want [the document layer](../../documents/):
+Answer yes to any of these and you want [the document layer](../../features/documents/):
 
 - the output has to keep the input's key order, or its comments
 - you have to report a line and a column back to a user
@@ -17,12 +17,12 @@ Answer yes to any of these and you want [the document layer](../../documents/):
   wider than `int64`, a subtree shared by an anchor
 - you only need one value out of a large document
 
-Otherwise you want [the codec](../../values/): `Marshal`, `Unmarshal`, a struct,
+Otherwise you want [the codec](../../features/values/): `Marshal`, `Unmarshal`, a struct,
 done.
 
 ## What each layer costs you
 
-| | [documents](../../documents/) | [values](../../values/) |
+| | [documents](../../features/documents/) | [values](../../features/values/) |
 |---|---|---|
 | entry point | `parser.ParseBytes` | `yaml.Unmarshal` |
 | you get | a tree of `ast.Node` | your Go type |
