@@ -273,6 +273,9 @@ func TestARefusalSignatureKeepsTheParserAndDropsTheDocument(t *testing.T) {
 //
 // Re-baselined on 2026-12-28 when "a _ line must end the document above a directive" arrived. It takes 5 of the cases
 // that "a directive must be followed by a _ line" held. The same cases are refused.
+//
+// Re-baselined the same day for conformance-suites v0.0.10: 9,427 of 28,385 refused. The curated cases on directives
+// draw 6 more of "a _ line must end the document above a directive".
 var parserComplaints = map[string]int{
 	"\\U takes eight hexadecimal digits":                                                     183,
 	"\\u takes four hexadecimal digits":                                                      169,
@@ -281,7 +284,7 @@ var parserComplaints = map[string]int{
 	"_ is not a scalar, and a flow collection has no sequence entries":                       28,
 	"_ is not a scalar, and an explicit key needs a space after it":                          6,
 	"a _ in a tag must be followed by two hexadecimal digits":                                39,
-	"a _ line must end the document above a directive":                                       5,
+	"a _ line must end the document above a directive":                                       11,
 	"a _ tag must stand on _":                                                                44,
 	"a block mapping cannot start on the _ line":                                             1,
 	"a block mapping cannot start on the line of its anchor":                                 3,

@@ -304,7 +304,7 @@ func shapeFamilies() [][]stance.Shape {
 // corpus. TestTheLibraryMatchesItsDeclaredStance does the same for the patterns.
 //
 // An Undecided outcome fails: it means a tag the table never declared, and every document carrying it goes unscored.
-// A disagreement fails unless [mislabelledShapes] or a Verdict entry of [yamlcorpus.Departures] names the shape.
+// A disagreement fails unless a Verdict entry of [yamlcorpus.Departures] names the shape.
 func TestEveryShapeMatchesTheDeclaredStance(t *testing.T) {
 	rec := yamloracle.NewRecognizer(1024)
 
@@ -333,8 +333,7 @@ func TestEveryShapeMatchesTheDeclaredStance(t *testing.T) {
 
 			got := reads(s.Src)
 			agrees := (want == stance.Accept) == (got == nil)
-			_, mislabelled := mislabelledShapes[s.Name]
-			explained := mislabelled || verdicts[s.Name]
+			explained := verdicts[s.Name]
 
 			switch {
 			case agrees && explained:
@@ -346,18 +345,4 @@ func TestEveryShapeMatchesTheDeclaredStance(t *testing.T) {
 	}
 
 	t.Logf("%d shapes scored", scored)
-}
-
-// mislabelledShapes holds the shapes whose tags in yamlbuild v0.0.4 leave out the one that decides them, and the
-// tag they miss.
-//
-// Each uses a mapping as a key, which the decoder refuses as yamlbuild.TagKeyNotAScalar, and none carries that tag:
-// the three key shapes carry key/not-a-string only, the reach shape no tag at all. GoYAML scores each one as
-// accepted, and the library refuses it with "a mapping cannot be a key in a Go map". Drop an entry once yamlbuild
-// tags the shape.
-var mislabelledShapes = map[string]stance.Tag{
-	"an explicit key whose own key is explicit":         yamlbuild.TagKeyNotAScalar,
-	"two collection keys in one mapping":                yamlbuild.TagKeyNotAScalar,
-	"a collection written as a flow entry's key alone":  yamlbuild.TagKeyNotAScalar,
-	"an explicit entry in a flow mapping used as a key": yamlbuild.TagKeyNotAScalar,
 }

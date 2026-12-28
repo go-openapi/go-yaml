@@ -87,6 +87,15 @@ func TestToJSONMatchesTheValueConverter(t *testing.T) {
 
 			continue
 		}
+		if gotErr == nil && errors.Is(wantErr, yamlerrors.ErrDuplicateKey) &&
+			strings.Contains(wantErr.Error(), "decode to one float64") {
+			// The value converter decodes into Go values, where 1.0 and 1.00000000000000000001 are one float64 key.
+			// JSON names a key by its text, so ToJSON writes both.
+			t.Logf("%s: two keys in JSON and one in Go: %v", src.name, firstLine(wantErr.Error()))
+			skipped++
+
+			continue
+		}
 		if wantErr != nil || gotErr != nil {
 			// Both must refuse, and for the same reason: a converter that
 			// accepts what the other refuses is a different converter.
