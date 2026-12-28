@@ -83,7 +83,7 @@ func TestDecodedStringsLeaveTheDocument(t *testing.T) {
 
 		var v any
 		require.NoError(t, dec.Decode(&v))
-		require.Nil(t, dec.stream, "did not take the tree path")
+		require.False(t, dec.onWalk(), "did not take the tree path")
 		var got []string
 		walkStrings(v, &got)
 		require.GreaterOrEqual(t, len(got), 20, "the document writes more strings")

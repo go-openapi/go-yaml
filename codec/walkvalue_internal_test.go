@@ -87,7 +87,7 @@ func TestReferenceStreamBuildsATree(t *testing.T) {
 
 	var v any
 	require.NoError(t, dec.Decode(&v))
-	assert.Nil(t, dec.stream, "the reference decoder walked the source")
+	assert.False(t, dec.onWalk(), "the reference decoder walked the source")
 	assert.NotNil(t, dec.parsedFile, "the reference decoder built no tree")
 }
 
@@ -158,13 +158,13 @@ func TestStreamSwitchesFromWalkToTree(t *testing.T) {
 
 	var first any
 	require.NoError(t, dec.Decode(&first))
-	require.NotNil(t, dec.stream, "the first document was not walked")
+	require.True(t, dec.onWalk(), "the first document was not walked")
 	assert.Equal(t, "map[a:1]", fmt.Sprintf("%v", first), "first document")
 
 	// A RawMessage holds its source text, which the walk drops, so it goes to the tree.
 	var second RawMessage
 	require.NoError(t, dec.Decode(&second))
-	assert.Nil(t, dec.stream, "the Decoder stayed on the walking path")
+	assert.False(t, dec.onWalk(), "the Decoder stayed on the walking path")
 	assert.Contains(t, string(second), "two", "second document")
 
 	// The stream carries on from where the walk left it rather than starting

@@ -793,7 +793,7 @@ func TestUseStringKeysWalksAndAgreesWithTheTree(t *testing.T) {
 				assert.Equalf(t, built, walked, "%T: the two paths disagree", walked)
 				if _, isStruct := walked.(*doc); !isStruct || !tc.anchored {
 					// An anchor inside an "any" field sends the decode to the tree. See errNeedsTheTree.
-					assert.NotNilf(t, dec.stream, "%T was not walked", walked)
+					assert.Truef(t, dec.onWalk(), "%T was not walked", walked)
 				}
 			}
 		})
@@ -853,7 +853,7 @@ func TestUseOrderedMapWalksAndAgreesWithTheTree(t *testing.T) {
 					assert.Equalf(t, built, walked, "%s, %T: the two paths disagree", name, walked)
 					if _, isStruct := walked.(*doc); !isStruct || !tc.anchored {
 						// An anchor inside an "any" field sends the decode to the tree. See errNeedsTheTree.
-						assert.NotNilf(t, dec.stream, "%s, %T was not walked", name, walked)
+						assert.Truef(t, dec.onWalk(), "%s, %T was not walked", name, walked)
 					}
 				}
 			}
@@ -931,7 +931,7 @@ func TestValidatorWalksAndAgreesWithTheTree(t *testing.T) {
 					assert.Equalf(t, built, walked, "%s: the two paths disagree", name)
 				}
 				if !tc.anchored {
-					assert.NotNilf(t, dec.stream, "%s: the document was not walked", name)
+					assert.Truef(t, dec.onWalk(), "%s: the document was not walked", name)
 				}
 				if tc.fails && (!tc.repeats || name == "AllowDuplicateMapKey") {
 					require.ErrorIsf(t, walkErr, yamlerrors.ErrValidation, "%s", name)
@@ -1386,7 +1386,7 @@ func TestAStrictDecodeWalks(t *testing.T) {
 	var v strict
 	require.NoError(t, dec.Decode(&v))
 	assert.Equal(t, 1, v.A)
-	require.NotNil(t, dec.stream, "the struct was not walked")
+	require.True(t, dec.onWalk(), "the struct was not walked")
 }
 
 // TestADuplicateKeyDecodeWalks checks that AllowDuplicateMapKey no longer sends a struct decode to the tree.
@@ -1398,7 +1398,7 @@ func TestADuplicateKeyDecodeWalks(t *testing.T) {
 	var v repeated
 	require.NoError(t, dec.Decode(&v))
 	assert.Equal(t, 2, v.A)
-	require.NotNil(t, dec.stream, "the struct was not walked")
+	require.True(t, dec.onWalk(), "the struct was not walked")
 }
 
 // TestARootOtherThanAStructWalks checks that a slice, a string map, a scalar and a pointer at the root take the walk.
@@ -1414,7 +1414,7 @@ func TestAStructHoldingAFieldTheTreeReadsWalks(t *testing.T) {
 	dec := NewDecoder(bytes.NewReader([]byte("when: 2001-12-14\norder: {a: 1}\nraw: [1]\ntext: x\n")))
 	var v holder
 	require.NoError(t, dec.Decode(&v))
-	assert.NotNil(t, dec.stream, "the struct was not walked")
+	assert.True(t, dec.onWalk(), "the struct was not walked")
 	assert.Equal(t, 2001, v.When.Year())
 	assert.Equal(t, "x", v.Text.text)
 }
@@ -1424,6 +1424,6 @@ func TestARootOtherThanAStructWalks(t *testing.T) {
 	for _, dst := range []any{new([]int), new(map[string]int), new(int), &p} {
 		dec := NewDecoder(bytes.NewReader([]byte("1\n")))
 		_ = dec.Decode(dst)
-		assert.NotNilf(t, dec.stream, "%T was not walked", dst)
+		assert.Truef(t, dec.onWalk(), "%T was not walked", dst)
 	}
 }

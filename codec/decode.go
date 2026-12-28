@@ -138,9 +138,21 @@ type Decoder struct {
 	// stream would overwrite.
 	walkParser *parser.Parser
 	failed     bool
+
+	// pieces reads the stream one document at a time. It is nil for a stream held in memory. See decodePiece.
+	// spare holds the one of the stream before a reset, for its buffer.
+	pieces, spare *pieceReader
+	// maxDocumentSize bounds a document read by pieces, in bytes. See MaxDocumentSize.
+	maxDocumentSize int
+	// firstLine numbers the first line of src in the stream, where src is one document of it, and is 0 otherwise.
+	firstLine int
 }
 
 // NewDecoder returns a decoder that reads the stream from r, with the given options.
+//
+// The decoder reads r as [Decoder.Decode] needs it and holds one document at a time, so a long stream takes the memory
+// of its longest document. Use [MaxDocumentSize] to bound that one. When r is a [bytes.Buffer] the decoder reads the
+// documents where they are, without copying them: do not write to the buffer until the stream is decoded.
 func NewDecoder(r io.Reader, opts ...DecodeOption) *Decoder {
 	d := &Decoder{}
 	d.init(r, opts)
@@ -167,8 +179,13 @@ func (d *Decoder) ResetWithReader(r io.Reader, opts ...DecodeOption) {
 	// The arena's chunk holds the text of strings already returned, and its free tail is reused as it stands.
 	strs := d.strs
 
+	pieces := d.pieces
+	if d.failed {
+		pieces = nil
+	}
+
 	d.init(r, opts)
-	d.walkParser, d.strs = walkParser, strs
+	d.walkParser, d.strs, d.spare = walkParser, strs, pieces
 }
 
 const (
@@ -189,6 +206,16 @@ const (
 // reads the next document. A syntax error, or a document nested past the depth limit, stops the stream, and every later
 // call returns it.
 //
+// A document ends at the "---" of the next one, at a "...", or at the end of the stream. Reading from a connection,
+// Decode returns the last document sent once one of them arrives, so a sender ends each document with "..." to have it
+// decoded at once. When the reader fails, Decode returns its error after the documents already complete.
+//
+// The limits on aliases and merges that [Unmarshal] describes cover the stream: a document may use what the bytes read
+// up to its end allow, less what the documents before it used.
+//
+// The line of an error counts from the start of the stream. The offset of its token counts from the start of the
+// document, unless the stream is a [bytes.Buffer].
+//
 // See [Unmarshal] for how a document maps to a Go value.
 func (d *Decoder) Decode(v any) error {
 	// failed stays set if decodeNext panics, so ResetWithReader drops a parser left mid-walk.
@@ -207,9 +234,15 @@ func (d *Decoder) DecodeFromNode(node ast.Node, v any) error {
 		return yamlerrors.ErrDecodeRequiredPointerType
 	}
 	if !d.isInitialized() {
-		// The caller passes a tree, so this never takes the walking path.
-		if err := d.decodeInit(reflect.Value{}); err != nil {
+		byPiece, err := d.openPieces()
+		if err != nil {
 			return err
+		}
+		if !byPiece {
+			// The caller passes a tree, so this never takes the walking path.
+			if err := d.decodeInit(reflect.Value{}); err != nil {
+				return err
+			}
 		}
 	}
 	// A node has no source of its own, and decodeInit budgeted the source of the reader.
@@ -262,12 +295,22 @@ func (d *Decoder) decodeNext(v any) error {
 	if d.streamErr != nil {
 		return yamlerrors.WithSource(d.streamErr, d.source)
 	}
+	if d.pieces != nil {
+		return yamlerrors.WithSource(d.decodePiece(rv), d.source)
+	}
 	if d.isInitialized() {
 		if err := d.decode(rv); err != nil {
 			return yamlerrors.WithSource(err, d.source)
 		}
 
 		return nil
+	}
+	if byPiece, err := d.openPieces(); err != nil {
+		d.streamErr = err
+
+		return yamlerrors.WithSource(err, d.source)
+	} else if byPiece {
+		return yamlerrors.WithSource(d.decodePiece(rv), d.source)
 	}
 	if err := d.decodeInit(rv); err != nil {
 		d.streamErr = err
@@ -3596,6 +3639,9 @@ func (d *Decoder) parserOptions() []parser.Option {
 		// anchors. parser.WithAnchors publishes them, so the parser accepts that alias.
 		opts = append(opts, parser.WithAnchors(d.referenceAnchorNodeMap))
 	}
+	if d.firstLine > 1 {
+		opts = append(opts, parser.WithFirstLine(d.firstLine))
+	}
 
 	// Append these last, so that a parser option set directly by the caller overrides
 	// one set on its behalf by a decode option.
@@ -3614,6 +3660,13 @@ func (d *Decoder) parse(bytes []byte) (*ast.File, error) {
 		return nil, parseErr
 	}
 	normalizedFile := &ast.File{}
+	// The map belongs to the caller. A stream read by pieces parses a document after decoding the ones before it, so
+	// the comments are collected in a map of their own, and those the caller already has stay.
+	callers := d.toCommentMap
+	if callers != nil {
+		d.toCommentMap = CommentMap{}
+		defer func() { d.toCommentMap = callers }()
+	}
 	for _, doc := range f.Docs {
 		if !doc.HoldsValue() {
 			continue
@@ -3648,8 +3701,9 @@ func (d *Decoder) parse(bytes []byte) (*ast.File, error) {
 		cm := CommentMap{}
 		maps.Copy(cm, d.toCommentMap)
 		d.commentMaps = append(d.commentMaps, cm)
-		for k := range d.toCommentMap {
-			delete(d.toCommentMap, k)
+		clear(d.toCommentMap)
+		if len(callers) > 0 && (d.pieces == nil || d.pieces.delivered == 0) {
+			clear(callers)
 		}
 	}
 
@@ -3662,7 +3716,9 @@ func (d *Decoder) parse(bytes []byte) (*ast.File, error) {
 // against the path of the node carrying it, and the map is keyed by those paths.
 func (d *Decoder) collectComments(body ast.Node) error {
 	// The decode after this one counts the merges and the aliases again, from 0.
-	defer func() { d.merged, d.built, d.text.written = 0, 0, 0 }()
+	merged, built, written := d.merged, d.built, d.text.written
+	defer func() { d.merged, d.built, d.text.written = merged, built, written }()
+	d.merged, d.built, d.text.written = 0, 0, 0
 	if err := d.countMerges(body); err != nil {
 		return err
 	}

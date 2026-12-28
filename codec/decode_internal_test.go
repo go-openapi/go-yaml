@@ -215,7 +215,7 @@ func TestAliasesAreIndependent(t *testing.T) {
 				var v any
 				dec := NewDecoder(bytes.NewReader([]byte(tc.src)), tc.opts...)
 				require.NoError(t, dec.Decode(&v))
-				require.NotNil(t, dec.stream, "the document was not walked")
+				require.True(t, dec.onWalk(), "the document was not walked")
 				var second, base string
 				read := func() {
 					var w struct {

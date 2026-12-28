@@ -4,6 +4,7 @@
 package codec_test
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -380,7 +381,13 @@ func TestADocumentErrorFailsOnlyItsOwnDocument(t *testing.T) {
 				if first.strict {
 					opts = append([]codec.DecodeOption{codec.DisallowUnknownField()}, opts...)
 				}
-				dec := codec.NewDecoder(strings.NewReader(first.src+"---\nb: two\n"), opts...)
+				var src io.Reader = strings.NewReader(first.src + "---\nb: two\n")
+				if first.spent {
+					// Read from memory, the budget is known from the start. Read as it comes, the stream adds to it with
+					// each document: see TestTheBudgetGrowsWithTheStream.
+					src = bytes.NewBufferString(first.src + "---\nb: two\n")
+				}
+				dec := codec.NewDecoder(src, opts...)
 
 				var broken doc
 				require.ErrorIs(t, dec.Decode(&broken), first.kind)

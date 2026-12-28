@@ -105,5 +105,5 @@ func Example_syntaxError() {
 
 	// Output:
 	// document 0: {Name:backup Every:1h}
-	// document 1: stream stops: [5:1] a flow collection continues on a line that is not indented past the one it started on
+	// document 1: stream stops: [4:7] a flow sequence is not closed by ']'
 }
