@@ -34,7 +34,7 @@ whatever does not fit.
 {{< code file="conversion/tojson/example_test.go" lang="json" output="Example_mergeKeys" >}}
 
 `parser.WithMergeKeys` makes `<<` merge the mapping it names, and changes
-nothing else. `ToJSON` takes any [parser option](../../../documents/parser/).
+nothing else. `ToJSON` takes any [parser option](../../../features/documents/parser/).
 
 ## Back to YAML
 
@@ -80,4 +80,4 @@ in JSON. `ToJSON` rejects the pair, at the second key.
 - **Several documents.** `ToJSON` converts the first document of a stream, and
   still returns an error if a later one cannot be converted.
 - **Tokens instead of one buffer.** See [JSON tokens as they arrive](../json-tokens/).
-- **The full list of what converts.** See [The JSON bridge](../../../documents/json/).
+- **The full list of what converts.** See [The JSON bridge](../../../features/documents/json/).

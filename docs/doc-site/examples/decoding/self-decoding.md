@@ -74,4 +74,4 @@ applies to one call and takes precedence over a registered function.
   `UnmarshalYAML(func(any) error) error`, decodes the value into a destination
   of your choice.
 
-The interfaces in full: [Marshal and Unmarshal](../../../values/marshal-unmarshal/#letting-a-type-encode-itself).
+The interfaces in full: [Marshal and Unmarshal](../../../features/values/marshal-unmarshal/#letting-a-type-encode-itself).

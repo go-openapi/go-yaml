@@ -24,7 +24,7 @@ without `parser.WithComments` has no comment to keep.
 
 {{< code file="documents/editvalue/example_test.go" lang="go" region="find" >}}
 
-`expressions.PathString` compiles a [YAMLPath](../../../documents/yamlpath/)
+`expressions.PathString` compiles a [YAMLPath](../../../features/documents/yamlpath/)
 expression. `FilterNode` returns the first node it matches, here the scalar
 `1.2.3` at line 3, column 10.
 
@@ -54,8 +54,8 @@ went with it.
 
 - **Render the tree instead.** `fmt.Print(f)` lays the whole document out by
   depth: `ports:` entries move to column 0 and the comment spacing is reset.
-  See [The syntax tree](../../../documents/ast/#editing-a-document-end-to-end).
-- **Keep the three spaces too.** [`transform.Walk`](../../../documents/transform/)
+  See [The syntax tree](../../../features/documents/ast/#editing-a-document-end-to-end).
+- **Keep the three spaces too.** [`transform.Walk`](../../../features/documents/transform/)
   rewrites the value token alone, so every other byte, the spacing included,
   is copied.
 - **Several edits.** `VerbatimFile` copies the source forward once. A tree

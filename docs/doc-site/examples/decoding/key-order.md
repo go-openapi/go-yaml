@@ -64,4 +64,4 @@ A field typed `codec.MapSlice` keeps its order with no option, and its
   comments and the layout as well, edit the document: see
   [Change one value, keep the file](../../documents/edit-one-value/).
 
-Reference: [Marshal and Unmarshal](../../../values/marshal-unmarshal/#ordered-mappings).
+Reference: [Marshal and Unmarshal](../../../features/values/marshal-unmarshal/#ordered-mappings).

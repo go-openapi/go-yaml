@@ -68,4 +68,4 @@ position set. The text goes after the `#` as given, so put the space in.
   [Change one value, keep the file](../../documents/edit-one-value/).
 - **Paths are required.** The map is keyed by the paths the parser records.
   `parser.WithOmitNodePaths` turns them off, and the map then comes back keyed
-  by empty strings. See [Comments](../../../values/comments/).
+  by empty strings. See [Comments](../../../features/values/comments/).

@@ -52,7 +52,7 @@ documentation quality. Still, the library is a sizable chunk of code to maintain
 
 - **To decode YAML into Go values**, and nothing else, use [`go.yaml.in/yaml/v3`](https://github.com/yaml/go-yaml).
   It is stable and maintained. The default struct tags of our `codec` match v3's:
-  a field is named after its `yaml` tag, or after its Go name lowercased. See also [Struct tags](../../values/struct-tags/).
+  a field is named after its `yaml` tag, or after its Go name lowercased. See also [Struct tags](../../features/values/struct-tags/).
   Notice that our library brings a few key differentiators that could help you if you hit some of `yaml/v3`'s limitations
   (ordered maps, binary strings, big numbers...).
 

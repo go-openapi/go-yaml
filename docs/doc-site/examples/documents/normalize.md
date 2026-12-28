@@ -22,8 +22,8 @@ leave the rest of the layout as written.
 
 {{< code file="documents/normalize/example_test.go" lang="yaml" output="Example" >}}
 
-[`transform.Normalize`](../../../documents/transform/) returns one transformer
-for [`transform.Walk`](../../../documents/transform/). Each option adds one
+[`transform.Normalize`](../../../features/documents/transform/) returns one transformer
+for [`transform.Walk`](../../../features/documents/transform/). Each option adds one
 rewrite, and all of them run in the same pass:
 
 - `StripComments()` drops each comment. A comment on a line of its own goes

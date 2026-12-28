@@ -77,7 +77,7 @@ ports:
 A struct is written in field order, a map in sorted key order. Sequence entries
 stay at their key's column; `codec.IndentSequence(true)` indents them. A field
 with no `yaml` tag is named by its Go name in lower case, so `MaxConns` is
-written `maxconns` — see [Struct tags](../values/struct-tags/).
+written `maxconns` — see [Struct tags](../features/values/struct-tags/).
 
 The root package holds `Marshal`, `Unmarshal`, `ToJSON` and `FromJSON` with no
 options. The same functions with options are in `codec`.
@@ -85,5 +85,5 @@ options. The same functions with options are in `codec`.
 ## Then what
 
 Read [Which layer you need](three-levels/). Most callers stay in
-[Decoding into Go values](../values/). Programs that edit, convert or report on
-a document read [Working with documents](../documents/).
+[Decoding into Go values](../features/values/). Programs that edit, convert or report on
+a document read [Working with documents](../features/documents/).

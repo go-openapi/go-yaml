@@ -64,10 +64,10 @@ Match the kind with `errors.Is` and `expressions.ErrNotFoundNode`.
 - **Point at a collection.** A block mapping's token is the `:` after its first
   key, not the key itself: the mapping under `web:` reports 3:10. Report a key's
   position for a collection value.
-- **Report positions while reading a large file.** A [walk](../../../documents/walk/)
+- **Report positions while reading a large file.** A [walk](../../../features/documents/walk/)
   hands each node over with its token, and never builds the tree. See
   [Read one subtree of a large file](../subtree/).
 
-See [YAMLPath](../../../documents/yamlpath/) for the path syntax, and
-[Tokens](../../../documents/tokens/#addressing-the-source) for what a position
+See [YAMLPath](../../../features/documents/yamlpath/) for the path syntax, and
+[Tokens](../../../features/documents/tokens/#addressing-the-source) for what a position
 counts.

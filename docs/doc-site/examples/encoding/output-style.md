@@ -77,5 +77,5 @@ read as something else in plain YAML, such as `set -e: on`.
 
 - **JSON output.** `codec.JSON()` writes JSON. To convert a YAML document to
   JSON without a Go value, see [YAML to JSON and back](../../conversion/yaml-json/).
-- **Every option.** [Encode options](../../../values/encode-options/) lists all
+- **Every option.** [Encode options](../../../features/values/encode-options/) lists all
   of them, with what each one leaves out.

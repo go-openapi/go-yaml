@@ -18,7 +18,7 @@ cd docs/examples
 go test -run Example -v ./decoding/unknownfields/
 ```
 
-> Examples for [Decoding into Go values](../values/) and [Working with documents](../documents/)
+> Examples for [Decoding into Go values](../features/values/) and [Working with documents](../features/documents/)
 > each describe how to use options and type in full. The dedicated examples below show them at work.
 
 {{< pages display="cards" description="true" >}}

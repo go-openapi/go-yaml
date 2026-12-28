@@ -72,6 +72,6 @@ With no field set, the renderer writes the source back byte for byte.
 - **An edit can leave a comma plain.** After a caller removes a value from a
   flow sequence, the `,` in front of the removed value is written plain.
 
-See [Rewriting a document](../../../documents/transform/#color) for the
-`Theme` fields, and [The syntax tree](../../../documents/ast/#writing-a-document-back-as-it-was)
+See [Rewriting a document](../../../features/documents/transform/#color) for the
+`Theme` fields, and [The syntax tree](../../../features/documents/ast/#writing-a-document-back-as-it-was)
 for `VerbatimFile`.

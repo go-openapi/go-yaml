@@ -56,4 +56,4 @@ case.
   and does not call it. `codec.UseJSONUnmarshaler()` converts the document to
   JSON and calls it.
 
-The naming rules in full: [Struct tags](../../../values/struct-tags/).
+The naming rules in full: [Struct tags](../../../features/values/struct-tags/).

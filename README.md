@@ -217,7 +217,7 @@ every other component this library is built on, are recorded in the [NOTICE](./N
 [maintainers-doc-site]: https://go-openapi.github.io/doc-site/maintainers/index.html
 [style-doc-site]: https://go-openapi.github.io/doc-site/contributing/style/index.html
 [doc-yamlposture]: https://go-openapi.github.io/go-yaml/about/posture/
-[doc-conformance-suites]: https://go-openapi.github.io/go-yaml/conformance-suites/
+[doc-conformance-suites]: https://go-openapi.github.io/conformance-suites/consensus/index.html
 [doc-consensus-report]: https://go-openapi.github.io/conformance-suites/reference/consensus/
 [dashboard-url]: https://go-openapi.github.io/doc-site/dashboard
 [security-url]: https://go-openapi.github.io/doc-site/security

@@ -9,7 +9,7 @@ description: |
 
 `yaml.Marshal(v)` and `yaml.Unmarshal(data, &v)` have the same signatures as in
 the three libraries below, so a call that passes no option compiles after you
-change the import path. The options live in [`codec`](../../values/):
+change the import path. The options live in [`codec`](../../features/values/):
 `codec.Marshal(v, opts...)` and `codec.Unmarshal(data, &v, opts...)`.
 
 A program that compiles can still decode differently. Every output on this page
@@ -33,7 +33,7 @@ To read a document as YAML 1.1 without a directive, pass
 `codec.WithParserOptions(parser.WithYAMLVersion(parser.YAML11))`. To merge `<<`
 keys and keep the rest of YAML 1.2, pass
 `codec.WithParserOptions(parser.WithMergeKeys())`. See
-[YAML versions](../../values/yaml-versions/).
+[YAML versions](../../features/values/yaml-versions/).
 
 ## Integers in an `any`
 
@@ -45,7 +45,7 @@ library. A type switch that tests for `int` misses every integer.
 
 The default struct tags are v3's: a field is named after its `yaml` tag, or
 after its Go name lowercased, and a `json` tag is not read. `omitempty` follows
-v3's rule. See [Struct tags](../../values/struct-tags/).
+v3's rule. See [Struct tags](../../features/values/struct-tags/).
 
 A repeated key is an error in both: `mapping key "a" already defined`.
 
@@ -56,7 +56,7 @@ into a `[]byte` here, and v3 cannot read `!!binary` into one. Under
 writes it. A byte array, `[N]byte`, stays a sequence.
 
 **The document tree is `ast`, not `yaml.Node`.** Parse with `parser.ParseBytes`
-to get an `*ast.File`, and see [Documents](../../documents/). A v3 `yaml.Node`
+to get an `*ast.File`, and see [Documents](../../features/documents/). A v3 `yaml.Node`
 still works as a field or in a hook, as below.
 
 {{% callout style="info" title="Hooks written for v3 keep working" %}}

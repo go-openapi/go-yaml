@@ -20,7 +20,7 @@ flow mapping.
 
 {{< code file="documents/xorder/example_test.go" lang="go" region="transformer" >}}
 
-[`transform.Walk`](../../../documents/transform/) calls `Piece` once for every
+[`transform.Walk`](../../../features/documents/transform/) calls `Piece` once for every
 token of the document, in source order, and `transform.Copy` writes a piece as
 the document wrote it. `xOrder` copies every piece, and writes one more entry
 in front of the first key of each property's schema.

@@ -46,11 +46,11 @@ In addition, we want this lib to bring tools for advanced work with YAML documen
 ## Features
 
 - full YAML 1.2 support, strict by default, with optionally relaxed constraints
-- [codec](./codec) for go: `Unmarshal`,`Marshal`,`Decoder`,`Encoder`
+- [codec](https://github.com/go-openapi/go-yaml/tree/master/codec) for go: `Unmarshal`,`Marshal`,`Decoder`,`Encoder`
   - also provides: fast, lossless `ToJSON` (from YAML), `FromJSON` (to YAML) transforms and a JSON tokenizer
-- low-level API: [parser](./parser), [renderer](./ast/render.go) able to render a document _verbatim_, extract comments, etc
+- low-level API: [parser](https://github.com/go-openapi/go-yaml/tree/master/parser), [renderer](https://github.com/go-openapi/go-yaml/blob/master/ast/render.go) able to render a document _verbatim_, extract comments, etc
 - document transforms (examples: colorizer, custom tag parser)
-- YAML path [expressions](./expressions)
+- YAML path [expressions](https://github.com/go-openapi/go-yaml/tree/master/expressions)
 - programmatic document API via `ast` representation of a YAML document
 
 See also our [documentation][doc-url] for a detailed presentation of these features, and the differences
@@ -94,7 +94,7 @@ and peaks at a twelfth to a twenty-eighth of v3's live heap (6.1 MiB against 117
 reads its JSON with the lexer of [go-openapi/core/json](https://github.com/go-openapi/core) and takes 22% to 34% of the
 time of v3's route, `json.Unmarshal` then `Marshal`.
 
-See [internal/benchmarks](./internal/benchmarks) for decoding into a struct, `ToJSON`, `FromJSON` and encoding, for
+See [internal/benchmarks](https://github.com/go-openapi/go-yaml/tree/master/internal/benchmarks) for decoding into a struct, `ToJSON`, `FromJSON` and encoding, for
 the command that reproduces these figures, and for how garbage collection decides the comparison: with the collector
 off, v3's simpler parse decodes citm_catalog, its flow-style form and twitter_status faster than ours.
 

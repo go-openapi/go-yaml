@@ -64,4 +64,4 @@ that field reads, `port`. The error now stands on `70000` at line 6.
 - **A stream.** The option works the same on `codec.NewDecoder`. See
   [A stream of documents](../stream/).
 
-The error kinds in full: [Errors](../../../values/errors/).
+The error kinds in full: [Errors](../../../features/values/errors/).

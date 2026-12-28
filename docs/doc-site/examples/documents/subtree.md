@@ -62,5 +62,5 @@ depth, and a kept subtree adds its own size.
 - **A path with sequences.** `pick` leaves an empty key for a sequence level.
   Track `Cursor.In()` and an index per depth to address `[n]`.
 
-See [Walking a stream](../../../documents/walk/) for the handover order, the life
+See [Walking a stream](../../../features/documents/walk/) for the handover order, the life
 of a node, and the rest of the `Cursor`.

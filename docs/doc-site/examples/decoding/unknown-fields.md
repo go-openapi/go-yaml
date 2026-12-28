@@ -36,7 +36,7 @@ else.
 
 An unknown field is an error about one field. The decoder records the first
 one and goes on filling the fields it knows, so `Port` still holds 9090. The
-error stops nothing else in the document. See [Errors](../../../values/errors/).
+error stops nothing else in the document. See [Errors](../../../features/values/errors/).
 
 ## Read the position
 
