@@ -48,7 +48,8 @@ parsed tree as it was.
   without the option, `<<` is an ordinary key, and `FoldMerges` leaves it.
   `!!merge <<` merges with or without it.
 - **The expansion is capped.** A document whose aliases name too much, such as
-  a billion-laughs document, returns `ast.ErrAliasBudget`. An alias inside the
+  a billion-laughs document, returns `ast.ErrAliasBudget`. `FoldMerges` returns
+  it too, when the merges read too many entries or copy too many nodes. An alias inside the
   node it names returns `ast.ErrAliasCycle`. The tree may be partly expanded
   when either returns.
 - **A merge must name a mapping.** `<<: 1` returns `ast.ErrMergeRefused`.

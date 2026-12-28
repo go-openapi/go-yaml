@@ -143,7 +143,7 @@ Three functions edit a tree in place, before it is rendered. Call them on a
 | `FoldMerges(n)` | replaces each `<<` entry that merges with the entries it brings in, after the mapping's own. |
 
 `ExpandAliases` returns `ErrAliasBudget` for a document whose aliases name too
-much, and both expansions return `ErrAliasCycle` for a node that holds an alias
+much, and `FoldMerges` for one whose merges do. Both return `ErrAliasCycle` for a node that holds an alias
 to itself. See [Expand aliases and merges](../../../examples/documents/expand/).
 
 ## Writing a document back as it was
