@@ -14,8 +14,8 @@ This module times six paths through go-openapi/go-yaml against the same paths in
 | Encode a struct | `BenchmarkTypedEncode` | `Marshal` | `Marshal` | `Marshal` |
 
 v3 has no converter in either direction, so its rows time the route a v3 user writes.
-`BenchmarkEncode` hands every library the same Go value, the one go-openapi's `Unmarshal` reads from the workload into
-an `any`. `BenchmarkTypedEncode` hands them citm_catalog decoded into its Go types, and checks that each output reads
+`BenchmarkEncode` passes every library the same Go value, which go-openapi's `Unmarshal` reads from the workload into
+an `any`. `BenchmarkTypedEncode` passes them citm_catalog decoded into its Go types, and checks that each output reads
 back into that value.
 
 The workloads are in [`internal/analysis/workloads`](../analysis/workloads). `BenchmarkTyped` decodes citm_catalog
@@ -184,8 +184,8 @@ Decode into `any`, beside the size of the value the decode returns:
 
 citm_catalog into its Go types peaks at 0.68 MiB with go-openapi, 11.31 MiB with v3 and 34.95 MiB with goccy.
 
-`Marshal`, beside the size of the YAML it writes. The value is built before the measurement, so a peak counts what the
-encoder holds on top of it:
+`Marshal`, beside the size of the YAML it writes. The value is built before the measurement, so a peak counts only the
+memory the encoder adds:
 
 | value | output | go-openapi | v3 | goccy |
 |---|---:|---:|---:|---:|

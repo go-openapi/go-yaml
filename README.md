@@ -161,7 +161,7 @@ Our work was also inspired by some of the ideas and designs proposed by:
 
 - the [YAML Test Suite][conformance], by [`@ingydotnet`][ingydotnet].
   This inspired us a companion project to generate [Conformance Test Suites][conformance-gen], for YAML and JSON.
-- [libfyaml][libfyaml](https://github.com/pantoniou/libfyaml), by [`@pantoniou`][pantoniou].
+- [libfyaml][libfyaml], by [`@pantoniou`][pantoniou].
   Arguably one of the best YAML library out there (`C`). We've used it a lot as a yardstick to compare against.
 - the [Perl reference parser][referenceparser], by [`@ingydotnet`][ingydotnet].
 - [`go.yaml.in/yaml/v3`][goyamlv3], by the go-yaml contributors (originally [`@niemeyer`][niemeyer], with ported seminal work from `Kirill Simonov`)
