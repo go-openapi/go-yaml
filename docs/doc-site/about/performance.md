@@ -119,8 +119,7 @@ It also takes the tree when the destination is a `yaml.Node` of
   the keys no field names.
 
 Every other field keeps the walk. For a field the tree decoder reads by rules
-of its own, the walk keeps that field's node and hands the tree decoder that
-one node:
+of its own, the walk keeps that field's node and passes it to the tree decoder:
 
 - a `time.Time`, `time.Duration`, `MapSlice`, `MapSliceSeq` or `MapItem`;
 - a `yaml.Node` of `go.yaml.in/yaml/v3`;

@@ -4,20 +4,19 @@ weight: 20
 description: |
   Read, query and change a YAML document without turning it into Go values.
 
-  Key order, comments, positions, non-string keys and numbers Go cannot hold —
-  all of it survives, because nothing is projected onto a Go type.
+  Key order, comments, positions, non-string keys and numbers Go cannot hold
+  are all kept, because nothing is converted to a Go type.
 ---
 
-Most YAML libraries offer one thing: fill a Go value from a document, or write a
-document from a Go value. That is the job the [codec](../values/) does, and for
-configuration read once into a struct it is the right job.
+Most YAML libraries fill a Go value from a document, or write a document from a
+Go value. The [codec](../values/) does that. Use it to read a configuration into
+a struct.
 
-It is also lossy, and for a whole class of work the loss is the problem. Put the
-Go type system between you and the document and you lose what no Go type holds —
-the order the keys were written in, the comments, where each construct sits in
-the source — and you cannot represent what Go has no type for.
+A decode into Go values loses the order of the keys, the comments and the
+position of each node in the source. It also fails on a document that holds a
+value Go has no type for. To keep all of that, work on the document itself.
 
-## What the two layers see
+## The same document in both layers
 
 Take this document:
 
@@ -31,7 +30,7 @@ limits:
 : a sequence used as a key
 ```
 
-`Unmarshal` into `map[string]any` refuses it outright:
+`Unmarshal` into `map[string]any` returns an error:
 
 ```
 [6:1] cannot use []interface {} as a map key: it is not comparable
@@ -43,22 +42,20 @@ limits:
    7 | : a sequence used as a key
 ```
 
-Into `any` it succeeds, and four things are gone:
+Into `any` it fails as well: `a sequence cannot be a key in a Go map`. Without the last
+two lines, the decode succeeds:
 
 ```go
 map[string]any{
-	"[a b]":   "a sequence used as a key",
 	"limits":  map[string]any{"max": 0xffffffffffffffff},
 	"name":    "pet-store",
 	"version": "1.2.3",
 }
 ```
 
-The comments are gone. The key order is gone — a Go map has none. Every position
-is gone. And `[a, b]`, a sequence, arrives as the string `"[a b]"`, so nothing
-downstream can tell it from a key someone typed that way.
+The comments, the order of the keys and every position are lost.
 
-Parsed as a document, all four survive:
+Parse the whole document instead, and you keep all of them, and the sequence key:
 
 ```go
 f, err := parser.ParseBytes(src, parser.WithComments())
@@ -85,15 +82,15 @@ limits     line=4 col=1 kind=String
 
 The keys come back in the order the document wrote them, each with its position
 and its real kind. `GetComment` returns the comment above a key, so `name`
-carries `# the service`; the trailing `# a line comment` is a separate token on
+has `# the service`. The trailing `# a line comment` is a separate token on
 the value.
 
-## When you need this layer
+## When to use this layer
 
-- **You have to write the document back.** Preserving key order through a Go map
-  is impossible; through a struct it is possible only for a schema you control.
-- **The document carries comments** you must keep, or must read.
-- **You are reporting on the source** — a linter, a language server, an editor.
+- **You have to write the document back.** A Go map does not keep the key order.
+  A struct writes its keys in field order, and needs a schema you control.
+- **The document has comments** that you must keep or read.
+- **You report on the source**, as a linter, a language server or an editor does.
   A diagnostic needs a line and a column, and a Go value has neither.
 - **The schema is not yours.** An arbitrary document has no struct to decode into.
 - **The document uses YAML that JSON and Go cannot express**: a mapping or a
@@ -107,7 +104,7 @@ the value.
 | package | holds |
 |---|---|
 | [`parser`](parser/) | `ParseBytes`, `parser.New`, and the options that decide what the tree keeps |
-| [`parser`](walk/) | `Parser.Walk`, which hands each node to a `Visitor` without building the tree |
+| [`parser`](walk/) | `Parser.Walk`, which passes each node to a `Visitor` without building the tree |
 | [`ast`](ast/) | the tree: node types, `Walk`, `Filter`, `Merge`, and the renderer |
 | [`transform`](transform/) | `transform.Walk`, which rewrites a document piece by piece, and `colorize` |
 | [`token`](tokens/) | a token, its position, and its text as written |

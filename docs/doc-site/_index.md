@@ -11,8 +11,7 @@ positions, comments and the source text of every token.
 
 ### Status
 
-Experimental. There is no tagged release and the API still moves — see
-[Status](./about/status/).
+Experimental. The API can still change between releases. See [Status](./about/status/).
 
 ### Getting started
 

@@ -42,7 +42,7 @@ Our approach was to build a hand-rolled parser, with assistance from an AI codin
 So yes, no human can really write such a parser, but no grammar generator could have either.
 A human could design it and rechallenge the agent again and again until the result becomes acceptable.
 
-To drive such an approach, the test harness is paramount, and that why we've built a more comprehensive YAML test suite,
+To drive such an approach, the test harness is paramount, and that's why we've built a more comprehensive YAML test suite,
 that feeds property-based or fuzz tests, and parsers consensus measurements.
 
 We keep in mind that the resulting code should remain human-readable and maintainable, so we've kept a constant eye on code and
@@ -73,4 +73,4 @@ keeps the key order and is able to reconstruct a document as the author wrote it
 
 We wanted to be able to apply transforms directly on a YAML document, without being constrained by the go type system.
 
-Owning the library lets our toolkit hold it to those requierements.
+Owning the library lets our toolkit hold it to those requirements.

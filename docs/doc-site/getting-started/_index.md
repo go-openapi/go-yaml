@@ -15,9 +15,8 @@ go get github.com/go-openapi/go-yaml
 
 Requires Go {{% siteparam "goyaml.goVersion" %}} or newer.
 
-{{% callout style="warning" title="No release yet" %}}
-The module has no tagged version. `go get` resolves a pseudo-version on `master`,
-and the API still moves. See [Status](../about/status/).
+{{% callout style="warning" title="Experimental" %}}
+The API can still change between releases. See [Status](../about/status/).
 {{% /callout %}}
 
 ## Decode
@@ -58,7 +57,7 @@ if err := yaml.Unmarshal(src, &v); err != nil {
 ```
 
 A positive integer comes back as a `uint64` and a negative one as an `int64`.
-v3 gives an `int` for both — see [Migrating](migrating/).
+v3 gives an `int` for both. See [Migrating](migrating/).
 
 ## Encode
 
@@ -77,7 +76,7 @@ ports:
 A struct is written in field order, a map in sorted key order. Sequence entries
 stay at their key's column; `codec.IndentSequence(true)` indents them. A field
 with no `yaml` tag is named by its Go name in lower case, so `MaxConns` is
-written `maxconns` — see [Struct tags](../features/values/struct-tags/).
+written `maxconns`. See [Struct tags](../features/values/struct-tags/).
 
 The root package holds `Marshal`, `Unmarshal`, `ToJSON` and `FromJSON` with no
 options. The same functions with options are in `codec`.

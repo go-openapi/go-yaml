@@ -46,9 +46,9 @@ fmt.Println(authors) // [john ken]
 A key containing `.` or `*` goes in single quotes: `$.foo.'bar.baz-*'.hoge`. A
 single quote inside that is escaped with a backslash.
 
-`expressions.PathBuilder` builds the same paths in code — `Root`, `Child`,
-`Index`, `IndexAll`, `Recursive`, then `Build` — which is what you want when a
-segment comes from a variable rather than a literal.
+`expressions.PathBuilder` builds the same paths in code, with `Root`, `Child`,
+`Index`, `IndexAll`, `Recursive`, then `Build`. Use it when a segment comes from a
+variable.
 
 ## Annotating the source
 
@@ -66,13 +66,12 @@ source, err := path.AnnotateSource([]byte(yml), false)
 ```
 
 The boolean is `colored`. Use it to report on a value your own code rejected
-after a successful decode — see [Errors](../../values/errors/).
+after a successful decode. See [Errors](../../values/errors/).
 
-## Working on nodes rather than values
+## Working on nodes
 
-`Read` and `Filter` go through the decoder and hand you a Go value. `ReadNode`
-and `FilterNode` stop at the [tree](../ast/), which is what you want when the
-document is the thing you are changing.
+`Read` and `Filter` decode the node and return a Go value. `ReadNode` and
+`FilterNode` return the node of the [tree](../ast/). Use them to edit the document.
 
 ## Errors
 
@@ -80,4 +79,4 @@ Match a path's errors with `errors.Is` against four sentinels: `ErrInvalidPath`,
 `ErrInvalidPathString`, `ErrInvalidQuery` and `ErrNotFoundNode`. A path that
 matches nothing returns `ErrNotFoundNode`, not an empty result.
 
-The same path strings key a `CommentMap` — see [Comments](../../values/comments/).
+A `CommentMap` uses the same path strings as keys. See [Comments](../../values/comments/).

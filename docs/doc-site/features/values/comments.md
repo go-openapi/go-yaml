@@ -8,7 +8,7 @@ description: |
 
 ## Round trip
 
-Ask the decoder to fill a `CommentMap`, then hand the same map to the encoder:
+Ask the decoder to fill a `CommentMap`, then pass the same map to the encoder:
 
 ```go
 cm := codec.CommentMap{}
@@ -41,30 +41,30 @@ $.ports   Head  [" head of ports"]
 
 and the re-encode writes all three back.
 
-## What the key is
+## Keys and entries
 
-A [YAMLPath](../../documents/yamlpath/) string, and the same syntax
-`expressions.PathString` takes. Two comments on one path do not collide: the
-entry is a slice, and each `*codec.Comment` carries its own `CommentPosition` —
+A key is a [YAMLPath](../../documents/yamlpath/) string, in the syntax of
+`expressions.PathString`. An entry is a slice, so one path can hold several
+comments. Each `*codec.Comment` has its own `CommentPosition`:
 `CommentHeadPosition`, `CommentLinePosition` or `CommentFootPosition`.
 
-`codec.HeadComment`, `LineComment` and `FootComment` build them, which is how you
-add a comment to a document that had none.
+`codec.HeadComment`, `LineComment` and `FootComment` build comments. Use them to
+add comments to a document.
 
 {{% callout style="note" title="A leading comment belongs to the first key" %}}
 `# head of doc` sits above the whole document, and it comes back as the head
 comment of `$.name`. There is no key for the document itself.
 {{% /callout %}}
 
-{{% callout style="warning" title="Paths have to be on" %}}
+{{% callout style="warning" title="Do not turn the paths off" %}}
 The map is keyed by the node paths the parser records. `parser.WithOmitNodePaths`
-stops recording them, and the map then comes back keyed by empty strings, with no
+stops recording them, and the keys of the map are then empty strings, with no
 error. See [the parser](../../documents/parser/).
 {{% /callout %}}
 
-## On the tree instead
+## Comments on the tree
 
 `parser.WithComments` keeps comments on the [tree](../../documents/ast/), as
 `ast.CommentNode` and `ast.CommentGroupNode`, reachable through
-`ast.Node.GetComment`. That is the layer to use when the comments matter as much
-as the values — a `CommentMap` is a projection, and the tree is the document.
+`ast.Node.GetComment`. Use the tree when you need the layout as well: a `CommentMap`
+keeps only the text, the path and the position of each comment.

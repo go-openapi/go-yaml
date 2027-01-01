@@ -48,7 +48,7 @@ The rest of this page lists the open questions and our answers.
 go-yaml reads YAML 1.2 by default. A document that opens with `%YAML 1.1` is read as 1.1, and
 `parser.WithYAMLVersion(parser.YAML11)` sets the version for documents that declare none. The directive wins over the
 option. A version go-yaml does not know, such as `%YAML 1.9`, is an error: the specification only says a processor
-*should* accept a later minor version, and we choose to refuse it.
+*should* accept a later minor version, and we choose to reject it.
 
 One rule separates the two versions:
 
@@ -79,7 +79,7 @@ Each document of a stream is read on its own:
 - An alias must come after its anchor: `a: *x` above `b: &x 1` is an error.
 - An alias inside the node its anchor names, as in `a: &x [*x]`, is a cycle. The parser accepts the document, and its
   `ast` tree holds the cycle. A Go value cannot hold one, so the decoder returns `errors.ErrRecursiveAlias`, and
-  `ToJSON` refuses it too. libfyaml and go.yaml.in/yaml/v3 refuse it; PyYAML builds the cycle.
+  `ToJSON` rejects it too. libfyaml and go.yaml.in/yaml/v3 reject it; PyYAML builds the cycle.
 - By default, each alias decodes to a value of its own. `codec.ShareAliases` gives every alias of one anchor the same
   Go value.
 - A chain of aliases can multiply a small document into a huge value: 423 bytes can name 387 million values. The
@@ -112,7 +112,7 @@ Two keys are equal when they resolve to the same value, not when they are spelle
 | `7` and `007` | one integer, so a repeat |
 | `~` and `null` | one null, so a repeat |
 | `1` and `1.0` | an integer and a float, so two keys |
-| `1` and `"1"` | two keys in a Go `map[any]any`; one JSON member, so `ToJSON` refuses the document |
+| `1` and `"1"` | two keys in a Go `map[any]any`; one JSON member, so `ToJSON` rejects the document |
 
 A repeated key is an error. `parser.WithAllowDuplicateMapKey` accepts it: the decoder keeps the last value, and
 `ToJSON` the first. libfyaml reads `1` and `1.0` as one key; the specification makes them two, different tags and so
@@ -177,9 +177,8 @@ A Go map has no order. Decoded into `any`, a mapping becomes a `map[string]any` 
 `codec.UseOrderedMap` decodes it into a `codec.MapSlice`, which keeps the order. `ToJSON` always writes keys in
 document order.
 
-A mapping tagged `!!omap` decodes into a `codec.MapSliceSeq`, and `ToJSON` writes it as an object with its keys in
-order. The YAML Test Suite writes it as the sequence of one-key mappings that spells it, so this case diverges from the
-suite by design.
+A sequence tagged `!!omap` decodes into a `codec.MapSliceSeq`, which keeps the order of its keys. `ToJSON` writes it as an
+array of one-key objects, as the YAML Test Suite does.
 
 ### Non-comparable keys
 
@@ -199,8 +198,8 @@ A collection cannot be a Go map key at all: `? [a, b]` gives `a sequence cannot 
 
 ### Binary strings
 
-`!!binary` decodes into a `codec.Base64`, the text as written. `ToJSON` writes the bytes again as canonical base64,
-with no line breaks, where the YAML Test Suite keeps the line breaks the document wrote.
+`!!binary` decodes into a `codec.Base64`, which holds the text as written. `ToJSON` writes it as canonical base64, with no
+line breaks. The YAML Test Suite keeps the line breaks of the document, so this case diverges from the suite by design.
 
 ### Time
 

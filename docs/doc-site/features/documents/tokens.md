@@ -3,30 +3,30 @@ title: Tokens
 weight: 30
 description: |
   What a token holds, how it addresses the source it came from, and the
-  functions that read a YAML scalar spelling on their own.
+  functions that read a YAML scalar without a document.
 ---
 
 ## Where a token comes from
 
-There is no exported tokenizer. A token reaches you from a node:
+The library exports no tokenizer. Get a token from a node:
 
 ```go
 tk := node.GetToken()
 ```
 
-The scanner lives at `internal/scanner`, under the parser, so `token` is a type
-you read rather than a stream you drive.
+The scanner is in `internal/scanner`. To read every token of a document in order,
+pass `parser.WithTokens` to a [walk](../walk/#reading-the-tokens-too).
 
 ## What a token holds
 
 | | |
 |---|---|
-| `Value` | the meaningful text, with the syntax taken off |
-| `Type` | which lexical kind — `StringType`, `DoubleQuoteType`, `LiteralType`, `IntegerType`, and so on |
+| `Value` | the text of the value, without the syntax |
+| `Type` | the lexical kind: `StringType`, `DoubleQuoteType`, `LiteralType`, `IntegerType`, and so on |
 | `Position` | `Line`, `Column`, and `Offset()` |
 
-`Value` is processed and the source is not. For `name: "pet store"` the value
-token has `Value == "pet store"`; the quotes are gone.
+For `name: "pet store"`, the value token has `Value == "pet store"`, without the
+quotes.
 
 ## Addressing the source
 
@@ -44,72 +44,64 @@ fmt.Printf("%q\n", src[p.Offset():tk.EndOffset()])
 | `"pet store"` | `"pet store"` | `"\"pet store\""` |
 | a literal block's body | `"two\nlines\n"` | `"two\n  lines\n"` |
 
-That third row is the useful one: `Value` has the block folded and re-indented,
-and the offsets still address the bytes the document actually carried, indentation
-included.
+In the third row, `Value` holds the lines without their indentation. The offsets
+address the bytes of the document, indentation included.
 
-`Line` and `Column` count from 1 and count characters, because characters are
-what YAML measures indentation in. `Position.IndentNum()` gives the indentation
-the token sits at.
+`Line` and `Column` count from 1. `Column` counts characters, as YAML does for
+indentation. `Position.IndentNum()` returns the indentation of the token.
 
 {{% callout style="note" %}}
-Offsets address the token for 97.1% of the YAML Test Suite's tokens, and line and
-column for 94.2%. Two kinds of token are still reported early. Reconstructing a
-document byte for byte is a [target, not a feature](../../about/status/), and
-those percentages are the distance to it.
+The tests check that the offset of every token in the YAML Test Suite addresses the
+text of that token.
 {{% /callout %}}
 
 ## A block scalar splits over two nodes
 
-`ast.LiteralNode.Start` is the header token — `|` or `>`, with any chomping
-indicator. The content is a separate node, and its token carries the folded text
-and the offsets of the raw lines.
+`ast.LiteralNode.Start` is the header token: `|` or `>`, with any chomping
+indicator. The content is a separate node. Its token holds the folded text and the
+offsets of the lines as written.
 
-## Reading a scalar spelling without a document
+## Reading a scalar without a document
 
-The functions that turn YAML's scalar text into Go values are exported, so you
-can use them on a string you got some other way:
+`token` exports the functions that convert the text of a YAML scalar to a Go
+value. Use them on any string:
 
 ```go
 token.ParseInteger("0x1F", token.HexIntegerType)  // 31, true
 token.ParseInteger("1_000", token.IntegerType)    // 1000, true
-token.ToNumber("1.5e3")                            // {Type:float Value:1500 Text:1.5e3}
+token.ParseFloat("1.5e3", token.FloatType)        // 1500, true
 ```
 
 `ParseInteger` returns an `int64` where the text carries a sign and a `uint64`
 where it does not. `ParseBool`, `ParseFloat`, `ParseWholeNumber` and
 `ParseTimestamp` cover the rest, and `ParseBigInteger` and `ParseBigFloat` handle
-what does not fit a machine word. `ToNumber` reports the base it read as well as
-the value.
+what does not fit a machine word.
 
 ## Deciding whether a scalar needs quoting
 
-Two functions, and the names do not tell them apart:
+Two functions answer different questions:
 
-| | asks |
+| function | question |
 |---|---|
-| `IsNeedQuoted(v)` | would a plain scalar spelling `v` be read back as something else? `"yes"`, `"1.0"` and `"a: b"` all say true. |
-| `NeedsQuotedSpelling(v)` | does `v` hold a character **only** a double-quoted scalar can carry? Exactly two: a carriage return, and U+FEFF. |
+| `IsNeedQuoted(v)` | would `v`, written as a plain scalar, be read back as something else? True for `"yes"`, `"1.0"` and `"a: b"`. |
+| `NeedsQuotedSpelling(v)` | does `v` hold a character that **only** a double-quoted scalar can hold? True for a carriage return, U+FEFF, and the characters a YAML stream may not hold raw, such as `\x01`. |
 
 So `IsNeedQuoted("yes")` is true and `NeedsQuotedSpelling("yes")` is false. Use
-the first to decide about quoting, the second to decide that nothing *but*
-double quotes will do.
+the first to decide whether to quote, and the second to decide whether the quotes
+must be double.
 
-`LiteralBlockHeader(v)` gives the header a literal block needs for `v` —
-the chomping and indentation indicators.
+`LiteralBlockHeader(v)` returns the header of a literal block that holds `v`, with
+its chomping indicator, or `""` if no block scalar can hold `v`.
 
 ## Tags
 
 `token.YAMLTagPrefix` is `tag:yaml.org,2002:`. `ReservedTagOf` maps a full tag
-URI to a `ReservedTagKeyword` such as `!!int`, and `ReservedTagKeywordMap` holds
-the set. `token.Schema` names the resolution schema — see
+URI to a `ReservedTagKeyword` such as `!!int`. `token.Schema` names the resolution schema. See
 [YAML versions and tags](../../values/yaml-versions/).
 
-## Two constructors for every token
+## Building a token
 
-`token.Alias(org string, pos)` returns a `*Token`; `token.MakeAlias[T Text](org T, pos)`
-returns a `Token` by value, over a `string` or a `[]byte`. There is such a pair
-for about twenty token kinds. They differ in where the token is allocated, not in
-what it means. If you are building tokens — which mostly means building a tree by
-hand — either family works; the value form lets the parser fill an arena instead
-of allocating one token at a time.
+The `token.Make...` functions, such as `token.MakeString` and `token.MakeAlias`, build
+a `Token` by value from a `string` or a `[]byte`. `token.New` takes the value, the
+text as written and the position, resolves the type of a plain scalar, and returns a
+`*Token`. Use them to build a tree by hand.

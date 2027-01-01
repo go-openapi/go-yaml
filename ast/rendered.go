@@ -115,7 +115,7 @@ func join(sep sepKind, parts ...rendered) rendered {
 		return rendered{}
 	case 1:
 		// The join would add no indent and no separator to its only part.
-		return parts[last]
+		return parts[last] //nolint:gosec // false positive G602: slice index out of range: last is necessarily in parts.
 	}
 
 	out := make([]rendered, 0, kept)

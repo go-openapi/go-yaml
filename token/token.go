@@ -9,21 +9,6 @@ import (
 	"unsafe"
 )
 
-// New returns a pointer to the token [Make] returns.
-func New(value string, org string, pos Position) *Token {
-	tk := Make(value, org, pos)
-
-	return &tk
-}
-
-// Make returns the token for value at pos, typed as Schema12 resolves a plain scalar: a keyword, a number or a
-// string. Its end is measured from org, the text the scanner read for it.
-//
-// Make returns the token as a value, so a caller that keeps its tokens in a slice allocates none.
-func Make[T Text](value string, org T, pos Position) Token {
-	return Assemble(ScalarType(value, Schema12), value, pos, MeasureOrigin(org, pos))
-}
-
 // Token is one lexical token of a YAML document.
 //
 // It takes 56 bytes and passes in eight registers. README.md in this directory describes the layout, and why a
@@ -42,6 +27,21 @@ type Token struct {
 	spans uint64
 	// Type identifies what the token is.
 	Type Type
+}
+
+// New returns a pointer to the token [Make] returns.
+func New(value string, org string, pos Position) *Token {
+	tk := Make(value, org, pos)
+
+	return &tk
+}
+
+// Make returns the token for value at pos, typed as Schema12 resolves a plain scalar: a keyword, a number or a
+// string. Its end is measured from org, the text the scanner read for it.
+//
+// Make returns the token as a value, so a caller that keeps its tokens in a slice allocates none.
+func Make[T Text](value string, org T, pos Position) Token {
+	return Assemble(ScalarType(value, Schema12), value, pos, MeasureOrigin(org, pos))
 }
 
 // FromSource reports whether the scanner cut this token from a document.

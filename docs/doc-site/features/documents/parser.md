@@ -19,7 +19,7 @@ for _, doc := range f.Docs {
 
 There is no `ParseFile`: read the file with `os.ReadFile` and pass the bytes to
 `ParseBytes`. `parser.New` builds a `Parser`, which reads one stream with
-`Parse` or `Walk`. To read another, call `Reset` with the options again — see
+`Parse` or `Walk`. To read another, call `ResetWithOptions` with your options. See
 [Reusing a parser](../walk/#reusing-a-parser).
 
 `ParseBytes` does not copy `src`. The file keeps slices of it, so do not write
@@ -32,13 +32,13 @@ document has one entry; `---` starts another.
 
 | option | what it changes |
 |---|---|
-| `WithComments` | keeps comments. **They are dropped by default**, before the grouping ever sees them. |
+| `WithComments` | keeps comments. **The parser drops them by default.** |
 | `WithYAMLVersion` | sets the version of a document with no `%YAML` line. The default is 1.2; a `%YAML` line wins for its own document. |
 | `WithAnchors` | publishes anchors declared in another parse |
 | `WithMergeKeys` | resolves a bare `<<` as a merge key at any version, and changes nothing else |
-| `WithLaxTags` | reads `!!int abc` as the text `abc` instead of refusing the document |
+| `WithLaxTags` | reads `!!int abc` as the text `abc` instead of rejecting the document |
 | `WithLaxIndent` | accepts a quoted scalar or a flow collection continued at its key's column or further left, as libyaml does. Plain scalars keep the rule |
-| `WithAllowDuplicateMapKey` | accepts a repeated key instead of refusing it: a decoder keeps the last value, `ToJSON` keeps the first |
+| `WithAllowDuplicateMapKey` | accepts a repeated key instead of rejecting it: a decoder keeps the last value, `ToJSON` keeps the first |
 | `WithJSONCompatible` | rejects a document JSON cannot hold, with `ErrNotJSON`: a collection as a key, `.inf`, a cycle. `1:` and `"1":` in one mapping write one JSON name; the parse records that pair in `Duplicates`, and `ToJSON` rejects it |
 | `WithJSONSyntax` | rejects a document not written as JSON, with `ErrNotJSONSyntax`: `a: b`, a comment, an anchor, a single quote, a trailing `,` |
 | `WithFirstLine` | numbers the first line `n` instead of 1, to parse a part of a longer text; offsets still count from the start of the source |
@@ -48,9 +48,9 @@ document has one entry; `---` starts another.
 | `WithTokens` | calls a function with every token the scanner cuts, comments included |
 
 {{% callout style="warning" title="WithOmitNodePaths also empties the comment map" %}}
-Node paths are what `ast.Node.GetPath` returns and what a `CommentMap` is keyed
-by. Omit them and `GetPath` returns `""`, and the map `codec.CommentToMap` fills
-comes back keyed by empty strings. Neither reports anything.
+`ast.Node.GetPath` returns the node path, and a `CommentMap` uses it as its key.
+Without paths, `GetPath` returns `""`, and `codec.CommentToMap` fills a map whose
+keys are empty strings. Neither returns an error.
 
 Paths are recorded by default and cost little. Use this option only when you
 have measured that they cost you.
@@ -76,5 +76,5 @@ does the same for the files given to `codec.ReferenceFiles`.
 children before the node itself. It is marked experimental, and `ParseBytes`
 still builds the whole tree before it returns.
 
-To read a document without building the tree, use `Parser.Walk` — see
+To read a document without building the tree, use `Parser.Walk`. See
 [Walking a stream](../walk/).

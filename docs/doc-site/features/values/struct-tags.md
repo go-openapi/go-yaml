@@ -20,19 +20,19 @@ type J struct {
 var j J
 codec.Unmarshal([]byte("foo: 1\n"), &j)  // err == nil, j.A == 0
 ```
-The document says `foo`, the field wants `a`, nothing matches, and the decode
-succeeds. There is no error and no warning. The same struct marshals to
+The document has the key `foo` and the field is named `a`, so nothing matches. The
+decode succeeds, with no error. The same struct marshals to
 `a: 7`, not `foo: 7`.
 {{% /callout %}}
 
-That is v3's model, and a 35-row parity table in the test suite holds it against
-v3 itself. If you want `encoding/json`'s model, ask for it.
+v3 names fields the same way. To name them as `encoding/json` does, set the options
+below.
 
-## Three naming layers, behind two booleans
+## Two options to change it
 
-| option | what it adds |
+| option | effect |
 |---|---|
-| *(default)* | the `yaml` tag, else the lowercased Go name — v3's model |
+| *(default)* | the `yaml` tag, or the lowercased Go name, as in v3 |
 | `UseJSONTags(true)` | the `json` tag is read, the way `encoding/json` reads it |
 | `UseInferredNames(true)` | an untagged field takes its Go name verbatim, the way `encoding/json` does |
 
@@ -48,9 +48,9 @@ type Both struct {
 The encoder has the mirror pair, `WriteJSONTags` and `WriteInferredNames`.
 
 {{% callout style="note" %}}
-The two directions are separate options. Setting `UseJSONTags` on a decode
-without setting `WriteJSONTags` on the matching encode gives you an asymmetric
-round trip, and nothing reports it.
+The two directions are separate options. Set `UseJSONTags` on a decode
+without `WriteJSONTags` on the matching encode, and the document you write has
+other keys than the one you read, with no error.
 {{% /callout %}}
 
 ## The tag itself
@@ -72,14 +72,12 @@ type T struct {
 | option | effect |
 |---|---|
 | `-` | the field is never read or written |
-| `,inline` | an embedded struct's fields, or a map's entries, sit in the parent mapping |
+| `,inline` | the fields of an embedded struct, or the entries of a map, go in the parent mapping |
 | `,flow` | written in flow style: `[1, 2, 3]` |
-| `,omitempty` | not written when empty, or when `IsZero()` says so |
-| `,omitzero` | not written when the Go zero value |
-| `,anchor` | written with an anchor — see [Anchors and aliases](../anchors-and-aliases/) |
+| `,omitempty` | not written when empty, or when `IsZero()` returns true |
+| `,omitzero` | not written when it is the Go zero value |
+| `,anchor` | written with an anchor; see [Anchors and aliases](../anchors-and-aliases/) |
 | `,alias` | written as an alias to a matching anchor |
-
-The tag name is `yaml`.
 
 ## Related options
 
