@@ -4,28 +4,28 @@
 
 | Total Contributors | Total Contributions |
 | --- | --- |
-| 78  | 2139  |
+| 78  | 2256  |
 
 | Username | All Time Contribution Count | All Commits |
 | --- | --- | --- |
-| @fredbi | 1328 | <https://github.com/go-openapi/go-yaml/commits?author=fredbi> |
+| @fredbi | 1445 | <https://github.com/go-openapi/go-yaml/commits?author=fredbi> |
 | @goccy | 605 | <https://github.com/go-openapi/go-yaml/commits?author=goccy> |
 | @shuheiktgw | 22 | <https://github.com/go-openapi/go-yaml/commits?author=shuheiktgw> |
 | @kitagry | 18 | <https://github.com/go-openapi/go-yaml/commits?author=kitagry> |
 | @k1LoW | 14 | <https://github.com/go-openapi/go-yaml/commits?author=k1LoW> |
 | @kyoh86 | 12 | <https://github.com/go-openapi/go-yaml/commits?author=kyoh86> |
 | @lestrrat | 9 | <https://github.com/go-openapi/go-yaml/commits?author=lestrrat> |
-| @quentinmit | 8 | <https://github.com/go-openapi/go-yaml/commits?author=quentinmit> |
 | @cmaster11 | 8 | <https://github.com/go-openapi/go-yaml/commits?author=cmaster11> |
+| @quentinmit | 8 | <https://github.com/go-openapi/go-yaml/commits?author=quentinmit> |
 | @navteniev | 7 | <https://github.com/go-openapi/go-yaml/commits?author=navteniev> |
 | @rspruyt-google | 7 | <https://github.com/go-openapi/go-yaml/commits?author=rspruyt-google> |
 | @zoncoen | 5 | <https://github.com/go-openapi/go-yaml/commits?author=zoncoen> |
-| @shogo82148 | 4 | <https://github.com/go-openapi/go-yaml/commits?author=shogo82148> |
-| @johejo | 4 | <https://github.com/go-openapi/go-yaml/commits?author=johejo> |
 | @martin-sucha | 4 | <https://github.com/go-openapi/go-yaml/commits?author=martin-sucha> |
-| @nakabonne | 3 | <https://github.com/go-openapi/go-yaml/commits?author=nakabonne> |
-| @nervo | 3 | <https://github.com/go-openapi/go-yaml/commits?author=nervo> |
+| @johejo | 4 | <https://github.com/go-openapi/go-yaml/commits?author=johejo> |
+| @shogo82148 | 4 | <https://github.com/go-openapi/go-yaml/commits?author=shogo82148> |
 | @wass3rw3rk | 3 | <https://github.com/go-openapi/go-yaml/commits?author=wass3rw3rk> |
+| @nervo | 3 | <https://github.com/go-openapi/go-yaml/commits?author=nervo> |
+| @nakabonne | 3 | <https://github.com/go-openapi/go-yaml/commits?author=nakabonne> |
 | @ozraru | 2 | <https://github.com/go-openapi/go-yaml/commits?author=ozraru> |
 | @nasa9084 | 2 | <https://github.com/go-openapi/go-yaml/commits?author=nasa9084> |
 | @mumoshu | 2 | <https://github.com/go-openapi/go-yaml/commits?author=mumoshu> |
