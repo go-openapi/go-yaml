@@ -3,8 +3,8 @@ module github.com/go-openapi/go-yaml/internal/benchmarks
 go 1.26.0
 
 require (
-	github.com/go-openapi/go-yaml v0.2.0
-	github.com/go-openapi/go-yaml/internal/analysis v0.2.0
+	github.com/go-openapi/go-yaml v0.2.1
+	github.com/go-openapi/go-yaml/internal/analysis v0.2.1
 	github.com/go-openapi/spec v1.0.1
 	github.com/go-openapi/testify/v2 v2.9.2
 	github.com/goccy/go-yaml v1.19.2

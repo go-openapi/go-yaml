@@ -5,7 +5,7 @@ go 1.26.0
 replace github.com/go-openapi/go-yaml => ../..
 
 require (
-	github.com/go-openapi/go-yaml v0.2.0
+	github.com/go-openapi/go-yaml v0.2.1
 	github.com/go-openapi/playground v0.2.1
 	github.com/goplus/ixgo v1.3.1
 	golang.org/x/tools v0.54.0
