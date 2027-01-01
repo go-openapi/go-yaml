@@ -129,9 +129,8 @@ of its own, the walk keeps that field's node and passes it to the tree decoder:
 - a map whose key is not a string, an array, a complex number, or an interface
   with methods.
 
-With an unused `time.Time` field added to the citm_catalog types, the decode
-peaks at 0.67 MiB. It peaked at 19.48 MiB when such a field sent the decode to
-the tree.
+Such a field costs little memory: with an unused `time.Time` added to the
+citm_catalog types, the decode peaks at 0.67 MiB.
 
 A few shapes in the document still send the rest of a decode to the tree,
 such as an anchor or an alias inside an `any` field of a struct, or used as a
