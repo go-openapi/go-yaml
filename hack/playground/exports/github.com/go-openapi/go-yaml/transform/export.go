@@ -8,11 +8,11 @@ import (
 
 	q "github.com/go-openapi/go-yaml/transform"
 
-	"github.com/goplus/ixgo"
+	"github.com/goplus/ixgo/reg"
 )
 
 func init() {
-	ixgo.RegisterPackage(&ixgo.Package{
+	reg.RegisterPackage(&reg.Package{
 		Name: "transform",
 		Path: "github.com/go-openapi/go-yaml/transform",
 		Deps: map[string]string{
@@ -54,7 +54,7 @@ func init() {
 			"WithParserOptions": reflect.ValueOf(q.WithParserOptions),
 			"WithYAMLVersion":   reflect.ValueOf(q.WithYAMLVersion),
 		},
-		TypedConsts: map[string]ixgo.TypedConst{
+		TypedConsts: map[string]reg.TypedConst{
 			"DoubleQuote":   {Typ: reflect.TypeOf(q.DoubleQuote), Value: constant.MakeInt64(int64(q.DoubleQuote))},
 			"RoleAlias":     {Typ: reflect.TypeOf(q.RoleAlias), Value: constant.MakeInt64(int64(q.RoleAlias))},
 			"RoleAnchor":    {Typ: reflect.TypeOf(q.RoleAnchor), Value: constant.MakeInt64(int64(q.RoleAnchor))},
@@ -69,6 +69,6 @@ func init() {
 			"RoleValue":     {Typ: reflect.TypeOf(q.RoleValue), Value: constant.MakeInt64(int64(q.RoleValue))},
 			"SingleQuote":   {Typ: reflect.TypeOf(q.SingleQuote), Value: constant.MakeInt64(int64(q.SingleQuote))},
 		},
-		UntypedConsts: map[string]ixgo.UntypedConst{},
+		UntypedConsts: map[string]reg.UntypedConst{},
 	})
 }

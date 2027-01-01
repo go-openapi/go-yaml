@@ -7,11 +7,11 @@ import (
 
 	q "github.com/go-openapi/go-yaml/transform/colorize"
 
-	"github.com/goplus/ixgo"
+	"github.com/goplus/ixgo/reg"
 )
 
 func init() {
-	ixgo.RegisterPackage(&ixgo.Package{
+	reg.RegisterPackage(&reg.Package{
 		Name: "colorize",
 		Path: "github.com/go-openapi/go-yaml/transform/colorize",
 		Deps: map[string]string{
@@ -30,7 +30,7 @@ func init() {
 			"Default": reflect.ValueOf(q.Default),
 			"New":     reflect.ValueOf(q.New),
 		},
-		TypedConsts:   map[string]ixgo.TypedConst{},
-		UntypedConsts: map[string]ixgo.UntypedConst{},
+		TypedConsts:   map[string]reg.TypedConst{},
+		UntypedConsts: map[string]reg.UntypedConst{},
 	})
 }

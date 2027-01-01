@@ -8,11 +8,11 @@ import (
 
 	q "github.com/go-openapi/go-yaml/parser"
 
-	"github.com/goplus/ixgo"
+	"github.com/goplus/ixgo/reg"
 )
 
 func init() {
-	ixgo.RegisterPackage(&ixgo.Package{
+	reg.RegisterPackage(&reg.Package{
 		Name: "parser",
 		Path: "github.com/go-openapi/go-yaml/parser",
 		Deps: map[string]string{
@@ -69,7 +69,7 @@ func init() {
 			"WithTokens":               reflect.ValueOf(q.WithTokens),
 			"WithYAMLVersion":          reflect.ValueOf(q.WithYAMLVersion),
 		},
-		TypedConsts: map[string]ixgo.TypedConst{
+		TypedConsts: map[string]reg.TypedConst{
 			"KindAnchor":   {Typ: reflect.TypeOf(q.KindAnchor), Value: constant.MakeInt64(int64(q.KindAnchor))},
 			"KindKey":      {Typ: reflect.TypeOf(q.KindKey), Value: constant.MakeInt64(int64(q.KindKey))},
 			"KindMapping":  {Typ: reflect.TypeOf(q.KindMapping), Value: constant.MakeInt64(int64(q.KindMapping))},
@@ -81,6 +81,6 @@ func init() {
 			"YAML12":       {Typ: reflect.TypeOf(q.YAML12), Value: constant.MakeString(string(q.YAML12))},
 			"YAML13":       {Typ: reflect.TypeOf(q.YAML13), Value: constant.MakeString(string(q.YAML13))},
 		},
-		UntypedConsts: map[string]ixgo.UntypedConst{},
+		UntypedConsts: map[string]reg.UntypedConst{},
 	})
 }

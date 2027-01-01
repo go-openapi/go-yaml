@@ -8,11 +8,11 @@ import (
 
 	q "github.com/go-openapi/go-yaml/ast"
 
-	"github.com/goplus/ixgo"
+	"github.com/goplus/ixgo/reg"
 )
 
 func init() {
-	ixgo.RegisterPackage(&ixgo.Package{
+	reg.RegisterPackage(&reg.Package{
 		Name: "ast",
 		Path: "github.com/go-openapi/go-yaml/ast",
 		Deps: map[string]string{
@@ -167,7 +167,7 @@ func init() {
 			"WithSource":             reflect.ValueOf(q.WithSource),
 			"WithTransform":          reflect.ValueOf(q.WithTransform),
 		},
-		TypedConsts: map[string]ixgo.TypedConst{
+		TypedConsts: map[string]reg.TypedConst{
 			"AliasType":          {Typ: reflect.TypeOf(q.AliasType), Value: constant.MakeInt64(int64(q.AliasType))},
 			"AnchorType":         {Typ: reflect.TypeOf(q.AnchorType), Value: constant.MakeInt64(int64(q.AnchorType))},
 			"BoolType":           {Typ: reflect.TypeOf(q.BoolType), Value: constant.MakeInt64(int64(q.BoolType))},
@@ -202,7 +202,7 @@ func init() {
 			"TagValueMismatch":   {Typ: reflect.TypeOf(q.TagValueMismatch), Value: constant.MakeInt64(int64(q.TagValueMismatch))},
 			"UnknownNodeType":    {Typ: reflect.TypeOf(q.UnknownNodeType), Value: constant.MakeInt64(int64(q.UnknownNodeType))},
 		},
-		UntypedConsts: map[string]ixgo.UntypedConst{
+		UntypedConsts: map[string]reg.UntypedConst{
 			"DefaultIndent": {Typ: "untyped int", Value: constant.MakeInt64(int64(q.DefaultIndent))},
 		},
 	})
