@@ -14,10 +14,10 @@ The parts that remain very much in flux are the `ast` and the `transform` packag
 
 ## Not built
 
-As of `v0.1.0`, all things we use at go-openapi have been built.
+Everything we use at go-openapi has been built.
 
 But YAML offers infinite possibilities, and new ideas will probably spark to enrich
-our transformers our `ast` document manipulation.
+our transformers or our `ast` document manipulation.
 
 ## Not planned
 
