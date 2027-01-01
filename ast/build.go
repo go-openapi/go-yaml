@@ -19,9 +19,9 @@ import (
 
 // Text builds a string node holding s, quoting it where its text would read back as something else.
 //
-// A node stands on the token it was built with, and a renderer writes that token's text: "8080" under
-// [String] renders 8080 and reads back as an integer, and "a: b" renders a line no reader accepts. The
-// quoting rule is [token.IsNeedQuoted]'s.
+// A renderer writes the text of a node's token.
+// With [String], "8080" renders as 8080 and reads back as an integer, and "a: b" renders a line that may not parse.
+// Text quotes s where [token.IsNeedQuoted] returns true.
 func Text(s string) *StringNode {
 	spelling := s
 	if token.IsNeedQuoted(s) {
@@ -64,7 +64,7 @@ func (n *NullNode) Fill(tk *token.Token) {
 	*n = NullNode{Token: tk}
 }
 
-// Bool returns a [BoolNode] for tk, holding the value tk spells.
+// Bool returns a [BoolNode] for tk, holding the boolean that tk's text resolves to.
 func Bool(tk *token.Token) *BoolNode {
 	n := new(BoolNode)
 	n.Fill(tk)
@@ -104,12 +104,11 @@ func (n *FloatNode) Fill(tk *token.Token) {
 	*n = FloatNode{Token: tk}
 }
 
-// Infinity create node for .inf or -.inf value.
+// Infinity returns an [InfinityNode] for tk, an infinity of either sign.
 //
-// The 1.2 core schema's float production is `[-+]? ( \.inf | \.Inf | \.INF )`,
-// so a "+" spells the same value the bare form does. Reading the sign instead
-// of matching all nine spellings keeps this in step with the scanner's
-// reservedInfKeywords, which lists them.
+// The float production of the YAML 1.2 core schema is [-+]?
+// ( \.inf | \.Inf | \.INF ), so "+.inf" and ".inf" are the same value.
+// Infinity reads the sign instead of matching all nine spellings, which the scanner's reservedInfKeywords lists.
 func Infinity(tk *token.Token) *InfinityNode {
 	n := new(InfinityNode)
 	n.Fill(tk)

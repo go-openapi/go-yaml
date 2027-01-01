@@ -132,18 +132,15 @@ func (s *slab[T]) take(src []T, size int) []T {
 	return out
 }
 
-// Arena hands out nodes from blocks rather than one allocation each.
+// Arena allocates nodes in blocks.
 //
-// A parser building a tree of N nodes costs N/size allocations rather than N.
-// The nodes are addressed by pointer as they are anywhere else, so a node from
-// an arena is an [Node] like any other and nothing downstream can tell.
+// A parser building a tree of N nodes makes about N divided by the block size allocations, instead of N.
+// A node from an arena is a [Node] like any other, addressed by pointer.
 //
-// Two things follow from a block being one heap object. A node stays valid for
-// as long as anything points at it, whatever happens to the arena -- the arena
-// is a source of nodes, not their owner. And a block is freed only when nothing
-// points into it, so holding one node of a document holds the block it came
-// from, up to 512 nodes. That is the trade: a tree lives and dies together, and
-// a caller keeping one node out of a large tree keeps more than it asked for.
+// A node stays valid as long as anything points at it,
+// unless [Arena.Rewind], [Arena.Pop] or [Arena.Reset] reuses its cell.
+// The garbage collector frees a block only when nothing points into it,
+// so keeping one node of a document keeps its whole block, up to 512 nodes.
 //
 // The zero Arena is ready to use and allocates blocks of minNodeBlock. Use
 // [NewArena] to size them for a document.
@@ -194,15 +191,14 @@ func NewArena(n int) *Arena {
 	return &Arena{size: min(max(n/4, minNodeBlock), maxNodeBlock)}
 }
 
-// Push records where the arena stands, for a later [Arena.Pop].
+// Push records the arena's position, for a later [Arena.Pop].
 func (a *Arena) Push() {
 	a.marks = append(a.marks, a.Mark())
 }
 
-// Pop hands out again every node taken since the matching [Arena.Push].
+// Pop makes every node taken since the matching [Arena.Push] available again.
 //
-// ⚠️ It carries [Arena.Rewind]'s warning: every node handed out since the push
-// is dead the moment this returns.
+// Those nodes are invalid as soon as Pop returns, as after [Arena.Rewind].
 func (a *Arena) Pop() {
 	if len(a.marks) == 0 {
 		return
@@ -212,13 +208,11 @@ func (a *Arena) Pop() {
 	a.Rewind(m)
 }
 
-// Mark records where the arena stands.
+// Mark returns the arena's position, to pass to [Arena.Rewind].
 //
-// A walk takes one as it enters a node and gives it back as it leaves, which
-// makes the arena a stack: the nodes of a subtree are handed out again for the
-// subtree that follows it. A walk holds at once the nodes along its own depth,
-// not the whole document, so a document of any size is read from a handful of
-// chunks.
+// A walk takes a mark as it enters a node and rewinds to it as it leaves,
+// so the nodes of one subtree are reused for the next.
+// The walk then holds the nodes along its own depth, and reads a document of any size from a handful of chunks.
 func (a *Arena) Mark() Mark {
 	return Mark{
 		strings:       a.strings.mark(),
@@ -233,16 +227,14 @@ func (a *Arena) Mark() Mark {
 	}
 }
 
-// Rewind hands out again every node taken since m.
+// Rewind makes every node taken since m available again.
 //
-// ⚠️ Every node handed out since m is dead the moment this returns, and the
-// cells are written over by what comes next. Call it only when nothing points
-// at them -- [github.com/go-openapi/go-yaml/parser.Parser.Walk]
-// rewinds to what it marked on Enter once Leave has returned, and a parse that
-// gathers a tree never rewinds at all.
+// Those nodes are invalid as soon as Rewind returns: the next nodes overwrite their cells.
+// Call it only when nothing points at them.
+// [github.com/go-openapi/go-yaml/parser.Parser.Walk] rewinds to the mark it took on Enter once Leave has returned.
+// A parse that builds a tree never rewinds.
 //
-// The mapping runs are not rewound: a walk builds none, since a collection
-// walking keeps no entries.
+// Rewind leaves the mapping runs alone: a walk keeps no entries, so it allocates no run.
 func (a *Arena) Rewind(m Mark) {
 	a.strings.rewind(m.strings)
 	a.integers.rewind(m.integers)
@@ -255,13 +247,13 @@ func (a *Arena) Rewind(m Mark) {
 	a.sequenceEntry.rewind(m.sequenceEntry)
 }
 
-// Reset hands every cell out again from the start of each block, as [Arena.ResetWithSize] does,
-// and sizes the blocks allocated from now on as the zero Arena does.
+// Reset makes every cell available again from the start of each block,
+// as [Arena.ResetWithSize] does, and sizes the blocks allocated from now on as the zero Arena does.
 func (a *Arena) Reset() {
 	a.ResetWithSize(0)
 }
 
-// ResetWithSize hands every cell out again from the start of each block,
+// ResetWithSize makes every cell available again from the start of each block,
 // and sizes the blocks allocated from now on for a document of n tokens, as [NewArena] does.
 //
 // Every node the arena handed out before the reset is invalid afterwards: the next node takes its cell.
@@ -332,9 +324,8 @@ func (a *Arena) MappingValue(tk *token.Token, key MapKeyNode, value Node) *Mappi
 
 // Mapping returns a [MappingNode] for tk holding values, as [Mapping] does.
 //
-// values is copied, and the copy is held to its own length: a caller appending
-// to the mapping's Values takes an allocation of its own rather than writing
-// over another mapping's entries.
+// Mapping copies values and caps the copy at its own length.
+// Appending to the mapping's Values then allocates, and never overwrites another mapping's entries.
 func (a *Arena) Mapping(tk *token.Token, isFlowStyle bool, values []*MappingValueNode) *MappingNode {
 	n := a.mappings.next(a.blockSize())
 	n.Start, n.IsFlowStyle = tk, isFlowStyle
@@ -346,9 +337,9 @@ func (a *Arena) Mapping(tk *token.Token, isFlowStyle bool, values []*MappingValu
 // MappingRun returns a copy of values that no later call writes over, for a
 // mapping whose entries were gathered before the node above them was built.
 //
-// [Arena.Mapping] takes its entries when the node is made. A parse that makes
-// the node first, so that a walk is handed it before its entries, fills them in
-// with this.
+// [Arena.Mapping] takes its entries when it makes the node.
+// A walk receives the node before its entries,
+// so the parse makes the node first and fills in the entries with MappingRun.
 func (a *Arena) MappingRun(values []*MappingValueNode) []*MappingValueNode {
 	return a.mappingRuns.take(values, a.blockSize())
 }
@@ -361,19 +352,17 @@ func (a *Arena) Sequence(tk *token.Token, isFlowStyle bool) *SequenceNode {
 	return n
 }
 
-// Commit pins every node handed out so far, so that no mark still outstanding
-// rewinds past it.
+// Commit pins every node taken so far, so that no outstanding mark rewinds past it.
 //
-// A walk hands the cells of an entry out again once the entry has gone over,
-// so its frontier stays flat. An anchored node has to outlive that:
-// an alias names it later in the document, and [AliasNode.Target] points at the
-// cell. Without this the cell is handed out again and the alias reads whatever
-// was built there next -- "a: &x {k: 1}" over one filler line over "b: *x" read
-// back as "{b: 0}".
+// A walk reuses the cells of an entry once it has left the entry.
+// An anchored node must outlive that,
+// because an alias names it later in the document and [AliasNode.Target] points at its cell.
+// Without Commit, the alias reads whatever the parse built there next:
+// "a: &x {k: 1}" over one filler line over "b: *x" read back as "{b: 0}".
 //
-// It raises the outstanding marks instead of dropping them, so the walk still
-// rewinds everything built after the anchor. Commit keeps alive the anchored
-// subtree, plus whatever the entry holding it built before it.
+// Commit raises the outstanding marks instead of dropping them,
+// so the walk still rewinds everything built after the anchor.
+// It keeps the anchored subtree, and the nodes the entry built before it.
 func (a *Arena) Commit() {
 	if len(a.marks) == 0 {
 		return

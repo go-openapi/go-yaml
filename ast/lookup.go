@@ -11,11 +11,11 @@ import (
 
 // Lookup returns the entry of node whose key is name, and nil where node holds no such key.
 //
-// node is a mapping, or an anchor, a tag or an alias standing on one: a value read from a document carries
-// whatever the document wrote in front of it, and an alias is followed through [AliasNode.Target].
+// node may be a mapping, or an anchor, a tag or an alias on one.
+// Lookup follows an alias through [AliasNode.Target].
 //
-// Keys are compared by [KeyName], so a quoted key matches its text and "1" and 1 are one name. A "<<" brings
-// keys in from elsewhere and Lookup does not read them; use [LookupMerged] for that.
+// Lookup compares keys by [KeyName], so a quoted key matches its text, and "1" and 1 match the same name.
+// It does not read the keys a "<<" brings in: use [LookupMerged] for those.
 func Lookup(node Node, name string) *MappingValueNode {
 	return LookupIn(mappingOf(node), name)
 }
@@ -38,8 +38,8 @@ func LookupIn(mapping MapNode, name string) *MappingValueNode {
 // LookupMerged returns the entry of node whose key is name, reading the mappings a "<<" brings in where
 // node itself does not write the key.
 //
-// The mapping's own keys win, and among the merged ones an earlier "<<" beats a later one, which is what
-// the merge type requires. A merged mapping may merge in turn, and is read the same way.
+// The mapping's own keys win over merged ones, and an earlier "<<" wins over a later one, as the merge type requires.
+// LookupMerged reads the "<<" keys of a merged mapping the same way.
 //
 // A mapping named by several "<<" keys is read once: a key missing the first time is missing the next.
 func LookupMerged(node Node, name string) *MappingValueNode {

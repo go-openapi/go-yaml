@@ -24,12 +24,12 @@ type Piece struct {
 
 	// Text is the token as the document wrote it.
 	//
-	// ⚠️ It runs to the end of the token's extent, which can hold blanks after the token's own characters: the "2"
-	// of "b: 2  # c" arrives as "2  ". Read [Piece.Token].Value for the value alone, and see [Piece.Trimmed] for
-	// the text without the blanks after it.
+	// It can end with blanks: the "2" of "b: 2 # c" arrives as "2 ".
+	// Read [Piece.Token].Value for the value alone, or call [Piece.Trimmed] for the text without the blanks after it.
 	Text []byte
 
-	// At is where Text starts in the source, and Lead runs from At-len(Lead).
+	// At is the offset of Text in the source.
+	// Lead starts at At-len(Lead).
 	At int
 
 	// Token holds the scanner's reading of Text: its type, its position and its value. It is nil only for the
@@ -46,19 +46,16 @@ type Piece struct {
 	// recording a path for every node costs memory that grows with the document,
 	// and a piece is named by its own token.
 	//
-	// ⚠️ Read it during the call and do not keep it. The parse reuses a node's cells once the walk moves past
-	// it, so a node kept for one more piece reads whichever node the parse built over it. The walk hands each
-	// piece over while its node still stands, and TestANodeStillPointsWhereTheWalkNamedIt checks that over the
-	// corpus. Copy what you need from the node, or copy [Piece.Text].
+	// Read it during the call and do not keep it: the parse reuses the node's cells for the nodes that follow.
+	// Copy what you need from the node, or copy [Piece.Text].
 	Node ast.Node
 
 	// Role names what the piece holds, for every piece, where Node is set only on some. Switch on it to treat
 	// keys, values, comments and indicators apart.
 	Role Role
 
-	// Depth counts the nodes enclosing Node: collections, and the anchors, tags
-	// and "?" keys written on them. A document's own body is at depth 0, and so
-	// is a piece no node stands on.
+	// Depth counts the nodes enclosing Node: collections, and the anchors, tags and "?" keys written on them.
+	// The body of a document is at depth 0, and so is a piece with no node.
 	//
 	// Use it to indent: a transform that rewrites a collection reads its depth here, with no stack of its own.
 	Depth int
@@ -70,9 +67,8 @@ type Piece struct {
 
 // Trimmed returns Text without the run of spaces and line breaks at its end.
 //
-// ⚠️ A block scalar's body ends in the line break the document wrote, and this
-// cuts it. Use it on a piece a colorizer is wrapping, where painting the space
-// after a token is the thing to avoid; do not use it to rebuild the document.
+// Use it to color a piece without coloring the space after it.
+// Do not rebuild the document from trimmed text: Trimmed also cuts the line break that ends a block scalar's body.
 func (p Piece) Trimmed() []byte {
 	end := len(p.Text)
 	for end > 0 {

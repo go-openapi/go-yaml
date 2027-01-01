@@ -28,9 +28,8 @@ func WithIndent(spaces int) RenderOption {
 	}
 }
 
-// WithIndentSequence controls whether a block sequence under a mapping key is
-// indented beneath it. It is not, by default, which is the customary YAML
-// layout and what this library has always emitted.
+// WithIndentSequence controls whether a block sequence under a mapping key is indented beneath it.
+// By default it is not, which is the customary YAML layout.
 func WithIndentSequence(on bool) RenderOption {
 	return func(r *Renderer) { r.indentSequence = on }
 }
@@ -40,16 +39,14 @@ func WithComments(on bool) RenderOption {
 	return func(r *Renderer) { r.comments = on }
 }
 
-// WithAliasTargets renders each alias as the node its anchor names, taking the
-// nodes from anchors keyed by anchor name and otherwise from
-// [AliasNode.Target], which the parser fills. Without this option an alias
-// renders as the reference it was written as, "*name", which is also what an
-// alias with neither falls back to.
+// WithAliasTargets renders each alias as the node its anchor names,
+// taking the nodes from anchors keyed by anchor name and otherwise from [AliasNode.Target], which the parser fills.
+// Without this option, or when neither holds the name, an alias renders as "*name".
 //
-// Pass an empty map to resolve from the tree alone. The map is for a tree built
-// by hand, and for anchors that came from somewhere else: the decoder passes
-// the ones it has collected so that a custom UnmarshalYAML receives the value
-// an alias stands for instead of a reference it has no way to look up.
+// Pass an empty map to resolve from the tree alone.
+// Fill the map for a tree built by hand, or for anchors from another document.
+// The decoder passes the anchors it has collected,
+// so that a custom UnmarshalYAML receives the value of an alias and not a reference it cannot look up.
 func WithAliasTargets(anchors map[string]Node) RenderOption {
 	return func(r *Renderer) {
 		r.aliasTargets = anchors
@@ -59,15 +56,12 @@ func WithAliasTargets(anchors map[string]Node) RenderOption {
 
 // Renderer turns an AST back into YAML text.
 //
-// It is a type, not a String method, so that callers can
-// configure it and drive it -- the encoder uses this same renderer instead of
-// building a tree and then shifting every token's column to fake indentation.
+// Build one with [NewRenderer] and its options.
+// The encoder uses the same renderer.
 //
-// Indentation comes from depth in the tree, not from the positions recorded
-// when the document was read. Those positions describe where a node was, which
-// stops being true the moment anything is edited, and re-reading text laid out
-// from stale positions produced a document that drifted a little further on
-// every cycle. Rendering here reaches a fixed point after one pass.
+// [Renderer.Render] indents a node by its depth in the tree.
+// It does not use the positions recorded when the document was read, because an edit makes them stale.
+// Parsing the rendered text and rendering it again gives the same text.
 type Renderer struct {
 	indent         int
 	comments       bool
@@ -134,21 +128,20 @@ func (r *Renderer) Render(w io.Writer, n Node) error {
 
 // String renders n and returns the text.
 //
-// The result is relative to nothing: the node's own first line carries no
-// indentation, and everything nested under it is indented from there. A caller
-// placing the result somewhere indented adds that indentation itself.
+// The first line of n has no indentation, and the lines nested under it are indented from there.
+// To place the result in an indented block, add the indentation yourself.
 //
 // The first line starts in column 0, so a plain scalar there opening with "---"
 // or "..." comes out quoted, as it does at the top of a document: written plain,
 // it reads back as a document marker.
 //
-// A blank line the author left above n is not written: nothing stands above the result for it to separate.
+// String does not write a blank line the author left above n.
 func (r *Renderer) String(n Node) string {
 	return r.fromMargin(n).render(n).withoutLead().string()
 }
 
-// File renders a whole file. It is separate from String because *File is not a
-// Node -- it holds documents and is not one.
+// File renders a whole file.
+// A [File] is not a [Node], so String does not accept one.
 func (r *Renderer) File(n *File) string {
 	docs := make([]rendered, 0, len(n.Docs))
 	for _, doc := range n.Docs {

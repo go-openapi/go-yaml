@@ -12,7 +12,7 @@ import (
 	"github.com/go-openapi/go-yaml/token"
 )
 
-// Kind names what encloses a node handed to a [Visitor]: a collection, or the anchor, tag or "?" written on the node.
+// Kind names what encloses a node passed to a [Visitor]: a collection, or the anchor, tag or "?" written on the node.
 type Kind uint8
 
 const (
@@ -48,106 +48,111 @@ func (k Kind) String() string {
 	}
 }
 
-// Cursor answers where the walk stands, for the node being handed to a [Visitor].
+// Cursor gives the position of the walk, for the node passed to a [Visitor].
 //
-// ⚠️ Read it during the call. It reports the walk's own position and moves on to the next node,
-// so a consumer that wants an answer later copies it out.
+// Read it during the call: the walk updates it for the next node.
+// Copy an answer to use it later.
 //
-// The walk computes each answer from the nodes it holds open, so a consumer does not keep that stack itself.
-// Leave receives the same answers Enter received for the node.
+// The walk keeps the stack of open nodes, so a visitor does not need one of its own.
+// Leave receives the same answers as Enter.
 //
-// Where a node stands in the source is not here: read [ast.Node.GetToken] and its Position.
-// A block mapping's token is its first key until the parse reads that key's ':', and the ':' after that,
-// so the node reports two positions over its own Enter and Leave and the walk adds nothing to that.
+// For the position of a node in the source, read [ast.Node.GetToken].
+// The token of a block mapping changes during the walk:
+// it is the first key until the parse reads that key's ':', and the ':' after that.
 type Cursor interface {
 	// Depth counts the nodes enclosing the node: collections, and the anchors, tags and "?" keys written on
 	// them, each of which adds a level. A document's root is at depth 0.
 	//
-	// Match a Leave to its Enter on the depth and not on the node: the parse hands its cells out again behind
-	// the descent, so two nodes of one document are frequently the same pointer.
+	// Match a Leave to its Enter by depth and not by node:
+	// the parse reuses its cells, so two nodes of one document often share a pointer.
 	Depth() int
 	// In names the node enclosing this one: a mapping, a sequence, or the anchor, tag or "?" written on it.
 	//
 	// A node under an anchor, a tag or a "?" has that property as In, not the collection around the property.
 	// It is [KindNone] for a document's root, which IsRoot reports directly.
 	In() Kind
-	// IsRoot reports the body of a document, which nothing encloses.
+	// IsRoot reports whether the node is the body of a document.
 	//
-	// The walk hands no DocumentNode over, so a consumer reads this and Document to see the next document begin.
-	// Implement [DocumentVisitor] to be told when one ends, which an empty document also does.
+	// The walk passes no DocumentNode, so read IsRoot and Document to see the next document begin.
+	// Implement [DocumentVisitor] to be called when a document ends, an empty one included.
 	IsRoot() bool
-	// IsKey reports that the node is a mapping key, and that its value is the next handover in the same mapping.
-	// A key and its value are two handovers of one entry, and nothing on the node tells them apart.
+	// IsKey reports whether the node is a mapping key.
+	// Its value is the next node passed in the same mapping.
+	// The node itself does not record whether it is a key or a value.
 	//
-	// It marks the outermost node standing for the key: the "?" of an explicit key, or the anchor or tag
-	// written on a key. The node inside arrives with IsKey false and In set to [KindKey], [KindAnchor] or
-	// [KindTag], so a consumer that names a key by its content tracks the enclosing key itself.
-	// A tagged scalar key is not handed over on its own: "!!str 1: v" hands over the tag, marked a key, then "v".
+	// IsKey is set on the outermost node of the key: the "?" of an explicit key, or the anchor or tag written on a key.
+	// The node inside arrives with IsKey false and In set to [KindKey], [KindAnchor] or [KindTag],
+	// so a visitor that names a key by its content must track the enclosing key itself.
+	// In "!!str 1: v" the walk passes the tag, marked as a key, then "v":
+	// it does not pass a tagged scalar key on its own.
 	IsKey() bool
 	// Document indexes the node's document in the Docs of the [ast.File] that [Parser.Walk] returns.
 	//
-	// An empty document hands over no node, and the count still moves past it:
-	// "---" over "---" over "b: 2" hands over one mapping, at Document 1.
+	// The walk passes no node for an empty document, but still counts it:
+	// "---" over "---" over "b: 2" passes one mapping, at Document 1.
 	//
 	// Each "%YAML" or "%TAG" line counts as a document of its own, ahead of the one it applies to.
 	// "%YAML 1.2" over "---" over "a: 1" puts the mapping at Document 1, and two directive lines put it at 2.
 	// To find the nth document a reader sees, skip the documents whose node is an [ast.DirectiveNode].
 	Document() int
-	// Schema returns the schema the node's document resolves plain scalars under: the one its "%YAML" line
-	// declares, or the one [WithYAMLVersion] sets where it declares none.
+	// Schema returns the schema of the node's document, which its "%YAML" line sets,
+	// or [WithYAMLVersion] where the document has none.
 	Schema() token.Schema
 }
 
-// Closing answers what only a node the walk has finished reading can answer.
-// [Visitor.Leave] receives one, and it answers everything a [Cursor] does.
+// Closing is the [Cursor] that [Visitor.Leave] receives, with the answers that need the whole node read.
 type Closing interface {
 	Cursor
 	// HoldsKey reports whether the mapping being left wrote name as a key itself.
 	//
-	// It answers for the mapping the Leave is closing, and false for every other node.
+	// It returns false when the node is not a mapping.
 	//
-	// The name is the one [ast.KeyName] gives, which the parse already computed for its duplicate check:
-	// an integer key is named in decimal whatever base the document wrote it in, so "7" and "007" are one
-	// name, and a float by its value, so "1" and "1.0" are two.
+	// name is the key's name as [ast.KeyName] gives it.
+	// An integer is named in decimal whatever base the document wrote it in, so "7" and "007" are one name.
+	// A float is named by its value, so "1" and "1.0" are two.
+	// The parse has already computed the names for its duplicate check.
 	//
-	// ⚠️ HoldsKey compares the name and not the node, so two keys YAML tells apart may share one:
-	// "1: a" and "\"1\": b" resolve to an integer and a string and both answer "1". A writer that names a
-	// member once asks this. A reader that compares keys as 3.2.1.1 does reads ast.MappingNode.Duplicates.
+	// HoldsKey compares names, and two distinct keys may share one:
+	// in "1: a" and "\"1\": b" the integer and the string are both named "1".
+	// Use HoldsKey in a writer that writes each member name once.
+	// To compare keys as YAML 1.2.2 section 3.2.1.1 does, read ast.MappingNode.Duplicates.
 	HoldsKey(name string) bool
 }
 
-// ErrSkipNode tells [Parser.Walk] not to hand the node's content over. Return it from [Visitor.Enter].
+// ErrSkipNode makes [Parser.Walk] skip the node's content.
+// Return it from [Visitor.Enter].
 //
-// Leave is not called for a node whose Enter skipped it, and the parse reads the content all the same:
-// the descent builds the whole document whatever a visitor asks for, and ErrSkipNode stops the handovers below.
+// The walk does not call Leave for a skipped node.
+// The parse still reads the node's content, so skipping it saves the calls and not the parsing.
 //
 // Returned from [Visitor.Leave] it has no meaning and stops the walk, as any other error does.
 var ErrSkipNode = errors.New("skip this node's content")
 
-// ErrKeepNode tells [Parser.Walk] to hand the node over whole at its Leave. Return it from [Visitor.Enter].
+// ErrKeepNode makes [Parser.Walk] pass the node whole to Leave.
+// Return it from [Visitor.Enter].
 //
-// Nothing inside the node is handed over, as for [ErrSkipNode], but Leave is called, and the node then holds
-// all its content: a mapping its entries, a sequence its values. Use [ast.Clone] in Leave to keep it,
-// since the parse reuses its cells and tokens once Leave returns.
+// The walk passes nothing inside the node, as for [ErrSkipNode], but it calls Leave,
+// and the node then holds all its content: a mapping its entries, a sequence its values.
+// Use [ast.Clone] in Leave to keep it, since the parse reuses its cells and tokens once Leave returns.
 //
 // The walk holds the node's cells and tokens from Enter until Leave returns, so a kept subtree costs its
 // own size and no more. Keep the nodes you want and skip the rest to read a large document with the memory
 // of its matches.
 //
-// A scalar and a node with no content are whole already, so ErrKeepNode reads as nil for them.
+// A scalar and a node with no content are whole already, so for them ErrKeepNode has the effect of nil.
 // Returned from [Visitor.Leave] it has no meaning and stops the walk, as any other error does.
 var ErrKeepNode = errors.New("keep this node whole")
 
 // ErrStopWalk stops the walk with no error. Return it from [Visitor.Enter] or [Visitor.Leave].
 //
-// Nothing more is handed over, not even the Leave of a node already open, and the parse reads no further.
+// The walk makes no further call, not even the Leave of an open node, and the parse reads no further.
 // [Parser.Walk] returns a nil error and a file holding the documents read before the one the walk stopped in.
-// Use it where the consumer has what it wants: a document the parse would refuse later in the stream is not
-// read, and so not refused. [github.com/go-openapi/go-yaml/codec.JSONTokens.Tokens] returns it when the range
-// body breaks.
+// Use it once the visitor has what it needs.
+// Walk then does not report an error later in the stream, because the parse does not read that far.
+// [github.com/go-openapi/go-yaml/codec.JSONTokens.Tokens] returns it when the range body breaks.
 //
-// A visitor that stops by answering [ErrSkipNode] to everything reads the whole stream, and still receives the
-// Leave of every node it had open.
+// A visitor that returns [ErrSkipNode] for everything instead reads the whole stream,
+// and still receives the Leave of every node it had open.
 var ErrStopWalk = errors.New("stop the walk")
 
 // Visitor receives each node of a document as [Parser.Walk] reaches it.
@@ -160,11 +165,12 @@ var ErrStopWalk = errors.New("stop the walk")
 // The parse reuses the tokens and the node cells behind the walk, so copy what is needed before then.
 // Use [ast.Clone] to keep a scalar: the copy owns its tokens.
 //
-// A mapping or a sequence reaches Leave without its entries: they were handed over one by one and not kept,
-// so its Values are empty and it renders as "{}" or "[]". Build what you need from the entries as they arrive,
+// A mapping or a sequence reaches Leave without its entries.
+// The walk passes them one by one and does not keep them, so its Values are empty and it renders as "{}" or "[]".
+// Build what you need from the entries as they arrive,
 // or return [ErrKeepNode] from Enter to receive the collection whole instead of its entries.
-// A collection standing as a mapping key or under an anchor also arrives whole: the parse keeps it
-// to name the key or to answer an alias.
+// A collection used as a mapping key or under an anchor also arrives whole,
+// because the parse needs it to name the key or to resolve an alias.
 //
 // Under [WithComments] a node carries at its Leave the comments the parsed tree gives it: the one above it, the one
 // closing its line, and the one on a "?" or ':' line that goes to it. A comment after the ',' that follows a
@@ -174,9 +180,9 @@ var ErrStopWalk = errors.New("stop the walk")
 // Because the parse reuses node cells, two different nodes of one document often share a pointer.
 // Key on the token's offset, or on the node's value.
 //
-// A walk can hand over more values than the document writes.
+// A walk can pass more values than the document writes.
 // The parse reads "&!" as a tag on the empty node followed by an anchor on the empty node,
-// so the walk hands over two roots at depth 0 in one document, or two values after one mapping key.
+// so the walk passes two roots at depth 0 in one document, or two values after one mapping key.
 // Do not assume a mapping alternates key and value.
 type Visitor interface {
 	// Enter is called before the node's content.
@@ -185,11 +191,12 @@ type Visitor interface {
 	// instead, and any other error to stop the walk.
 	// Leave is not called for a node Enter skipped or failed on.
 	Enter(node ast.Node, at Cursor) error
-	// Leave is called after the node's content has been visited, and the Cursor answers as it did for Enter.
+	// Leave is called after the node's content, and its Cursor gives the same answers as in Enter.
 	//
-	// The node is the one Enter received, filled in by what the parse read since. A block mapping's token is the
-	// exception to watch for: Enter sees the first entry's key, or its '?', and Leave the entry's ':', as
-	// [ast.MappingNode.Start] describes. In "name: app" Enter reads 1:1 and Leave 1:5.
+	// Leave receives the same node as Enter, filled in by what the parse has read since.
+	// The token of a block mapping changes in between:
+	// Enter sees the first entry's key, or its '?', and Leave the entry's ':', as [ast.MappingNode.Start] describes.
+	// In "name: app" Enter reads 1:1 and Leave 1:5.
 	//
 	// Return an error to stop the walk.
 	Leave(node ast.Node, at Closing) error
@@ -202,8 +209,8 @@ type Visitor interface {
 // document and one holding only a "%YAML" or "%TAG" directive included, and n is the index [Cursor.Document] gave
 // the document's nodes.
 //
-// doc is valid until LeaveDocument returns, as a node is until its Leave returns. Its Body is the node the walk
-// handed over, without its content.
+// doc is valid until LeaveDocument returns, as a node is until its Leave returns.
+// Its Body holds the root node, without its content.
 //
 // Return [ErrStopWalk] to end the walk after this document: Walk returns no error and a file ending with doc.
 // Return any other error to stop the walk, as from Leave.
@@ -396,7 +403,7 @@ type walkStopped struct{}
 // done reports whether the walk has stopped handing nodes over.
 func (w *walkState) done() bool { return w.err != nil || w.stopped }
 
-// Walk reads the YAML stream src and hands each node to v as the parse reaches it.
+// Walk reads the YAML stream src and passes each node to v as the parse reaches it.
 //
 // Walk is experimental: its contract may change without a deprecation.
 // Use [Parser.Parse] for a stable API.
@@ -412,15 +419,15 @@ func (w *walkState) done() bool { return w.err != nil || w.stopped }
 // Walk records no node path, so [ast.Node.GetPath] returns "" for the nodes v receives. Pass [WithNodePaths] to
 // record them, at the cost of a path step for every key and element of the stream.
 //
-// An anchor is handed over before the node it names and left after it, and [Cursor.In] answers [KindAnchor]
-// for that node, so a writer has the anchor open while it writes the node.
+// Walk enters an anchor before the node it names and leaves it after, and [Cursor.In] is [KindAnchor] for that node.
+// A writer then has the anchor open while it writes the node.
 //
 // A visitor that returns [ErrStopWalk] stops the walk and the parse, and Walk returns no error.
 //
-// A visitor that returns an error stops the walk: nothing more is handed over and Walk returns that error.
-// The parse still reads the rest of the stream, so a document it refuses after the visitor gave up is
-// returned as the refusal it is, and the visitor's error is dropped. Keep the error in the visitor to read
-// it back in that case, as every consumer in this module does.
+// When a visitor returns any other error, Walk makes no further call and returns that error.
+// The parse still reads the rest of the stream.
+// If it finds an error there, Walk returns the parse error and drops the visitor's,
+// so keep the error in the visitor to read it in that case.
 //
 // Walk returns [ErrParserReused] when p has already read a stream since [New] or the last [Parser.Reset].
 func (p *Parser) Walk(src []byte, v Visitor) (*ast.File, error) {

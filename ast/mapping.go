@@ -49,25 +49,22 @@ func keysAndValues(entries iter.Seq[*MappingValueNode]) iter.Seq2[MapKeyNode, No
 
 // DuplicateKey is one entry of a mapping whose key the mapping already held.
 //
-// YAML 1.2.2 §3.2.1.1: two keys are equal when they resolve to the same node,
-// so "7" and "007" are one key written twice while "1" and "1.0" are two. The
-// parser records the repeats it finds and rejects none of them; whoever loads
-// the document handles them, so a linter can read a document that a decoder
-// rejects.
+// By YAML 1.2.2 section 3.2.1.1, two keys are equal when they resolve to the same node,
+// so "7" and "007" are one key written twice while "1" and "1.0" are two.
+// The parser records repeats and rejects none, so a linter can read a document that a decoder rejects.
 type DuplicateKey struct {
-	// Name is the key as its type spells it, and two keys with one Name are the
-	// same key: token.KeyName writes an integer in decimal whatever base the
-	// document used.
+	// Name is the key's name as token.KeyName gives it, with an integer in decimal whatever base the document used.
+	// Two keys with one Name are the same key.
 	Name string
 	// At is the position of the repeat and FirstAt the position where the key
 	// was first written, so an error can name both.
 	At, FirstAt token.Position
 	// NameOnly marks two keys that YAML holds distinct but that share a name:
-	// "1" and "\"1\"" are an integer and a string, and both are named "1". A
-	// reader that keys its entries by value, such as an any or a MapSlice,
-	// holds both and reads no repeat; one that keys them by name, such as a
-	// struct, a map[string]T or JSON, holds one. Every parse records one. See
-	// [DuplicateKey.Repeats].
+	// "1" and "\"1\"" are an integer and a string, and both are named "1".
+	// A reader that keys its entries by value, such as an any or a MapSlice, keeps both.
+	// A reader that keys them by name, such as a struct, a map[string]T or JSON, has room for one.
+	// Every parse records such a pair.
+	// See [DuplicateKey.Repeats].
 	NameOnly bool
 	// JSONNameOnly marks a NameOnly repeat recorded by a parse under
 	// parser.WithJSONCompatible, which requires a document JSON can hold.
@@ -84,16 +81,14 @@ type DuplicateKey struct {
 	Index int
 }
 
-// Repeats reports whether d repeats a key for a reader that keys its entries by
-// name, byName, or by value. A repeat by name alone is one only for the first,
-// unless the parse was asked for a document JSON can hold.
+// Repeats reports whether d repeats a key for a reader that keys its entries by name, byName, or by value.
+// A NameOnly repeat counts only for a reader that keys by name, or when the parse ran under parser.WithJSONCompatible.
 func (d DuplicateKey) Repeats(byName bool) bool {
 	return byName || !d.NameOnly || d.JSONNameOnly
 }
 
-// FirstRefused returns the first of dups that a reader keying its entries by
-// name, byName, or by value has to refuse: a repeat for that reader, which the
-// parse did not allow.
+// FirstRefused returns the first of dups that a reader must reject:
+// a repeat, as [DuplicateKey.Repeats] reports with byName, that the parse did not allow.
 func FirstRefused(dups []DuplicateKey, byName bool) (DuplicateKey, bool) {
 	for _, d := range dups {
 		if d.Repeats(byName) && !d.Allowed {
@@ -111,34 +106,30 @@ type MappingNode struct {
 	// Start is the '{' of a flow mapping, and the first entry's ':' of a block mapping: "a: 1" starts at column 2.
 	// A block mapping whose first entry has no ':', as "? a", starts at its key's first token.
 	//
-	// A walk hands a block mapping to [github.com/go-openapi/go-yaml/parser.Visitor] Enter before its first entry is
-	// read, so Start then holds the first token of that entry: the key, or the '?' of an explicit one. The parse sets
-	// the ':' once the entry is read, and Leave sees it. Record the position at Enter to keep the one the reader sees
-	// the mapping begin at.
+	// A walk passes a block mapping to [github.com/go-openapi/go-yaml/parser.Visitor] Enter
+	// before it reads the first entry.
+	// Start then holds the first token of that entry: the key, or the '?' of an explicit one.
+	// The parse sets the ':' once it has read the entry, so Leave sees the ':'.
+	// Record the position at Enter to keep the start of the mapping.
 	Start       *token.Token
 	End         *token.Token
 	IsFlowStyle bool
-	// Duplicates holds the entries whose key the mapping already held, in the
-	// order they were written, and those whose key it held by name alone, marked
-	// [DuplicateKey.NameOnly]. It is nil for a mapping that repeats none, which
-	// is nearly every mapping of nearly every document, so a document without
-	// duplicates carries nothing for them.
+	// Duplicates holds the entries whose key the mapping already held, in the order they were written,
+	// and those whose key it held by name alone, marked [DuplicateKey.NameOnly].
+	// It is nil for a mapping that repeats none.
 	//
-	// Where the parse was told to allow them with
-	// [github.com/go-openapi/go-yaml/parser.WithAllowDuplicateMapKey], the
-	// repeats are recorded all the same, each marked [DuplicateKey.Allowed], so
-	// every load can tell which entry repeats and keep one.
+	// Under [github.com/go-openapi/go-yaml/parser.WithAllowDuplicateMapKey] the parser still records the repeats,
+	// each marked [DuplicateKey.Allowed], so that a load can find the repeated entry and keep one.
 	Duplicates []DuplicateKey
 	Values     []*MappingValueNode
 	// TrailingComma is the ',' after the last entry of a flow mapping, as in "{a: 1, }", or nil. The ',' before
 	// every other entry is its [MappingValueNode.CollectEntry].
 	TrailingComma *token.Token
 	FootComment   *CommentGroupNode
-	// StartComment is the comment closing the line the '{' stands on, as in
-	// "{ # why\n  a: 1 }". Comment holds the one after the '}' instead, so a
-	// flow mapping written with both keeps both.
+	// StartComment is the comment on the line of the '{', as in "{ # why\n a: 1 }".
+	// Comment holds the one after the '}', so a flow mapping written with both keeps both.
 	//
-	// A block mapping opens on its first key and never fills this.
+	// It is always nil on a block mapping.
 	StartComment *CommentGroupNode
 }
 
@@ -176,9 +167,7 @@ func (n *MappingNode) GetToken() *token.Token {
 	return n.Start
 }
 
-// IsMergeKey returns whether it is a MergeKey node.
-//
-// A collection is never one: "<<" is a scalar.
+// IsMergeKey returns false: "<<" is a scalar, and a collection is never a merge key.
 func (n *MappingNode) IsMergeKey() bool { return false }
 
 // String renders the mapping values to text.
@@ -257,20 +246,15 @@ type MappingValueNode struct {
 	// LineComment is the comment written on the entry's own ':' line, where
 	// that line carries nothing else: "? k" over ": # c".
 	//
-	// An entry written the short way has nowhere to put such a comment but the
-	// value, since "a: # c" over "  v" writes the comment on the key's line --
-	// and that works, because the value node's own slot is free. An entry
-	// written the long way has a ':' on a line of its own, and the comment
-	// there is neither the key's nor the value's: on the value it becomes a
-	// head comment and collides with one written under the ':', and on
-	// BaseNode.Comment it collides with one written above the '?'.
+	// In the short form, "a: # c" over " v", the comment is on the key's line and the value node holds it.
+	// In the long form, the ':' has a line of its own.
+	// A comment there cannot go on the value,
+	// where it would become a head comment and collide with one written under the ':'.
+	// It cannot go on BaseNode.Comment either, where it would collide with one written above the '?'.
 	//
-	// ⚠️ [SequenceEntryNode] names HeadComment and reads its *line* comment
-	// through the inherited accessor; this type does the reverse, naming the
-	// line comment and reading its head one through BaseNode.Comment. The two
-	// are consistent in having two slots and inconsistent in which one is
-	// named. Renaming BaseNode.Comment reaches every node type, so the
-	// asymmetry stands rather than being worth that.
+	// [SequenceEntryNode] does the reverse:
+	// it names HeadComment and reads its line comment through the inherited accessor.
+	// This type names LineComment and reads its head comment through BaseNode.Comment.
 	LineComment *CommentGroupNode
 	FootComment *CommentGroupNode
 	IsFlowStyle bool

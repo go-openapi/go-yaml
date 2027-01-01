@@ -10,34 +10,29 @@ import (
 	"github.com/go-openapi/go-yaml/token"
 )
 
-// TagVerdict records whether a tag applies to the node it stands on.
+// TagVerdict records whether a tag applies to the node under it.
 //
-// YAML 1.2.2 §3.1.2 builds a representation from the serialization, and a node
-// whose tag the processor cannot apply has no representation to build. The
-// specification calls the remainder a partial representation and leaves open
-// what a processor returns to the caller, so this library sets the outcome of
-// "!!int abc". [TagNode.Resolve] sets it once, and every consumer reads its
-// result instead of working it out again: the decoder and the JSON converter
-// each had their own tag switch, and they disagreed about "!!timestamp" and
-// "!!binary".
+// YAML 1.2.2 section 3.1.2 gives no representation to a node whose tag does not apply,
+// and leaves open what a processor returns for it.
+// [TagNode.Resolve] gives the verdict and every consumer reads it,
+// so the decoder and the JSON converter agree on "!!int abc".
 type TagVerdict uint8
 
 const (
-	// TagResolved is a tag naming a type, on a node that is one.
+	// TagResolved marks a tag naming a type that its node has.
 	TagResolved TagVerdict = iota
-	// TagUnresolved is a tag this library has no rule for: a local tag such as
-	// "!Ref", a foreign one written "!<tag:example.com,2000:x>", or a
-	// "tag:yaml.org,2002:" name the type repository does not define. The node
-	// is read by its kind alone and the tag is the application's to interpret.
+	// TagUnresolved marks a tag this library does not resolve:
+	// a local tag such as "!Ref", a foreign one written "!<tag:example.com,2000:x>",
+	// or a "tag:yaml.org,2002:" name the type repository does not define.
+	// The node is read by its kind alone, and the application interprets the tag.
 	//
-	// §6.9.1 hands a local tag to the application, so this is not a failure and
-	// the strictest reading still accepts it.
+	// It is not an error: YAML 1.2.2 section 6.9.1 leaves a local tag to the application.
 	TagUnresolved
-	// TagValueMismatch is a tag naming a scalar type, on a scalar whose text is
-	// not one: "!!bool 7", "!!int abc", "!!timestamp not-a-date".
+	// TagValueMismatch marks a tag naming a scalar type, on a scalar whose text does not fit it:
+	// "!!bool 7", "!!int abc", "!!timestamp not-a-date".
 	TagValueMismatch
-	// TagKindMismatch is a tag naming a kind the node is not: "!!seq 5" tags a
-	// scalar as a sequence, "!!str [1, 2]" tags a sequence as a scalar.
+	// TagKindMismatch marks a tag naming another kind than the node's:
+	// "!!seq 5" tags a scalar as a sequence, "!!str [1, 2]" tags a sequence as a scalar.
 	TagKindMismatch
 )
 
@@ -54,31 +49,25 @@ func (v TagVerdict) String() string {
 	}
 }
 
-// Resolution holds the result of [TagNode.Resolve] for a tag and the node it stands on.
+// Resolution holds the result of [TagNode.Resolve] for a tag and the node under it.
 type Resolution struct {
 	// Tag is the type the tag names. It is "" where Verdict is TagUnresolved.
 	Tag token.ReservedTagKeyword
 	// Verdict records whether the node under the tag has the type the tag names.
 	Verdict TagVerdict
-	// Text holds the characters of the scalar under the tag, before the schema
-	// read anything into them: "!!str 0x10" carries "0x10" and not "16". It is ""
-	// where the node is not a scalar.
+	// Text holds the characters of the scalar under the tag, unconverted: "!!str 0x10" carries "0x10" and not "16".
+	// It is "" where the node is not a scalar.
 	Text string
-	// Schema is the scalar schema the document is read under, from
-	// [TagNode.Schema]. Read it with
-	// [github.com/go-openapi/go-yaml/token.IntegerBase] or
-	// [github.com/go-openapi/go-yaml/token.FloatBase] to take Text's digits in
-	// the base the document wrote them in: "017" is octal under %YAML 1.1 and
-	// decimal without it.
+	// Schema is the document's scalar schema, from [TagNode.Schema].
+	// Read it with [github.com/go-openapi/go-yaml/token.IntegerBase] or [github.com/go-openapi/go-yaml/token.FloatBase]
+	// to take Text's digits in the base the document wrote them in:
+	// "017" is octal under %YAML 1.1 and decimal without it.
 	//
-	// Do not read Text under one fixed schema. Three consumers did and
-	// disagreed: under 1.1 "!!int 0b101" decoded to 5 and ToJSON wrote 0.
+	// Do not read Text under one fixed schema: "!!int 0b101" is 5 under 1.1, and its text is no integer under 1.2.
 	Schema token.Schema
-	// Lax reports whether the document was read with
-	// [github.com/go-openapi/go-yaml/parser.WithLaxTags]. A consumer that finds
-	// TagValueMismatch and can fall back reads Text as a string instead of
-	// rejecting the document; a kind mismatch is an error whatever Lax holds,
-	// since no text stands in for a sequence.
+	// Lax reports whether the document was read with [github.com/go-openapi/go-yaml/parser.WithLaxTags].
+	// On a TagValueMismatch, a consumer can then read Text as a string instead of rejecting the document.
+	// A TagKindMismatch is an error either way.
 	Lax bool
 	// Empty reports whether the tag has no text under it: the document left the
 	// node out as in "k: !!str", or wrote an empty scalar. "!!str" and
@@ -86,24 +75,21 @@ type Resolution struct {
 	// "!!int", "!!float", "!!bool" and "!!timestamp" Verdict is
 	// TagValueMismatch, as for "!!int ''".
 	//
-	// Both spellings land here because the parser writes the missing node two
-	// ways -- handNull builds a null where the document ends, and
-	// newTagDefaultScalarValueNode builds an empty scalar or an implicit null
-	// where it does not -- and a caller reading a tagged node should not have
-	// to tell them apart.
+	// The parser builds a missing node in two ways:
+	// handNull builds a null where the document ends,
+	// and newTagDefaultScalarValueNode builds an empty scalar or an implicit null elsewhere.
+	// Empty covers both.
 	Empty bool
 }
 
 // Resolve checks the tag against the node under it and returns the result.
 //
-// Read it to decide whether a tagged node can be loaded at all, and read
-// [Resolution.Text] for the characters the scalar was written with. Resolve
-// builds no Go value or JSON from those characters; each consumer does: the
-// decoder builds a time.Time where the JSON converter writes the date as it was
-// written, and both take the same verdict on whether the date is a date.
+// Use it to decide whether a tagged node can be loaded, and read [Resolution.Text] for the characters of the scalar.
+// Resolve converts nothing.
+// The decoder builds a time.Time from the text where the JSON converter writes the text itself,
+// and both use the same verdict.
 //
-// It reads the node and holds nothing, so it costs the same on a tree built by
-// hand as on one that came from a parse.
+// Resolve reads only the node, so it also works on a tree built by hand.
 func (n *TagNode) Resolve() Resolution {
 	tag, reserved := token.ReservedTagOf(n.URI)
 	text, scalar, empty := taggedScalarText(n.Value)

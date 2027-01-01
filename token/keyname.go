@@ -12,10 +12,9 @@ import (
 
 // KeyKind is the type a mapping key resolves to.
 //
-// YAML 1.2.2 §3.2.1.1 makes two keys equal when they resolve to the same node,
-// so a key's identity is its type and its value and not the characters the
-// document wrote: "7" and "007" are one integer written twice and so one key,
-// where "1" and "1.0" are an integer and a float and so two.
+// YAML 1.2.2 section 3.2.1.1 makes two keys equal when they resolve to the same node.
+// A key is therefore identified by its type and its value:
+// "7" and "007" are one integer and one key, while "1" and "1.0" are an integer and a float, and two keys.
 type KeyKind uint8
 
 const (
@@ -60,23 +59,20 @@ func (k KeyKind) String() string {
 	}
 }
 
-// KeyName returns the canonical text a scalar addresses a mapping entry by, and
-// the type it resolved to.
+// KeyName returns the canonical name of a scalar used as a mapping key, and the type it resolved to.
 //
-// The name is the type's own spelling and not the document's. An integer is
-// written in decimal whatever base it was read from, so "0x10" and "007" name
-// 16 and 7; every spelling of a null names "null" and of a boolean "true" or
-// "false".
+// The name is canonical for the type, whatever the document wrote.
+// An integer is written in decimal, so "0x10" and "007" are named 16 and 7.
+// Every null is named "null", and every boolean "true" or "false".
 //
-// A float name always carries a '.' or an exponent, so no float spells an integer: "1" and "1.0" are two keys
-// with two names.
+// A float name always has a '.' or an exponent, so a float never takes the name of an integer:
+// "1" and "1.0" are two keys with two names.
 //
 // The parser calls KeyName to compare keys, and [github.com/go-openapi/go-yaml/codec] to name an entry in JSON
 // or in a string-keyed map, so both name a key the same way.
 //
-// A name that is the text itself is returned as the text, so a key spelled the
-// way its type spells it -- which is nearly every key of nearly every document
-// -- costs no allocation and stays a window into the source.
+// KeyName returns text itself when it is already canonical, as nearly every key is,
+// so the name costs no allocation and stays a slice of the source.
 func KeyName(text string, typ Type) (string, KeyKind) {
 	switch typ {
 	case StringType, SingleQuoteType, DoubleQuoteType:
@@ -278,19 +274,17 @@ func allDecimal(text string) bool {
 	return true
 }
 
-// KeyNameOfFloat returns the name a float key takes, so that it can never spell
-// an integer. bitSize is 32 for a float32 and 64 for a float64, as
-// strconv.FormatFloat takes it.
+// KeyNameOfFloat returns the name of a float key, which is never the name of an integer.
+// bitSize is 32 for a float32 and 64 for a float64, as strconv.FormatFloat takes it.
 //
 // strconv.FormatFloat with 'g' and -1 gives the shortest text that reads back
 // as the same float, and ".0" goes on where that text holds no '.', 'e' or 'E'.
 // So "1e3" is "1000.0", "1e30" stays "1e+30", and float32(0.5) and 0.5 are both
 // "0.5": YAML has one float type, and Go's two widths name one key.
 //
-// Expanding every float to decimal instead would write 1e300 as 301 characters
-// and would print precision the value never had: 1e23 has no exact float64, and
-// expanding it gives 99999999999999991611392 rather than the digits the
-// document wrote. libfyaml 1.0.0a8 names a float this same way.
+// Writing every float in full would take 301 characters for 1e300, and would add digits the document did not write:
+// 1e23 has no exact float64, and comes out as 99999999999999991611392.
+// libfyaml 1.0.0a8 names floats by the rule of KeyNameOfFloat.
 //
 // A negative zero is "0.0". YAML 1.2.2 section 10.2.1.4 gives zero one canonical form, and Go's == holds -0.0
 // and 0.0 as one map key. Named apart, the pair would pass the parser's duplicate check, and the decoder would

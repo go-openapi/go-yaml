@@ -20,11 +20,11 @@ import (
 	"github.com/go-openapi/go-yaml/token"
 )
 
-// Style is the pair of escapes written round a stretch's text.
+// Style holds the two escapes written around a stretch's text.
 //
-// The escapes go round the text alone. The space before it and the space after
-// it are written unchanged, so a color never runs to the end of a line and a
-// document written with the zero Style is the document that went in.
+// The escapes surround the text alone.
+// The spaces before and after it are written unchanged,
+// so a color never runs to the end of a line, and the zero Style writes the document unchanged.
 type Style struct {
 	Prefix string
 	Suffix string
@@ -37,9 +37,8 @@ type Style struct {
 type Theme struct {
 	// Key is a mapping key, whatever it is written as.
 	Key Style
-	// String, Integer, Float, Bool and Null are values, by what the parse
-	// resolved the text to rather than by how it was written: a quoted "1" is a
-	// String and a plain 1 is an Integer.
+	// String, Integer, Float, Bool and Null are values, by the type the parse resolved:
+	// a quoted "1" is a String and a plain 1 is an Integer.
 	String  Style
 	Integer Style
 	Float   Style

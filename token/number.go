@@ -34,11 +34,10 @@ func IntegerBase(text string, schema Schema) (Type, bool) {
 // FloatBase returns the type whose spelling rules a float scalar's text
 // follows, and false where schema reads it as no number at all.
 //
-// Like [IntegerBase], it reads the text under the document's schema. It takes the three number families a float
-// tag may stand over: FloatType,
-// the InfinityType and NanType spellings, and an integer type, since a whole
-// number is a real number. "!!float 017" is 15.0 under 1.1 and 17.0 under 1.2,
-// each following the base its own schema gave the digits.
+// Like [IntegerBase], it reads the text under the document's schema.
+// It accepts the three families of numbers that a float tag allows:
+// FloatType, the InfinityType and NanType spellings, and an integer type, since a whole number is a real number.
+// "!!float 017" is 15.0 under 1.1 and 17.0 under 1.2, each following the base its own schema gave the digits.
 func FloatBase(text string, schema Schema) (Type, bool) {
 	switch typ := ScalarType(text, schema); typ {
 	case FloatType, InfinityType, NanType:
@@ -537,8 +536,7 @@ func shapeOfTypedNumber(text string, typ Type) (numberShape, bool) {
 	return numberShape{typ: kind, base: base, digits: body, negative: negative}, true
 }
 
-// ParseBool returns what a boolean scalar means, and reports false where text
-// is not one.
+// ParseBool returns the value of a boolean scalar, and reports false where text is not one.
 //
 // Do not use strconv.ParseBool for a YAML boolean: it reads "1", "t" and "T" as true, which YAML resolves to no
 // boolean, and rejects "yes", "y" and "on", which YAML 1.1 reads as true.
@@ -551,9 +549,9 @@ func ParseBool(text string) (bool, bool) {
 	return b, ok
 }
 
-// ParseInteger returns what an integer scalar means: an int64 where the text
-// carries a sign, a uint64 where it does not. It reports false where text is
-// not an integer of type typ.
+// ParseInteger returns the value of an integer scalar:
+// an int64 where the text carries a sign, a uint64 where it does not.
+// It reports false where text is not an integer of type typ.
 //
 // typ is the token's type, which gives the base the digits are written in. The scanner types a scalar without
 // converting it, and ParseInteger converts it when a caller asks, so a number nothing reads is never converted.
@@ -584,8 +582,7 @@ func ParseInteger(text string, typ Type) (any, bool) {
 // any, which boxes every integer of a document, so a caller that writes the digits back out uses this one.
 // README.md in this directory gives the cost of the boxing.
 //
-// The magnitude is returned rather than the value so that the smallest int64
-// fits: its magnitude is 1<<63, which int64 cannot hold.
+// It returns the magnitude so that the smallest int64 fits: its magnitude is 1<<63, which int64 cannot hold.
 func ParseWholeNumber(text string, typ Type) (uint64, bool, bool) {
 	shape, ok := shapeOfTypedNumber(text, typ)
 	if !ok || shape.typ == kindFloat {
@@ -828,9 +825,8 @@ func floatDigits(shape numberShape) (string, bool) {
 	return strconv.FormatUint(whole, 10) + fraction, true
 }
 
-// ParseFloat returns what a float scalar means, and reports false where text is
-// not a float of type typ. See [ParseInteger] for typ and for when the
-// conversion happens.
+// ParseFloat returns the value of a float scalar, and reports false where text is not a float of type typ.
+// See [ParseInteger] for typ and for when the conversion happens.
 func ParseFloat(text string, typ Type) (float64, bool) {
 	shape, ok := shapeOfTypedNumber(text, typ)
 	if !ok || shape.typ != kindFloat {

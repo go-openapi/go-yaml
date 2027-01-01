@@ -8,7 +8,7 @@
 //	file, err := parser.ParseBytes(src, parser.WithComments())
 //
 // [New] returns a [Parser] with the same options, and [Parser.Parse] reads a stream with it.
-// [Parser.Walk] reads a stream without building the tree, and hands each node to a [Visitor] as the parse reaches it.
+// [Parser.Walk] reads a stream without building the tree, and passes each node to a [Visitor] as the parse reaches it.
 // [github.com/go-openapi/go-yaml/codec.ToJSON] converts a document to JSON this way.
 //
 // None of these copies src. The tree keeps slices of it, so do not write to src while the file is in use.

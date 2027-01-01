@@ -191,7 +191,7 @@ type Node interface {
 	SetPathNode(path *PathNode)
 }
 
-// MapKeyNode is a node that can stand as a mapping key.
+// MapKeyNode is a node that can be a mapping key.
 type MapKeyNode interface {
 	Node
 	IsMergeKey() bool
@@ -219,23 +219,18 @@ type BaseNode struct {
 	// HeadComment holds the comments above the node, on lines of their own. It
 	// may hold several: a run of comment lines above one node is one group.
 	//
-	// Comment is the node's other one and does not mean the same thing for
-	// every node. On a MappingNode or a SequenceNode it is the head comment and
-	// the renderer writes it above; on an AnchorNode or a TagNode it is the
-	// comment written beside the property, which Renderer.withOwnComment puts
-	// back at the end of that line; on a bare scalar it is whatever was
-	// attached last. So a node outside a mapping or sequence entry had one
-	// field for two comments and the second write took the first: "# c1" over
-	// "831 # c2" rendered "831 # c1" with the property comment gone, and
-	// "# c1" over "&a q # c2" rendered both onto one line, which the scanner
-	// reads back as a single comment.
+	// Comment holds the node's other comment, and its place depends on the node.
+	// On a MappingNode or a SequenceNode it is the head comment, which the renderer writes above.
+	// On an AnchorNode or a TagNode it is the comment beside the property,
+	// which Renderer.withOwnComment writes at the end of that line.
+	// On a bare scalar it is the last comment attached.
 	//
-	// This means one thing everywhere, and [Renderer] writes it above whatever
-	// the node is.
+	// HeadComment means the same on every node, and [Renderer] always writes it above the node.
 	HeadComment *CommentGroupNode
 }
 
-// GetHeadComment returns what stands above the node. See [BaseNode.HeadComment].
+// GetHeadComment returns the comments above the node.
+// See [BaseNode.HeadComment].
 func (n *BaseNode) GetHeadComment() *CommentGroupNode {
 	if n == nil {
 		return nil
@@ -343,13 +338,11 @@ func fromSourceGroup(g *CommentGroupNode) bool {
 	return true
 }
 
-// TakeComment hands over the comment standing on n and clears the slot, without
-// recording the comment as removed from the document.
+// TakeComment returns the comment on n and clears the slot, without recording the comment as removed from the document.
 //
-// It is for a parse building a tree, where a comment read from the document is
-// being put on the node it belongs to. To edit a parsed tree, use
-// [CommentNode.Replace] or [CommentNode.Remove] instead: those keep the token
-// that records which bytes of the source the comment stands on, and this drops it.
+// The parser uses it to move a comment to the node it belongs to.
+// To edit a parsed tree, use [CommentNode.Replace] or [CommentNode.Remove] instead:
+// they keep the token that locates the comment in the source, and TakeComment drops it.
 func TakeComment(n Node) *CommentGroupNode {
 	if n == nil {
 		return nil

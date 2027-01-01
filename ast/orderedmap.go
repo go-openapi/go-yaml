@@ -9,21 +9,22 @@ import (
 	"github.com/go-openapi/go-yaml/token"
 )
 
-// OrderedMapOf reads the ordered map an "!!omap" tag on n names.
+// OrderedMapOf returns the sequence and the entries of the "!!omap" on n.
 //
-// n carries the tag, directly or under anchors, and the tag stands on a sequence, directly or through anchors and
-// aliases, whose elements are each a mapping holding one key. OrderedMapOf returns that sequence and, for each of its
-// elements, the node holding the element's entry: the [MappingValueNode] of a mapping written with one entry, or the
-// [MappingNode] itself where the mapping holds a "<<" or repeats its one key. ok is false where n carries no "!!omap"
-// tag, the tag stands on nothing, or the shape is not the one the tag names.
+// The tag may be under anchors, and may reach its sequence through anchors and aliases.
+// Each element of the sequence must be a mapping with one key.
+// OrderedMapOf returns the sequence and, for each element, the node that holds the entry:
+// the [MappingValueNode] of a mapping written with one entry,
+// or the [MappingNode] itself where the mapping holds a "<<" or repeats its one key.
+// ok is false when n has no "!!omap" tag, when nothing is under the tag, or when the node has another shape.
 //
-// A mapping that writes its one key twice, "{a: 1, a: 2}", is one key and a repeat: the reader rejects the repeat
-// as it rejects one in any mapping, or reads the last value under an option allowing repeats. A mapping holding a
-// "<<" counts its keys once the merge is read, which this does not do: "{<<: {a: 0}, a: 1}" is one entry and
-// "{<<: {a: 0, b: 1}}" two, so the reader counts them as it reads.
+// A mapping that writes its one key twice, "{a: 1, a: 2}", counts as one key and a repeat,
+// which the reader handles as in any mapping.
+// The number of keys of a mapping with a "<<" depends on the merge, which OrderedMapOf does not read:
+// "{<<: {a: 0}, a: 1}" is one entry and "{<<: {a: 0, b: 1}}" two.
+// The reader counts them as it reads.
 //
-// The tag names a kind, and a node of another kind is a document that parses but that a reader builds no
-// value from: "!!omap [1, 2]" parses, and OrderedMapOf returns false for it.
+// A document can parse and still hold no ordered map under the tag: OrderedMapOf returns false for "!!omap [1, 2]".
 func OrderedMapOf(n Node) (seq *SequenceNode, entries []Node, ok bool) {
 	for range maxUnwrapDepth {
 		switch nn := n.(type) {

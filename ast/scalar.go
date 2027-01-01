@@ -13,20 +13,15 @@ import (
 	"github.com/go-openapi/go-yaml/token"
 )
 
-// SetComment records a comment on n, and rejects a comment of a caller's own on
-// a null the document did not write.
+// SetComment sets the comment on n, and returns an error for a new comment on a null the document did not write.
 //
-// An implicit null stands for a node that is not in the source: the value of
-// "a:" with nothing after it, the entry of a bare "-". A comment the parser
-// hangs there is a comment the document did write -- "k: # note" holds the note
-// on the null -- and it is copied back from the bytes it was read from. One a
-// caller adds has no bytes and nowhere to go: [Renderer.Verbatim] would lay the
-// null out as though it had been inserted, so "- " over "- 1" would come back
-// with an entry that was never there, reading [nil nil 1] where the document holds [nil 1].
+// Such an implicit null is the value of "a:" with nothing after it, or the entry of a bare "-".
+// It accepts a comment the parser read, such as the note of "k: # note", which is copied back from the source.
+// A comment you add has no place in the source:
+// [Renderer.Verbatim] would lay the null out as an inserted node,
+// and "- " over "- 1" would come back with an extra entry, reading [nil nil 1] where the document holds [nil 1].
 //
-// A null a caller built, and one the document spells out, both take a comment:
-// SetComment rejects only an implicit one, and only for a comment with no
-// source of its own.
+// A null you build, and one the document writes out, accept any comment.
 func (n *NullNode) SetComment(node *CommentGroupNode) error {
 	if node != nil && !fromSourceGroup(node) && n.Token != nil && n.Token.Type == token.ImplicitNullType {
 		return errors.New("this null stands for a node the document does not hold, so a comment on it has nowhere to go")
@@ -267,10 +262,9 @@ func quotedString(n *StringNode) string {
 	return escapeSingleQuote(n.Value)
 }
 
-// String string value to text with quote or literal header if required
+// String returns the string as YAML text, with its quotes or its block scalar header where it needs them.
 //
-// A node built rather than parsed carries no token, and there is nothing then
-// to say it was quoted or where it stood: it comes out as its plain value.
+// A node with no token comes out as its plain value, since nothing records its quotes.
 //
 // A plain value opening with "---" or "..." comes out single-quoted: the text
 // starts in column 0, where written plain it reads back as a document marker.
@@ -377,12 +371,11 @@ type LiteralNode struct {
 	// bytes from the end of Start to the end of Value, so the indentation of
 	// the first content line is part of it.
 	//
-	// The parser fills it for a folded scalar and leaves it empty for a literal
-	// one. Folding rewrites the line structure -- "a\nb" comes back as "a b" --
-	// so a folded scalar can only be written out again from the text it was
-	// read from; a literal scalar's value is its content exactly and needs no
-	// source. A node built by hand rather than parsed has none either, and
-	// renders as a literal.
+	// The parser fills it for a folded scalar and leaves it empty for a literal one.
+	// Folding changes the line structure, "a\nb" to "a b",
+	// so a folded scalar can only be written back from its source text.
+	// A literal scalar's value is its content, and needs no source.
+	// A node built by hand has no source either, and renders as a literal.
 	Source string
 }
 
@@ -565,14 +558,13 @@ func (n *NanNode) stringWithoutComment() string {
 	return n.Token.Value
 }
 
-// BlockSource is the block a folded scalar was written as: src from the end of
-// its header token to the end of its content token, so that the indentation of
-// the first content line stands at the front of it. A parser fills
-// [LiteralNode.Source] with it.
+// BlockSource returns the source text of a folded scalar:
+// src from the end of its header token to the end of its content token,
+// the indentation of the first content line included.
+// A parser fills [LiteralNode.Source] with it.
 //
-// Nothing for a literal scalar, whose value is its content exactly, and nothing
-// where either offset does not address its token -- a window on some other part
-// of the document is worse than no source at all.
+// It returns "" for a literal scalar, whose value is its content,
+// and when an offset does not address its token, so that Source never holds another part of the document.
 func BlockSource(src string, header, content *token.Token) string {
 	if header == nil || content == nil || header.Type != token.FoldedType {
 		return ""

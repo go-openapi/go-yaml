@@ -77,7 +77,7 @@ var (
 	boolValues = map[string]bool{}
 )
 
-// Schema is the tag resolution a plain scalar is read against.
+// Schema selects the rules that resolve a plain scalar to a type.
 //
 // YAML resolves an untagged plain scalar by matching its text against the schema's table.
 // Under Schema12 "0100" is the integer 100 and "no" a string; under Schema11 they are 64 and false.
@@ -89,8 +89,7 @@ const (
 	// read against 1.2 unless a "%YAML 1.1" directive or an option sets Schema11.
 	Schema12 Schema = iota
 
-	// Schema11 is YAML 1.1's resolution, which a document may ask for with a
-	// "%YAML 1.1" directive.
+	// Schema11 is the YAML 1.1 schema, which a document selects with a "%YAML 1.1" directive.
 	//
 	// It adds YAML 1.1's spellings of true and false -- y, n, yes, no, on, off
 	// -- the "_" digit separator, binary written "0b1010" and octal written
@@ -183,7 +182,7 @@ func init() {
 // ScalarType returns the type schema resolves a plain scalar's text to: the type of a reserved keyword, of a
 // number, or StringType where the text is neither.
 //
-// A quoted scalar is a string whatever it spells, so call ScalarType only for a plain scalar.
+// A quoted scalar is a string whatever its text, so call ScalarType only for a plain scalar.
 func ScalarType(value string, schema Schema) Type {
 	// The scanner calls this for every plain scalar it cuts. A length test guards the keyword lookup and a
 	// first-byte test guards the number grammar, so most strings skip both.

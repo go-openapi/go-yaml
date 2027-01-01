@@ -61,8 +61,9 @@ func WithComments() Option {
 // Two keys that share a name and not a node, such as 1 and "1", are marked the same way:
 // see [ast.DuplicateKey.NameOnly].
 //
-// The converter cannot keep the last: [github.com/go-openapi/go-yaml/codec.ToJSONTokens] hands each token to its
-// caller as the parse reaches it, so the first value has gone by the time the repeat is read.
+// The converter cannot keep the last:
+// [github.com/go-openapi/go-yaml/codec.ToJSONTokens] yields each token as the parse reaches it,
+// so its caller already has the first value when the parse reads the repeat.
 // Keeping the last would mean holding back every mapping until it closes.
 func WithAllowDuplicateMapKey() Option {
 	return func(p *Parser) {
@@ -85,15 +86,16 @@ func (p *Parser) AllowsDuplicateMapKey() bool {
 // [github.com/go-openapi/go-yaml/codec.CommentToMap] keys comments by those paths, so its keys are empty too.
 // Use it on a large document whose paths go unread, to save the memory the paths take.
 //
-// [Parser.Walk] records no path unless [WithNodePaths] is passed. Where both are passed, no path is recorded.
+// [Parser.Walk] records no path unless [WithNodePaths] is passed.
+// WithOmitNodePaths wins when both are passed.
 func WithOmitNodePaths() Option {
 	return func(p *Parser) {
 		p.opts.omitNodePaths = true
 	}
 }
 
-// WithNodePaths makes [Parser.Walk] record each node's path in the document, as [Parser.Parse] does by default,
-// so [ast.Node.GetPath] answers for the nodes a [Visitor] receives.
+// WithNodePaths makes [Parser.Walk] record each node's path in the document,
+// as [Parser.Parse] does by default, so that a [Visitor] can call [ast.Node.GetPath] on the nodes it receives.
 //
 // The paths are a trie of [ast.PathNode] steps, one for every key and sequence element, and the walk keeps them all
 // until the parser is [Parser.Reset]: on a 3.6 MiB document they take 3.5 MiB, against 0.5 MiB for the walk itself.
@@ -116,20 +118,19 @@ func WithOnComplete(fn func(ast.Node)) Option {
 
 // WithTokens calls fn for every token the scanner cuts, in the order the document writes them.
 //
-// The tokens tile the source and the nodes do not, so a consumer that rewrites a document reads these and
-// names them with the nodes [Parser.Walk] hands over.
-// [github.com/go-openapi/go-yaml/transform.Walk] is the worked case: without this it scanned the source a
-// second time, which was a tenth of what a transform cost.
+// The tokens cover the whole source and the nodes do not.
+// To rewrite a document, read the tokens, and use the nodes that [Parser.Walk] passes to identify them.
+// [github.com/go-openapi/go-yaml/transform.Walk] does so,
+// and saves a second scan of the source, which took a tenth of a transform's time.
 //
-// fn sees every token, including the comments a parse without [WithComments] drops, and an invalid token
-// just before the parse refuses the document.
+// fn receives every token, including the comments a parse without [WithComments] drops,
+// and an invalid token just before the parse returns its error.
 //
-// The token is a copy and outlives the call: its Value and Origin are the source's own bytes, which the
-// caller handed in. Nothing here points into the arena the parse recycles.
+// The token is a copy, and stays valid after the call.
+// Its Value may share the bytes of the source, but never the memory the parse recycles.
 //
-// ⚠️ The scanner runs ahead of the descent, so a token reaches fn before the node standing on it reaches a
-// [Visitor]. The distance is what the grouping holds, which follows the document's depth and the key window
-// and not its length.
+// The scanner runs ahead of the parser, so fn receives a token before a [Visitor] receives its node.
+// The distance grows with the document's depth and the key window, and not with the document's length.
 func WithTokens(fn func(token.Token)) Option {
 	return func(p *Parser) {
 		p.opts.onToken = fn
@@ -161,7 +162,7 @@ func WithYAMLVersion(v YAMLVersion) Option {
 // WithMergeKeys resolves a bare "<<" as a merge key under every YAML version.
 //
 // The merge key, tag:yaml.org,2002:merge, is a YAML 1.1 type.
-// Under 1.2 a bare "<<" is an ordinary key spelled "<<", and only "!!merge <<" merges.
+// Under 1.2 a bare "<<" is an ordinary key, and only "!!merge <<" merges.
 // Documents written for 1.1 tools use the bare spelling.
 //
 // Reading such a document under [YAML11] also changes how plain scalars resolve:
@@ -181,7 +182,7 @@ func WithMergeKeys() Option {
 //   - an infinity or a NaN, for which JSON has no number, unless a tag makes it a string: "!!str .inf" converts to ".inf";
 //   - a cycle, such as "&x [ *x ]", since JSON writes a tree in full.
 //
-// Two keys that YAML tells apart and that write one JSON member name, such as the integer 1 and the string "1",
+// Two distinct keys that write the same JSON member name, such as the integer 1 and the string "1",
 // are recorded in the Duplicates of the [ast.MappingNode] with JSONNameOnly set.
 // The decoder rejects them with ErrNotJSON as well.
 //
@@ -210,8 +211,9 @@ func WithJSONCompatible() Option {
 // either included. Errors of other kinds keep their kind: a repeated member name is still recorded in the
 // [ast.MappingNode]'s Duplicates, as it is without the option.
 //
-// This option asks whether a document is written as JSON. [WithJSONCompatible] asks whether a YAML document has
-// a JSON form. Use both to read JSON and convert it.
+// Use this option to accept only documents written as JSON,
+// and [WithJSONCompatible] to accept any YAML that converts to JSON.
+// Use both to read JSON and convert it.
 func WithJSONSyntax() Option {
 	return func(p *Parser) {
 		p.opts.jsonSyntax = true
@@ -238,8 +240,8 @@ func WithAnchors(anchors map[string]ast.Node) Option {
 //
 // The map is the caller's own and is not copied, so do not write to it while p reads a stream.
 // An alias the parse resolves to one of these has its [ast.AliasNode.Target] set to the node.
-// A [Visitor] on [Parser.Walk] needs it to answer such an alias:
-// the walk hands over only the stream's own nodes, and a declared anchor is never one of them.
+// A [Visitor] on [Parser.Walk] needs the map to resolve such an alias,
+// because the walk passes only the stream's own nodes.
 func (p *Parser) DeclaredAnchors() map[string]ast.Node {
 	return p.anchors.declared
 }
@@ -274,8 +276,9 @@ func WithLaxTags() Option {
 // WithLaxIndent accepts a quoted scalar or a flow collection that continues on a line indented no further than the
 // node holding it, as libyaml (go.yaml.in/yaml/v3, gopkg.in/yaml.v2) does.
 //
-// YAML 1.2 asks every further line of a quoted scalar, and of a flow collection in a block, to be indented past the
-// key or the "-" that holds it. Documents written for libyaml do not always follow the rule:
+// YAML 1.2 requires every further line of a quoted scalar,
+// and of a flow collection in a block, to be indented past the key or the "-" that holds it.
+// Documents written for libyaml do not always follow the rule:
 //
 //	description: "a value continued
 //	on the next line"
@@ -283,8 +286,9 @@ func WithLaxTags() Option {
 //	  type: string
 //	}
 //
-// The quotes and the brackets still delimit these constructs, so the option changes no value. Plain scalars keep the
-// rule, since their indentation is what ends them, and a document marker inside a quoted scalar is still rejected.
+// The quotes and the brackets still delimit these constructs, so the option changes no value.
+// Plain scalars keep the rule, since their indentation ends them.
+// A document marker inside a quoted scalar is still an error.
 func WithLaxIndent() Option {
 	return func(p *Parser) {
 		p.opts.laxIndent = true

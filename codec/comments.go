@@ -77,6 +77,6 @@ type Comment struct {
 // key taken from the node's own path, and [WithComment] reads one while encoding. So the encoder can write back a map
 // the decoder filled.
 //
-// A value can carry several comments. A head comment and a line comment stand in different places, and are two
-// entries under the same key.
+// A value can carry several comments.
+// A head comment and a line comment of one value are two entries under the same key.
 type CommentMap map[string][]*Comment

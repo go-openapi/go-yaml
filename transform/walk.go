@@ -74,8 +74,9 @@ func WithNodePaths() Option {
 
 // WithParserOptions passes options on to the parse.
 //
-// ⚠️ Do not pass [parser.WithComments]: a comment reaches a transform as a piece of its own without it, and with
-// it a directive written after a comment reaches the transform twice.
+// Do not pass [parser.WithComments].
+// Without it, each comment reaches a transform as a piece of its own.
+// With it, a directive written after a comment reaches the transform twice.
 //
 // Use [WithNodePaths] to have the paths recorded.
 func WithParserOptions(opts ...parser.Option) Option {
@@ -84,13 +85,12 @@ func WithParserOptions(opts ...parser.Option) Option {
 
 // Walk reads src through and calls t for each piece of it, writing to w.
 //
-// The pieces tile the source, so a t that calls [Copy] for every piece writes src back byte for byte. The walk
-// holds one token between pieces, and a transform keeps whatever else it needs itself. Where t is a [Flusher], Walk
-// calls its Flush after the last piece.
+// The pieces tile the source, so a t that calls [Copy] for every piece writes src back byte for byte.
+// The walk holds one token between pieces, and a transform keeps whatever else it needs itself.
+// When t is a [Flusher], Walk calls its Flush after the last piece.
 //
-// Where the parse rejects the document, Walk returns its error and whatever was
-// written up to that point stands. Write to a buffer where a partial document
-// is worse than none.
+// When the parse fails, Walk returns its error, and w holds what was written up to that point.
+// Write to a buffer to avoid a partial document.
 func Walk(w io.Writer, src []byte, t Transformer, opts ...Option) error {
 	cfg := config{version: parser.YAML12}
 	for _, opt := range opts {

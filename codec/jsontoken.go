@@ -31,7 +31,8 @@ import (
 type JSONTokenKind uint8
 
 const (
-	// JSONInvalid is the zero value. No token handed over has this kind.
+	// JSONInvalid is the zero value.
+	// The conversion yields no token of this kind.
 	JSONInvalid JSONTokenKind = iota
 	// JSONObjectStart opens a mapping: "{".
 	JSONObjectStart
@@ -49,7 +50,7 @@ const (
 	JSONNumber
 	// JSONBool holds true or false, in [JSONToken.Bool].
 	JSONBool
-	// JSONNull stands for null.
+	// JSONNull is a null value.
 	JSONNull
 )
 
@@ -90,8 +91,8 @@ func (k JSONTokenKind) String() string {
 // string of its own, never a view of a buffer it reuses. The nodes of a walk, by contrast, are valid only until Leave
 // returns.
 //
-// No token stands for a "," or a ":". An object is a [JSONObjectStart], its
-// members as a [JSONKey] and a value each, then a [JSONObjectEnd].
+// The conversion yields no token for a "," or a ":".
+// An object is a [JSONObjectStart], its members as a [JSONKey] and a value each, then a [JSONObjectEnd].
 type JSONToken struct {
 	// Value is the text of a key, a string or a number, and empty otherwise.
 	Value string
@@ -137,12 +138,13 @@ type JSONTokens struct {
 	frames []jsonPathFrame
 }
 
-// Budget caps the number of tokens one document may hand over, and returns the receiver so that the call fits in the
-// range statement.
+// Budget caps the number of tokens one document may yield,
+// and returns the receiver so that the call fits in the range statement.
 //
-// Each alias hands over everything its anchor names again, so a document of a few hundred bytes can name more values
-// than memory holds. The depth limit and the size of a scalar do not bound that, and Budget does. Set it for input you
-// did not write.
+// Each alias yields the tokens of its anchored node again,
+// so a document of a few hundred bytes can name more values than memory holds.
+// The depth limit and the size of a scalar do not bound that, and Budget does.
+// Set it for input you did not write.
 //
 // The token past the budget stops the conversion with an error matching
 // [github.com/go-openapi/go-yaml/errors.ErrNotJSON], at that token's position.
@@ -158,9 +160,9 @@ func (s *JSONTokens) Budget(tokens int) *JSONTokens {
 // OneDocument makes a stream of more than one document an error, and returns the receiver so that the call fits in
 // the range statement.
 //
-// Without it, the conversion hands over the first document of a stream, as [Unmarshal] decodes the first, and reads
-// the others without handing them over. Use OneDocument when you build one JSON value, so that a second document is an
-// error and not silently dropped.
+// Without it, the conversion yields the first document of a stream,
+// as [Unmarshal] decodes the first, and reads the others without yielding them.
+// Use OneDocument when you build one JSON value, so that a second document is an error and not silently dropped.
 //
 // A "%YAML" or "%TAG" line does not count as a document of its own.
 func (s *JSONTokens) OneDocument() *JSONTokens {
@@ -174,7 +176,7 @@ func (s *JSONTokens) OneDocument() *JSONTokens {
 // A range over [JSONTokens.Tokens] ends without a sign on an error, as a lexer does, so call Err after the loop.
 func (s *JSONTokens) Err() error { return s.err }
 
-// Depth counts the objects and arrays open around the token just handed over.
+// Depth counts the objects and arrays open around the current token.
 //
 // An opening [JSONObjectStart] or [JSONArrayStart] counts the collection it opens.
 // A root scalar is at depth 0. A root object's opener, its keys and its values are at 1,
@@ -184,7 +186,7 @@ func (s *JSONTokens) Err() error { return s.err }
 // so the opener and the closer of one collection have different depths.
 func (s *JSONTokens) Depth() int { return s.depth }
 
-// Path returns the RFC 6901 JSON pointer to the token just handed over.
+// Path returns the RFC 6901 JSON pointer to the current token.
 //
 // A key and its value share one pointer, the pointer of the member. The document's outermost value has the pointer "".
 // Path builds the pointer from the open collections when it is called, so the conversion keeps no pointer between

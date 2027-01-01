@@ -27,10 +27,9 @@ const pathSpecialChars = "$*.[]"
 
 // PathNode is one step of a node's YAMLPath, pointing at the step above it.
 //
-// Every node under one mapping key shares that key's PathNode, and a nested key
-// gets a new one pointing at it, so a document's paths form a trie of 32-byte
-// steps rather than one string for every node. On a 544 KB OpenAPI
-// specification that is 454 KB against 2.37 MB.
+// The nodes under one mapping key share that key's PathNode, and a nested key gets a new one pointing at it.
+// A document's paths form a trie of 32-byte steps instead of one string per node:
+// 454 KB against 2.37 MB on a 544 KB OpenAPI specification.
 //
 // [BaseNode.GetPath] renders a node's steps when asked and does not keep the
 // result, so a caller reading the same path repeatedly should hold on to it.
@@ -52,8 +51,7 @@ func (p *PathNode) Key(parent *PathNode, key string) {
 
 // Index makes p the step into a sequence at idx, below parent.
 //
-// idx is held as an int32. A sequence long enough to overflow one cannot be
-// held in memory to begin with.
+// PathNode holds idx as an int32, which counts more elements than a sequence can hold in memory.
 func (p *PathNode) Index(parent *PathNode, idx uint) {
 	p.parent, p.elem, p.kind = parent, int32(idx), pathIndex
 }

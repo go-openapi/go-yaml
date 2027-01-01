@@ -12,8 +12,8 @@ import (
 // expects a key, an [Stream.End] with nothing open, or a [Stream.Close] with a collection still open.
 var ErrStreamOrder = errors.New("a stream call that does not fit the document written so far")
 
-// Stream writes one document in block style as its caller hands it over, a collection boundary or a scalar at a
-// time, and keeps nothing behind what it has written.
+// Stream writes one document in block style, from one call for each collection boundary or scalar,
+// and does not keep what it has written.
 //
 // It writes what [Renderer.Render] writes for the same document built as a tree, every collection in block style
 // and no comments, with the Renderer's [WithIndent] and [WithIndentSequence]. A key past 1,024 characters is written
@@ -27,16 +27,17 @@ var ErrStreamOrder = errors.New("a stream call that does not fit the document wr
 //
 // A key must be a scalar. A collection written as a key returns [ErrStreamOrder].
 //
-// An empty collection is written "{}" or "[]", on the line of its key or its "- ". The stream writes a collection's
-// key or "- " when the first entry arrives, which is the one event of lookahead that decision takes.
+// An empty collection is written "{}" or "[]", on the line of its key or its "- ".
+// To decide that, the stream waits for the first entry before it writes the collection's key or "- ".
 //
 // The stream keeps a node only until it has written it, so a caller may refill a node for the next call, as an encoder
 // does with one scalar node per kind. [Stream.Value] is done with its node when it returns. [Stream.Key] keeps its node
 // until the entry it opens is written: by the next Value, or, when a Begin call follows, by that collection's first
 // entry or its End. A caller that reuses key nodes needs one per open collection.
 //
-// No blank line is written between entries. The Renderer keeps one the author left, read off the tokens of the
-// entry and of its "- ", and a collection handed over as a Begin call has neither.
+// The stream writes no blank line between entries.
+// The Renderer keeps the ones the author left,
+// which it reads from the tokens of the entry, and a Begin call passes no token.
 type Stream struct {
 	r *Renderer
 	w lineWriter
@@ -71,14 +72,14 @@ func (r *Renderer) Stream(w io.Writer) *Stream {
 	return &Stream{r: r.bare(), w: lineWriter{w: w}}
 }
 
-// BeginMapping opens a mapping: the document's node, the value of the key just handed over, or a sequence entry.
+// BeginMapping opens a mapping: the document's node, the value of the last key, or a sequence entry.
 func (s *Stream) BeginMapping() error { return s.begin(true) }
 
-// BeginSequence opens a sequence: the document's node, the value of the key just handed over, or a sequence entry.
+// BeginSequence opens a sequence: the document's node, the value of the last key, or a sequence entry.
 func (s *Stream) BeginSequence() error { return s.begin(false) }
 
-// Key hands over the key of the next entry of the innermost mapping. Its value follows, as a [Stream.Value] or a
-// collection.
+// Key sets the key of the next entry of the innermost mapping.
+// Its value follows, as a [Stream.Value] or a collection.
 func (s *Stream) Key(key Node) error {
 	if s.err != nil {
 		return s.err
@@ -91,8 +92,8 @@ func (s *Stream) Key(key Node) error {
 	return nil
 }
 
-// Value writes a node whole: the value of the key just handed over, the next entry of the innermost sequence, or the
-// document's own node.
+// Value writes a node whole:
+// the value of the last key, the next entry of the innermost sequence, or the document's own node.
 //
 // The node is usually a scalar. It may also be a subtree the stream takes no events for, such as an anchor, an alias,
 // a tag or a flow collection: Value writes it as [Renderer.Render] writes the same subtree in place, in its own style.

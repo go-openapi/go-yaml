@@ -32,7 +32,7 @@ type Lookback struct {
 // Derive sets tk.BlankLineAbove() and tk.CommentBreaksAbove() from the tokens l has
 // read, then reads tk itself.
 //
-// The first token of a stream keeps the zero values: nothing stands above it.
+// The first token of a stream keeps the zero values.
 func (l *Lookback) Derive(tk *Token) {
 	if tk == nil {
 		return

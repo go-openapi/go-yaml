@@ -10,48 +10,35 @@ import (
 	"github.com/go-openapi/go-yaml/token"
 )
 
-// KeyName is the name a mapping key is identified by, and the type it resolved
-// to.
+// KeyName returns the name that identifies a mapping key, and the type the key resolved to.
 //
-// ⚠️ It checks "is this the same key?", not "how is this key written". Two keys
-// with one name are one key, and 3.2.1.1 makes that an error. Nothing here
-// renders a document: for the characters a key is written with, call the node's
-// String, or build a [Renderer] with [NewRenderer].
+// Use it to tell whether two keys are the same key.
+// Two keys with one name are one key, which YAML 1.2.2 section 3.2.1.1 makes an error.
+// The name is not the text a key is written with:
+// for that, call the node's String, or build a [Renderer] with [NewRenderer].
 //
-// Three callers read it, and two of the three read a different form:
+// Its callers use the name in different ways:
 //
-//   - the parser's duplicate check compares keys, so it reads [ComparedKeyName],
-//     which folds this name through [CanonicalKeyName]. The two differ only for
-//     a timestamp, which compares as its instant in UTC.
-//   - codec names a Go map entry or a JSON member by this name and not the
-//     compared one, so a timestamp key keeps the zone the document wrote it in.
-//   - [KeyIdentity] names the keys this one leaves unnamed, which are the
-//     collections.
+//   - the parser's duplicate check reads [ComparedKeyName], which passes this name through [CanonicalKeyName].
+//     The two differ only for a timestamp, which compares as its instant in UTC;
+//   - codec names a Go map entry or a JSON member by this name, so a timestamp key keeps the zone the document wrote;
+//   - [KeyIdentity] names the collections, which KeyName leaves unnamed.
 //
-// [token.KeyName] holds the rule for a scalar's own spelling -- "7" and "007"
-// are one integer written two ways, "1" and "1.0" are an integer and a float --
-// and documents why it sits in token instead of in any one caller. This is the
-// other half: the walk from the node a document wrote down to the scalar that
-// rule applies to.
+// [token.KeyName] names a scalar from its text and type:
+// "7" and "007" are one integer, "1" and "1.0" an integer and a float.
+// This function goes from the key's node to that scalar, then applies the rule.
 //
-// It looks through everything that stands in front of a key without being the
-// key. An explicit "?" and an anchor name the node and carry no type. A tag
-// sets the type, so KeyName resolves it instead of stripping it:
-// "!!float 1" is the float 1.0 and is named "1.0", where stripping the tag
-// would read the token "1" and name it after an integer. A block scalar is a
-// string whatever it spells, and its own token is the "|-" header.
+// An explicit "?" and an anchor carry no type, so KeyName skips them.
+// A tag sets the type, so KeyName resolves it: "!!float 1" is the float 1.0 and is named "1.0".
+// A block scalar is a string, named by its content and not by its "|-" header.
+// An alias takes the name of the node [AliasNode.Target] points to.
 //
-// The empty string under [token.KeyOther] means no name, and the caller has to
-// handle it itself:
+// KeyName returns "" and [token.KeyOther] for a key with no name, such as a sequence or a mapping.
+// Compare those with [KeyIdentity].
 //
-//   - a sequence or a mapping, which has no scalar spelling at all. Compare
-//     those with [KeyIdentity].
-//
-// An alias is named as the node its anchor named, through [AliasNode.Target].
-//
-// The three callers share this walk so that none of them drops a step: a codec
-// that leaves out the tag and the alias keys "!!float 1.0: x" as "1" -- a float
-// in the integers' namespace, where an entry keyed "1" then displaces it.
+// Call KeyName instead of reading the key's token.
+// A reader that skips the tag names "!!float 1.0" as "1", like the integer key,
+// and one of the two entries replaces the other.
 func KeyName(n Node) (string, token.KeyKind) {
 	name, kind, named := ScalarKeyName(n, aliasTarget)
 	if !named {
@@ -74,24 +61,24 @@ func aliasTarget(a *AliasNode) (string, token.KeyKind, bool) {
 	return scalarKeyNameAt(a.Target, 1, nil)
 }
 
-// KeyAlias names the key an alias stands for, and reports false where it cannot.
+// KeyAlias returns the name and the type of the key an alias refers to, and false when it cannot resolve the alias.
 //
-// Each reader of a key resolves an alias its own way: [KeyName] through
-// [AliasNode.Target], the parser through the identities its anchors recorded,
-// which a walk still holds once the anchored node is gone.
+// Each reader resolves an alias its own way.
+// [KeyName] reads [AliasNode.Target].
+// The parser reads the identities its anchors recorded, which outlive the anchored node in a walk.
 type KeyAlias func(*AliasNode) (string, token.KeyKind, bool)
 
-// ScalarKeyName names the scalar a mapping key stands for, and its type. It is
-// the one walk from a key node to its name: [KeyName], [KeyIdentity] and the
-// parser's duplicate check all read it, so a rule for one kind of key applies
-// to all three.
+// ScalarKeyName returns the name and the type of a scalar mapping key.
 //
-// It names a key to tell it from another, not to write it out. See [KeyName].
+// [KeyName], [KeyIdentity] and the parser's duplicate check all call it, so they name a scalar key alike.
 //
-// It looks through an explicit "?", an anchor and a tag that names no type. A
-// tag that names one sets the key's type, through [TaggedKeyName]. A quoted
-// key is named by what its escapes resolved to, a block scalar by its string
-// and not its "|-" header, and an alias by alias, which may be nil.
+// The name identifies the key, and is not the text to write it with.
+// See [KeyName].
+//
+// It skips an explicit "?", an anchor, and a tag that names no type.
+// A tag that names a type sets the key's type, through [TaggedKeyName].
+// It names a quoted key by its text with the escapes resolved, a block scalar by its content,
+// and an alias with the alias function, which may be nil.
 //
 // It reports false for a collection, which [KeyIdentity] names from what it
 // holds, and for an alias that the alias function does not resolve.
@@ -99,8 +86,7 @@ func ScalarKeyName(n Node, alias KeyAlias) (string, token.KeyKind, bool) {
 	return scalarKeyNameAt(n, 0, alias)
 }
 
-// ComparedKeyName is [ScalarKeyName] in the form two keys are compared by,
-// which [CanonicalKeyName] gives.
+// ComparedKeyName returns the name [ScalarKeyName] gives a key, in the form of [CanonicalKeyName].
 //
 // Use it to compare two keys. [KeyName] gives the same string except for a
 // timestamp, which this one writes as its instant in UTC.
@@ -162,24 +148,22 @@ func scalarKeyNameAt(n Node, depth int, alias KeyAlias) (string, token.KeyKind, 
 	return name, kind, true
 }
 
-// TaggedKeyName names a key from the tag standing on it, for the tags that name
-// one of the types a key is told apart by. It reports false where the tag names
-// no such type, and the caller then names [TagNode.Value] instead: a tag the
-// schema does not resolve, one naming a kind -- !!seq, !!map -- or one the
-// application declared.
+// TaggedKeyName returns the name of a key under a tag that sets its type.
 //
-// The empty node is the exception under a tag the schema does not resolve, and under a tag that rejects it read with
-// parser.WithLaxTags: "!a : x" and "!!int : x" name the empty string, as the decoder reads them. Their node is the
-// null the parser builds for an empty node, and naming that node would name the key "null".
+// It reports false for any other tag:
+// one the schema does not resolve, one naming a kind, such as !!seq or !!map, or one the application declared.
+// The caller then names [TagNode.Value].
 //
-// Three walks reach a tagged key and all three must agree, or one names a key
-// that another does not: [KeyName], [KeyIdentity], and the parser's duplicate
-// check, which keeps a walk of its own because it resolves an alias through the
-// anchors it has recorded and not through [AliasNode.Target]. They read this
-// rather than each carrying the switch. Three copies of it named "!!int 0x10"
-// the string "0x10" where "0x10" alone named the integer 16, so the two
-// spellings passed the duplicate check and then collided in the decoder, which
-// dropped the first value.
+// An empty node is named "" under a tag the schema does not resolve,
+// and under a tag that rejects it when parser.WithLaxTags is set:
+// "!a : x" and "!!int : x" both name the empty string, as the decoder reads them.
+// The parser builds a null for an empty node, so naming [TagNode.Value] there would give "null".
+//
+// [KeyName], [KeyIdentity] and the parser's duplicate check must agree on a tagged key,
+// so all three call TaggedKeyName.
+// If one of them named "!!int 0x10" as "0x10"
+// where 0x10 alone is named "16", the two keys would pass the duplicate check,
+// and the decoder would drop the first value.
 func TaggedKeyName(n *TagNode) (string, token.KeyKind, bool) {
 	res := n.Resolve()
 	if res.Verdict == TagUnresolved && res.Empty {
@@ -268,11 +252,10 @@ func wholeFloatKeyName(text string, schema token.Schema) (string, bool) {
 // "2001-12-14 00:00:00" are one key, and so is one instant written at "-05:00"
 // and in UTC.
 //
-// Compared by the text, two spellings passed the duplicate check and then met
-// in the decoder as one time.Time, which kept the second value and dropped the
-// first with nothing reported. The decoder's own == is no help: it compares a
-// time.Time's *time.Location and not its offset, so "+00:00" and "Z" are two
-// keys to a Go map.
+// Compared by their text, two spellings of one instant pass the duplicate check,
+// and the decoder drops the first value when it decodes both to one time.Time.
+// Go's == does not help: it compares a time.Time's *time.Location and not its offset,
+// so "+00:00" and "Z" are two keys to a Go map.
 func CanonicalKeyName(name string, kind token.KeyKind) string {
 	if kind != token.KeyTimestamp {
 		return name

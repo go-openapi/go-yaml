@@ -7,20 +7,15 @@ import "github.com/go-openapi/go-yaml/token"
 
 // Clone returns a copy of n that the document does not hold.
 //
-// Use it to put a parsed node somewhere else in the tree. A node read from a
-// document is written back by copying the bytes it was read from, and that copy
-// runs forward through the document once, so a node is written once and where
-// the document wrote it. A node reached from a second place has no source ahead
-// of the copy and is written as nothing; a node moved leaves its bytes where
-// they were. A clone claims no source, so [Renderer.Verbatim] lays it out where
-// it was put, the way it does a node built by hand.
+// Use it to put a parsed node in a second place in the tree, or in a new one.
+// [Renderer.Verbatim] copies a parsed node from the bytes it was read from, in one forward pass over the source,
+// so it cannot write the node twice or out of order: it returns [ErrMove].
+// A clone has no source, so Verbatim lays it out where it is, as it does a node built by hand.
 //
-// The copy owns its own tokens and comments. Two things are carried as they
-// are, being references to nodes the clone does not own: [AliasNode.Target] and
-// [DocumentNode.Anchors]. The path [Node.GetPath] returns is dropped, since it
-// names where the original stood and not where the copy is going: GetPath
-// returns "" on every node of the copy. Use [Node.SetPathNode] to give a copy a
-// path.
+// The copy owns its tokens and comments.
+// It shares the nodes that [AliasNode.Target] and [DocumentNode.Anchors] point to.
+// It has no path, because the original's path does not hold for it:
+// [Node.GetPath] returns "" on every node of the copy until [Node.SetPathNode] sets one.
 func Clone(n Node) Node {
 	switch node := n.(type) {
 	case nil:

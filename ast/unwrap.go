@@ -3,11 +3,12 @@
 
 package ast
 
-// Unwrap returns the node n stands for, past the anchors and tags written on it, the "?" of an explicit key, and an
-// alias's target. It returns nil where the chain ends on nothing: "&a" alone, "? " alone, an alias with no target.
+// Unwrap follows n through anchors, tags, the "?" of an explicit key and aliases, and returns the node it reaches.
+// It returns nil where the chain ends on nothing: "&a" alone, "?
+// " alone, an alias with no target.
 //
-// Use it to ask what kind of node a property names: "&a !!map {k: v}" unwraps to the mapping. A tag's type is lost
-// on the way, so a question about the type goes to [TagNode.Resolve] first.
+// Use it to ask what kind of node a property names: "&a !!map {k: v}" unwraps to the mapping.
+// Unwrap drops the tag, so call [TagNode.Resolve] first if you need its type.
 //
 // A chain longer than 64 properties and aliases returns nil. An alias is followed, so a chain can be a cycle:
 // "&a *a" names itself.

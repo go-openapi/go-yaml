@@ -16,12 +16,13 @@ type Visitor interface {
 // Walk traverses an AST in depth-first order: it calls v.Visit(node), and where the visitor it returns is not
 // nil, walks each child of node with that visitor.
 //
-// A nil node and a nil child are passed over, so a document with no body is walked without a call for it.
+// Walk skips a nil node and a nil child, so it makes no call for the body of an empty document.
 //
-// The children include every comment group the node holds -- the head comment, the line comment, a
-// mapping's or a sequence's foot and start comment, a document's start and end comment -- each visited once,
-// in the order they stand in the document. Walk does not look inside a comment group, and it does not follow
-// [AliasNode.Target].
+// The children include every comment group the node holds:
+// the head comment, the line comment, a mapping's or a sequence's foot and start comment,
+// a document's start and end comment.
+// Walk visits each once, in document order.
+// It does not look inside a comment group, and it does not follow [AliasNode.Target].
 func Walk(v Visitor, node Node) {
 	if node == nil {
 		return
@@ -218,23 +219,18 @@ func (f *parentFinder) walk(parent, node Node) Node {
 // Parent returns the node under root that holds child, and nil where no node
 // under root holds it.
 //
-// child is matched by identity, so hand back the node itself and not a copy or
-// another node spelling the same text. Parent(root, root) returns root.
+// Parent compares pointers, so pass the node itself and not a copy.
+// Parent(root, root) returns root.
 //
-// Use Parent where a document names one of its own parts and the caller has to
-// put that part where the reference stands: GitLab CI's "!reference" is the
-// worked case, in this package's examples. The reference is found anywhere in
-// the document, so the caller needs the sequence or mapping it was written in
-// before it can splice, and only a search from the root finds that.
+// Use Parent to replace a node found anywhere in the document, such as GitLab CI's "!reference",
+// which this package's examples resolve.
+// Splicing the referenced part in requires the sequence or the mapping that holds the reference.
 //
-// Two things this costs. Parent descends the tree from root on every call, so
-// resolving N references costs N descents. And the whole tree has to stand at
-// once: a visitor driven by parser.Walk holds only what it cloned at Leave,
-// because the parse reuses the node cells behind it, so there is no root to
-// search from. Parse the document into a tree for this.
+// Parent searches the tree from root on every call, so resolving N references costs N searches.
+// It needs the whole tree, so parse the document with parser.ParseBytes.
+// A visitor driven by parser.Walk has no root to search from, because the parse reuses the nodes behind it.
 //
-// Comments are not searched. Nothing inside a [CommentGroupNode] is reached,
-// and a [SequenceNode] is descended by its Values and not its Entries.
+// Parent does not search comments, and it searches a [SequenceNode] by its Values and not its Entries.
 func Parent(root, child Node) Node {
 	finder := &parentFinder{target: child}
 	return finder.walk(root, root)

@@ -17,39 +17,33 @@ import (
 	"github.com/go-openapi/go-yaml/token"
 )
 
-// Written is one stretch of a rendering, handed to the function [WithTransform]
-// installed before it goes to the writer.
+// Written is one stretch of a rendering, passed to the [WithTransform] function before it is written.
 //
-// A rendering is a run of these and nothing else, so a function that writes
-// every Text through changes nothing.
+// The stretches make up the whole rendering, so a function that writes every Text unchanged changes nothing.
 type Written struct {
 	// Text is the stretch about to be written.
 	Text []byte
-	// Node is the node the renderer is writing, or nil for the source standing
-	// between two nodes: the indentation, a "---".
+	// Node is the node the renderer is writing,
+	// or nil for the source between two nodes, such as the indentation or a "---".
 	Node Node
-	// Token is the token Text was cut from, and nil where Text is not a token:
-	// the space before one, or text the renderer laid out for a node the source
-	// does not reach.
+	// Token is the token that holds Text.
+	// It is nil for the space before a token, and for text the renderer laid out for a node that is not in the source.
 	Token *token.Token
 	// FromSource is true when Text is the document's own bytes. It is false for
 	// a node a caller inserted, which the renderer lays out.
 	FromSource bool
-	// Key is true when the stretch stands inside a mapping's key, not its value.
-	// A key and its value are two halves of one entry and no field of the node
-	// marks which is which, so the renderer sets Key.
+	// Key is true when the stretch is part of a mapping's key.
+	// The node does not record whether it is a key or a value, so the renderer sets Key.
 	Key bool
 }
 
 // Trimmed returns Text without the run of spaces and line breaks at its end.
 //
-// A token's text runs to where the next one starts, so a token the scanner read
-// past carries what followed it. A transform that wraps text -- a colorizer, a
-// marker -- must wrap the token and not the gap after it, or the wrapping runs to
-// the end of the line and past the break.
+// A token's text includes the blanks up to the next token.
+// A transform that wraps text, such as a colorizer, must leave those blanks out,
+// or the wrapping runs past the end of the line.
 //
-// ⚠️ A block scalar's body ends in the line break the document wrote, and this
-// cuts it. Use it to decide what to wrap, not to rebuild the document.
+// Do not rebuild the document from trimmed text: Trimmed also cuts the line break that ends a block scalar's body.
 func (s Written) Trimmed() []byte {
 	end := len(s.Text)
 	for end > 0 {
@@ -77,11 +71,10 @@ func (s Written) Filler() []byte {
 // wraps the text of a node in escapes and passes everything else through.
 type TransformFunc func(w io.Writer, s Written) error
 
-// WithTransform hands each stretch of a rendering to fn instead of writing it.
+// WithTransform passes each stretch of a rendering to fn instead of writing it.
 //
-// ⚠️ It applies to [Renderer.Verbatim] and [Renderer.VerbatimFile]. The
-// depth-driven renderer builds its text before it places any of it, so there
-// is no stretch to hand over.
+// It applies only to [Renderer.Verbatim] and [Renderer.VerbatimFile].
+// [Renderer.Render] builds its text before it places any of it, so it has no stretch to pass.
 func WithTransform(fn TransformFunc) RenderOption {
 	return func(r *Renderer) { r.transform = fn }
 }
@@ -89,17 +82,16 @@ func WithTransform(fn TransformFunc) RenderOption {
 // WithSource gives a renderer the document a tree was parsed from.
 // [Renderer.Verbatim] copies that document back out.
 //
-// Rendering without it lays a tree out by its depth, as every other method here
-// does and as an encoder needs. Rendering with it puts a document back the way it
-// was written.
+// Without a source, the renderer lays a tree out by its depth.
+// With one, Verbatim writes the document back as it was written.
 //
-// src must be the document the tree was parsed from. A token records the offsets
-// a scanner cut it at, not which document it came from, so the renderer cannot
-// tell another document's node from this one's. One that reaches past the end of
-// src returns [ErrNotInSource]. One whose offsets fall inside src is read as
-// this document's text, and the copy passes over it: the edit is lost and no
-// error says so. Put a [Clone] of a node from another parse in the tree
-// instead: a copy carries no offsets, and the renderer lays it out from the tree.
+// src must be the document the tree was parsed from.
+// A token records its offsets but not its document, so the renderer cannot detect a node from another document.
+// It returns [ErrNotInSource] when a token reaches past the end of src.
+// Otherwise it reads the node as a part of src, and the edit is lost with no error.
+//
+// To use a node from another parse, put a [Clone] of it in the tree:
+// a clone has no offsets, and the renderer lays it out.
 func WithSource(src []byte) RenderOption {
 	return func(r *Renderer) { r.src = src }
 }
@@ -2726,61 +2718,49 @@ func sliceSiblings(values []Node) func(int) Node {
 	}
 }
 
-// Verbatim writes n as the document it was parsed from wrote it, laying out any
-// node the source does not reach.
+// Verbatim writes n back as its document wrote it, and lays out the nodes that are not in the source.
 //
-// It needs [WithSource]. A node a caller inserted into a parsed tree is written
-// by [Renderer.Render]'s rules and placed with its neighbours' indentation, so a
-// document keeps its own layout everywhere it was not touched.
+// It needs [WithSource].
+// It writes an inserted node by [Renderer.Render]'s rules, indented like its neighbours,
+// and the rest of the document keeps its own layout.
 //
-// A caller may also assign over a node the document holds: MappingValueNode.Key,
-// MappingValueNode.Value and DocumentNode.Body are written in place of what was
-// there. Assigning to MappingNode.Values[i] or SequenceNode.Values[i] removes
-// the entry that was there and inserts the new one in its place, the lines of
-// the old one going with it.
+// You may also assign over a node.
+// Verbatim writes the new MappingValueNode.Key, MappingValueNode.Value or DocumentNode.Body in place of the old one.
+// Assigning to MappingNode.Values[i] or SequenceNode.Values[i] removes the old entry with its lines,
+// and inserts the new one in its place.
 //
-// A comment the parser attached to the node being replaced goes with it.
+// A comment the parser attached to a replaced node goes with it.
+// In "a: 1 # note" the value holds the note, so set the note on the new value to keep it.
 //
-//	"a: 1 # note" holds the note on the value, so replacing the value drops
-//	it; set it on the node being put in to keep it.
+// Change a comment of the document with [CommentNode.Replace], and remove it with [CommentNode.Remove].
+// Both keep the token that locates the comment in the source.
+// Assigning another group to the field loses that token, and [Node.SetComment] returns an error instead.
+// Setting a comment where the document has none adds one,
+// above the node or at the end of its line, depending on the slot.
 //
-// Comments are edited in place. A comment the document wrote is changed with
-// [CommentNode.Replace] and taken out with [CommentNode.Remove], both of which
-// keep the token recording which bytes of the source it stands on; assigning
-// another group over it throws that away, and [Node.SetComment] rejects it.
-// Setting a comment where the document wrote none adds one, written above the
-// node or at the end of its line by the slot it was put in.
+// Verbatim never drops an added comment silently.
+// [Node.SetComment] returns an error on a node that can hold none:
+// a null the document does not write, and a [CommentGroupNode].
 //
-// An added comment is never dropped silently. [Node.SetComment] rejects a
-// slot that can hold nothing: a null standing for a node the document does not
-// hold, and a [CommentGroupNode], which holds comments and carries none of its
-// own.
+// A comment goes above the node when the node's line has no room for it,
+// because the line already ends on a comment or a scalar runs across it onto the next.
+// "a: 1 # old" with a comment set on the key comes back as "# c" over "a: 1 # old".
+// A group of several lines set beside a block scalar goes above the line of its header:
+// "k: |" with "# c" and "# d" comes back as "# c" over "# d" over "k: |".
 //
-// Where the node's line has no room for one -- it ends on a comment already, or
-// a scalar written across two lines runs through the end of it -- the comment
-// goes above the node instead: "a: 1 # old" with a comment set on the key comes
-// back as "# c" over "a: 1 # old". A group of more than one line set beside a
-// block scalar goes above the line its header stands on, since the line below
-// is content: "k: |" with "# c" and "# d" comes back as "# c" over "# d" over
-// "k: |". Only where it can go neither place, the node
-// beginning partway along a line, does this return an error naming it. So a tree
-// that parsed cleanly can fail to render once a caller has added a comment to
-// it; [Renderer.Render] lays the same tree out by depth and places the comment.
+// When a comment fits in neither place,
+// because the node starts partway along a line, Verbatim returns an error naming the comment.
+// A tree that parsed cleanly can therefore fail to render after you add a comment to it.
+// [Renderer.Render] lays the same tree out by depth and places the comment.
 //
-// A node taken out of the tree is left out: removing a mapping entry, a
-// sequence entry or a document drops its lines, the comments above it with
-// them. The copy runs forward once, in the document's order, so it cannot write
-// the nodes in another: a tree holding them in a different order returns
-// [ErrMove], and a node removed from inside a line -- an entry of a flow
-// collection -- returns [ErrRemove].
+// Removing a mapping entry, a sequence entry or a document drops its lines, with the comments above it.
+// Verbatim copies the source in one forward pass, so it returns [ErrMove] for a tree that holds nodes in another order,
+// and [ErrRemove] for a node removed from inside a line, such as an entry of a flow collection.
 //
-// On an error, how much was written to w is not defined. The copy hands each
-// stretch to w as it reaches it, so [ErrMove], [ErrRemove] and [ErrInsert] stop
-// partway through a document that is already partly written. Render into a
-// buffer and copy it on success where a caller needs all or nothing.
+// Verbatim writes to w as it copies, so on [ErrMove], [ErrRemove] or [ErrInsert] w may hold a part of the document.
+// Render into a buffer to write all or nothing.
 //
-// [Renderer.Render] does not copy the source: it lays a whole tree out by its
-// depth, as an encoder needs and as a tree with no source requires.
+// Use [Renderer.Render] to lay a whole tree out by its depth, or to write a tree that has no source.
 func (r *Renderer) Verbatim(w io.Writer, n Node) error {
 	if r.layout != LayoutDefault {
 		return ErrVerbatimLayout
@@ -2814,7 +2794,7 @@ func (r *Renderer) Verbatim(w io.Writer, n Node) error {
 // VerbatimFile writes a whole file back as it was read, the text around its
 // documents included.
 //
-// On an error, how much was written to w is not defined, as in [Renderer.Verbatim].
+// On an error, w may hold a part of the file, as in [Renderer.Verbatim].
 func (r *Renderer) VerbatimFile(w io.Writer, f *File) error {
 	if r.layout != LayoutDefault {
 		return ErrVerbatimLayout

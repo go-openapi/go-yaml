@@ -14,10 +14,11 @@ import (
 // SortKeys sorts the entries of every mapping under n by key, and edits the tree in place; pass a [Clone] of n to
 // keep n as it was.
 //
-// Keys compare by [KeyName] as strings, the order the encoder gives a Go map's keys: "10" sorts before "9", and
-// "!!float 1" sorts as "1.0". A key with no name, a sequence or a mapping, compares by its text. The sort is stable,
-// so two keys of one name keep their order, and "<<" sorts like any other key: where a merge stands does not change
-// what it brings in.
+// Keys compare by [KeyName] as strings, the order the encoder gives a Go map's keys:
+// "10" sorts before "9", and "!!float 1" sorts as "1.0".
+// A key with no name, a sequence or a mapping, compares by its text.
+// The sort is stable, so two keys of one name keep their order,
+// and "<<" sorts like any other key, because the place of a merge does not change its result.
 //
 // An entry keeps its comments, the one above it included. A comment above a blank line over the first entry stays at
 // the top of the mapping, the blank line under it, and the comment after its last entry stays at the bottom.

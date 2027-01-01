@@ -116,8 +116,7 @@ func (n *AliasNode) Text() string { return n.Value.GetToken().Value }
 // Bytes returns [AliasNode.Text] as bytes, without copying it.
 func (n *AliasNode) Bytes() []byte { return n.Value.GetToken().Bytes() }
 
-// Text returns the text of the tagged scalar, or nothing where what is tagged
-// is a collection.
+// Text returns the text of the tagged scalar, or "" where the tag is on a collection.
 func (n *TagNode) Text() string {
 	scalar, ok := n.Value.(ScalarNode)
 	if !ok {

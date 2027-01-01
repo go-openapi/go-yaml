@@ -180,9 +180,11 @@ func WriteToJSON(w io.Writer, r io.Reader, opts ...parser.Option) error {
 // For a stream of several documents, ToJSON converts the first, as [Unmarshal] decodes the first. It still reads the
 // others, and returns an error if one of them cannot be converted.
 //
-// opts go to the parser. [parser.WithLaxTags] is the one that changes the output: a scalar whose tag names a type it
-// cannot hold converts to its text, so "k: !!int abc" gives {"k":"abc"} instead of an error. Pass it to every reader
-// of the same document, so that they agree.
+// opts go to the parser.
+// [parser.WithLaxTags] changes the output:
+// a scalar whose tag names a type it cannot hold converts to its text,
+// so "k: !!int abc" gives {"k":"abc"} instead of an error.
+// Pass it to every reader of the same document, so that they agree.
 //
 // [parser.WithJSONCompatible] is always on: a document holding a value JSON cannot write, such as an infinity or a
 // collection used as a key, returns an error.
@@ -196,25 +198,26 @@ func ToJSON(src []byte, opts ...parser.Option) ([]byte, error) {
 	return toJSON(src, opts...)
 }
 
-// ToJSONTokens returns a reader of src as JSON tokens, which hands each token over as the parser reaches it.
+// ToJSONTokens returns a reader of src as JSON tokens, which yields each token as the parser reaches it.
 //
 // The tokens hold what [ToJSON] writes, and the two reject the same documents, except for the limits on aliases
 // described below. A value JSON cannot write, such as an infinity, a NaN or a collection used as a mapping key, stops
 // the conversion with an error.
 //
-// For a stream of several documents, only the first document's tokens are handed over, as [Unmarshal] decodes the
-// first. The others are still converted, and an error in one of them stops the range, as it does for [ToJSON].
+// For a stream of several documents, it yields only the first document's tokens, as [Unmarshal] decodes the first.
+// The others are still converted, and an error in one of them stops the range, as it does for [ToJSON].
 //
 // opts go to the parser. [parser.WithJSONCompatible] is always on.
 //
-// A document that repeats a mapping key returns an error, as it does for [Unmarshal]. Under
-// [parser.WithAllowDuplicateMapKey], the conversion keeps the first entry and drops the later one, while a decoder
-// under [AllowDuplicateMapKey] keeps the last value. The conversion hands the first entry's tokens over before it
-// reads the repeat, so it cannot keep the last one.
+// A document that repeats a mapping key returns an error, as it does for [Unmarshal].
+// Under [parser.WithAllowDuplicateMapKey], the conversion keeps the first entry and drops the later one,
+// while a decoder under [AllowDuplicateMapKey] keeps the last value.
+// The conversion yields the first entry's tokens before it reads the repeat, so it cannot keep the last one.
 //
-// ToJSONTokens does not limit the tokens that aliases write: use [JSONTokens.Budget]. It limits the entries that "<<"
-// keys read, as [Unmarshal] does, because a chain of merges reads them without handing a token over. Past that limit
-// the conversion stops with [github.com/go-openapi/go-yaml/errors.ErrExcessiveAliasing].
+// ToJSONTokens does not limit the tokens that aliases write: use [JSONTokens.Budget].
+// It limits the entries that "<<" keys read, as [Unmarshal] does,
+// because a chain of merges reads them without yielding a token.
+// Past that limit the conversion stops with [github.com/go-openapi/go-yaml/errors.ErrExcessiveAliasing].
 //
 // ToJSONTokens reads nothing until the caller ranges over [JSONTokens.Tokens], and each range converts the document
 // again.
