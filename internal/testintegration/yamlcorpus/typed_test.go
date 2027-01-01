@@ -19,13 +19,10 @@ import (
 // TestTheEnumeratedShapesReadIntoAGoType runs every enumerated document through
 // the reflection path as well as through the `any` path.
 //
-// These are the documents the generator cannot write, and they are the ones the
-// reflection path most needs. Two of the three defects found on it on
-// 2026-09-06 were merge keys: `use: {<<: *base, b: 3}` refused its own key as a
-// duplicate of the one it overrides, and `<<: [*one, *two]` was refused
-// outright. Both were correct into an `any` and correct in
-// go.yaml.in/yaml/v3, and wrong only into a struct -- so no corpus of verdicts
-// and no comparison against another library would ever have found them.
+// The generator cannot write these documents.
+// A merge key is the tricky one: `use: {<<: *base, b: 3}` overrides a key, and `<<: [*one, *two]` merges a sequence.
+// A defect there can show in a struct alone, where the read into an `any` and go.yaml.in/yaml/v3 are both correct.
+// No corpus of verdicts would find it.
 //
 // The `any` read is the yardstick: a document it refuses says nothing here, and
 // yamlcorpus.GoYAML is what holds that half. The destination is built from what
@@ -94,39 +91,13 @@ func TestTheEnumeratedShapesReadIntoAGoType(t *testing.T) {
 
 	t.Logf("%d enumerated reads reached the reflection path, %d of them read the same both ways", structs, compared)
 
-	// A floor rather than a count, since a shape added to any family may or may
-	// not be a mapping. It sits at the count measured on 2026-09-11, because a
-	// floor of 20 let the count fall from 162 to 129 unreported when the `any`
-	// read began widening mappings to map[any]any and TargetForDecodedAs built
-	// no target for one. A shape added only raises the count; raise the floor
-	// with it, and lower it only for a shape that stopped reaching the path on
-	// purpose. Raised to 184 on 2026-11-28, when the separation, escape,
-	// indentation and reach families joined.
+	// A floor and not a count, since a shape added to any family may or may not be a mapping.
+	// It equals the measured count, so the test fails when shapes stop reaching the path.
+	// Raise the floor when a shape is added, and lower it only for a shape that leaves the path on purpose.
 	require.GreaterOrEqual(t, structs, 184,
 		"fewer enumerated shapes reach the reflection path than on 2026-11-28")
 }
 
-// The enumerated documents the reflection path gets wrong, and why.
-//
-// Every one is a defect already recorded elsewhere; this test found nothing the
-// registers did not hold, which is the answer it was built to give. An entry
-// leaves by being fixed -- the test says so rather than passing quietly.
-//
-// Eleven left that way on 2026-09-07, when the decoder branch landed. Eight
-// were the struct zeroing, closed in two steps: 114e426 inverted decodeStruct,
-// so a key no field can be named after is a key no field claims rather than one
-// that abandons the whole mapping, and entryName then named a key by the
-// type's own canonical spelling, so "true: x" reaches a field tagged "true" and
-// "1.0: x" one tagged "1.0" -- which is how the same document reads into a
-// map[string]any. Three were the merge path, closed by c8efd48: a mapping's own
-// key was refused as a duplicate of the one it overrides, and a merge given a
-// sequence was refused with "sequence was used where mapping is expected".
-//
-// This test also found one the registers did not hold, which is what it was
-// built for: the walking decoder read a merge written in place -- "<<: {a: 1}"
-// rather than "<<: *b" -- as a key no field claims and dropped it. A merge
-// written as an alias gave up on the alias and fell back to the tree; one
-// written in place had nothing else to give up on. Fixed in the same branch.
 // typedDefect is one enumerated shape whose typed read is wrong, and which
 // destinations it is wrong for.
 type typedDefect struct {
@@ -145,6 +116,9 @@ func (d typedDefect) failsFor(shape yamlgen.TargetShape) bool {
 	return slices.Contains(d.fails, shape)
 }
 
+// typedPathDefects names the enumerated documents the reflection path gets wrong, and why.
+//
+// It is empty. Delete an entry when its defect is fixed: the test fails on an entry whose two reads agree.
 var typedPathDefects = map[string]typedDefect{}
 
 // yardstickDefects names the enumerated shapes where the two reads differ and
@@ -154,40 +128,14 @@ var typedPathDefects = map[string]typedDefect{}
 // The inverse of typedPathDefects and worth keeping apart from it: an entry
 // here is not a reason to look at the reflection path.
 //
-// An entry whose two reads have since come to agree is reported, the way a
-// stale typedPathDefects entry is. Three were removed on 2026-09-11 and none
-// of them had failed for weeks: "a key tagged !!binary" closed when 752f09c
-// gave a "!!binary" scalar the string-backed codec.Base64, and the two
-// collection-key entries stopped being reachable at all once the `any` read
-// began refusing a collection key -- the loop skips a document the `any` read
-// refuses before it ever looks here.
-//
-// Two more reported themselves once a mapping with a key that is not a string
-// began to decode into an `any` as a map[any]any. "a key tagged !!timestamp"
-// had the `any` read name the key by its text where a map[any]any keeps the
-// time.Time; both keep the time.Time now. "two keys alike in text and
-// different once resolved" -- "1: x" over "\"1\": y" -- had the `any` read
-// keep one entry where a map[any]any keeps two; both keep two now.
+// The test fails on an entry whose two reads agree.
+// It skips a document that the `any` read rejects, before it looks here.
 var yardstickDefects = map[string]typedDefect{
-	// A duplicate that only collides once an alias is resolved. "k: &a n" over
-	// "*a : 1" over "n: 2" reads into an `any` as {"k": "n", "n": 2}, one
-	// entry short and nothing reported, and every typed map refuses it with
-	// `duplicate key "n"`.
-	//
-	// The check exists and one path skips it, which is what makes this
-	// actionable: map[string]any and map[any]any both refuse the document. The
-	// `any` path catches a duplicate written the same way ("a: 1" over "a: 2")
-	// and misses one that only collides after an alias resolves.
+	// "k: &a n" over "*a : 1" over "n: 2": the second and third keys collide once the alias is resolved.
+	// Both reads reject the document with `mapping key "n" already defined`, so the test skips it.
 	"a key colliding with one an alias resolves to": {why: "the `any` read loses an entry the typed read refuses"},
-	// The merge key escaping the duplicate check on one path.
-	// "{<<: {x: 1}, <<}" reads into an `any` as {"<<": null}, with the first
-	// entry's mapping gone and nothing reported, and every typed map refuses it
-	// with `duplicate key "<<"`. The typed read is right: under the core schema
-	// the two entries are one key spelled "<<" twice.
-	//
-	// The same fault as the alias collision above, reached by a flow entry
-	// written as a key alone rather than by resolution. `{a: 1, a}` is refused
-	// on both paths, so it is the merge key that escapes and not the spelling.
+	// "{<<: {x: 1}, <<}": under the core schema the two entries are one key written "<<" twice.
+	// Both reads reject the document with `mapping key "<<" already defined`, so the test skips it.
 	"two merge keys, the second written as a key alone": {why: "the `any` read loses an entry the typed read refuses"},
 }
 

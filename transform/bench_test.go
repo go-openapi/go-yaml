@@ -13,20 +13,15 @@ import (
 	"github.com/go-openapi/go-yaml/transform"
 )
 
-// BenchmarkAgainstTheTree walks a document both ways: through transform, which
-// reads it on parser.Walk and keeps nothing, and through parser.ParseBytes,
-// which builds the tree.
+// BenchmarkAgainstTheTree reads a document through transform,
+// which keeps nothing, and through parser.ParseBytes, which builds the tree.
 //
-// The two are not doing the same job, and that is the measurement. A transform
-// holds one token, the labels not yet written and whatever the caller keeps; a
-// parse holds every node of the document. The gap between them is what the
-// walk buys.
+// A transform holds one token, the labels not yet written and whatever the caller keeps.
+// A parse holds every node of the document.
+// The gap between the two is the saving of the walk.
 //
-// The third arm is a bare scan, which prices the second pass transform runs
-// beside the parse. The parse scans too, and its tokens cannot be reached: the
-// walk hands over nodes, and reader drops a comment token before the grouping
-// unless the parse was asked to keep comments. A token hook on the walk would
-// take this arm off the total.
+// The third arm is a bare scan, the part that the other two share.
+// Each of them scans the document once: transform receives the tokens of the parse through parser.WithTokens.
 func BenchmarkAgainstTheTree(b *testing.B) {
 	for _, n := range []int{100, 1_000, 10_000} {
 		src := []byte(corpus.FlatMap(n))

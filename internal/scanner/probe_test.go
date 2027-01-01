@@ -20,10 +20,12 @@ import (
 //
 // Context.pending is a hand-over buffer, not a store.
 //
-// One step of scan can produce more than one token: scanMapDelim cuts the key it had been reading and then emits the
-// ':', and a block scalar header emits the header and the comment on its line. The caller takes them one at a time,
-// so the extras wait somewhere. rewind empties pending between steps without giving the room back, so the buffer
-// settles at what one step ever produced.
+// One step of scan can produce more than one token:
+// scanMapDelim cuts the key in front of the ':' and then emits the ':',
+// and a block scalar header emits the header and the comment on its line.
+// The caller takes them one at a time, so the extras wait somewhere.
+// rewind empties pending between steps without giving the room back,
+// so the buffer settles at what one step ever produced.
 //
 // Two, over every document in the workloads.
 // The parser's arena holds the document; this holds the overflow of one step of the scan.

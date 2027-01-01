@@ -18,8 +18,7 @@ import (
 // scalar's first content line is the first character of the content, and that the content's indentation ends before it.
 //
 // 6.1 keeps a tab out of s-indent, so the indentation is the spaces in front of the tab, and the tab is nb-char.
-// "k: |" over " \tx" over " \ty" reads "\tx\n\ty\n". These were refused, or read with the indentation one column too
-// deep: the column was settled at the character after the tab, and "k: |" over " \tx" over "  y" read "\tx\ny\n".
+// "k: |" over " \tx" over " \ty" reads "\tx\n\ty\n".
 //
 // A bare document is s-l+block-node(-1, block-in), so a root block scalar's content may stand at column 1, as
 // "--- >" over "line1" does in the YAML Test Suite (FP8R), and "|" over "\tx" reads "\tx\n".
@@ -63,8 +62,7 @@ func TestATabOpeningABlockScalarsContentSettlesItsIndentation(t *testing.T) {
 		}
 	})
 
-	// The source ending on the line reads as it does with a final line break. A tab opening the buffer was dropped
-	// there, and a folded scalar folded the break in front of a line opening with a tab.
+	// A source that ends on the line reads as it does with a final line break.
 	t.Run("at the end of the stream", func(t *testing.T) {
 		for _, tc := range []struct {
 			src  string

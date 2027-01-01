@@ -19,13 +19,12 @@ import (
 // TestAPlainScalarReadingAsAMarkerIsQuotedInColumnZero checks how File.String
 // writes a plain scalar that opens with "---" or "...".
 //
-// Section 9.1.1 puts a document marker at the start of a line, so an indented
-// "    ---" over "false" is the plain scalar "--- false". File.String lays the
-// document's own node and the keys of a block mapping at the root in column 0,
-// where the same text opens a document: "--- false" read back as the boolean
-// false, "..." as an empty stream and a key "--- x" did not parse. Written there,
-// the scalar is single-quoted. It resolves to a string either way, so the value
-// and its type are unchanged.
+// Section 9.1.1 puts a document marker at the start of a line,
+// so an indented "    ---" over "false" is the plain scalar "--- false".
+// File.String writes the document's own node and the keys of a root block mapping in column 0,
+// where the same text would open or end a document.
+// It single-quotes the scalar there.
+// The scalar resolves to a string either way, so its value and its type are unchanged.
 func TestAPlainScalarReadingAsAMarkerIsQuotedInColumnZero(t *testing.T) {
 	for name, tc := range map[string]struct{ src, want string }{
 		"the document's own scalar":    {src: "    ---\nfalse\n", want: "'--- false'\n"},
@@ -62,9 +61,8 @@ func TestAPlainScalarReadingAsAMarkerIsQuotedInColumnZero(t *testing.T) {
 // line starts in column 0, so a plain scalar there opening with "---" or "..."
 // comes out quoted, and so does such a key of a block mapping.
 //
-// Node.String, Renderer.String, Renderer.Render and codec.Marshal of the node
-// wrote it plain: "---" read back as null, "--- x" as "x", and "... x" or a key
-// "--- x" did not parse. A key one level down stays plain.
+// Written plain, "---" would read back as null and "--- x" as "x", and a key "--- x" would not parse.
+// A key one level down stays plain.
 func TestANodeRenderedAloneQuotesAMarkerInColumnZero(t *testing.T) {
 	built := func(v string) ast.Node { return ast.String(token.New(v, v, token.Position{})) }
 	parsed := func(src string) ast.Node {

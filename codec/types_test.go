@@ -134,9 +134,8 @@ func TestAMapSliceRoundTripsThroughTheEncoder(t *testing.T) {
 	assert.Equal(t, src, string(out))
 }
 
-// TestAMapSliceRefusesAKeyGoCannotHash: a collection standing as a key is
-// refused here as it is for a Go map. A MapSlice held one as long as MapItem.Key
-// took anything, and MapSlice.ToMap then panicked on it.
+// TestAMapSliceRefusesAKeyGoCannotHash checks that a MapSlice rejects a collection as a key, as a Go map does.
+// MapSlice.ToMap would panic on one.
 func TestAMapSliceRefusesAKeyGoCannotHash(t *testing.T) {
 	for _, src := range []string{"? {k: v}\n: v\n", "? [a, b]\n: v\n"} {
 		var m codec.MapSlice
@@ -265,11 +264,11 @@ func TestBase64TravelsThroughJSON(t *testing.T) {
 	assert.Contains(t, err.Error(), "cannot read")
 }
 
-// TestOurTypesAreReadBeforeTheJSONInterfaces: UseJSONMarshaler and
-// UseJSONUnmarshaler are routes for a type the codec has no reading of, and it
-// has one for these. Asking the interface first sent a Base64 out as a plain
-// string with the "!!binary" gone, and would have sent a document into a
-// MapSlice through ToJSON, whose keys are strings.
+// TestOurTypesAreReadBeforeTheJSONInterfaces checks that UseJSONMarshaler
+// and UseJSONUnmarshaler do not apply to the codec's own types.
+//
+// Through the JSON interfaces, a Base64 would lose its "!!binary" tag,
+// and the keys of a MapSlice would all become strings.
 func TestOurTypesAreReadBeforeTheJSONInterfaces(t *testing.T) {
 	t.Run("a Base64 keeps its tag under UseJSONMarshaler", func(t *testing.T) {
 		out, err := codec.Marshal(
@@ -298,10 +297,8 @@ func seqOf(items ...codec.MapItem) codec.MapSliceSeq {
 	return m
 }
 
-// TestAnOrderedMapTagReadsAsTheMapItNames: "!!omap" was carried and ignored --
-// the document decoded to the []any the sequence spells and a codec.MapSlice
-// destination refused it, "sequence was used where mapping is expected". It
-// reads as the ordered map the tag names now, on both decoders.
+// TestAnOrderedMapTagReadsAsTheMapItNames checks that "!!omap" decodes as an ordered map, on the walk and on the tree:
+// into a codec.MapSlice, a codec.MapSliceSeq and an any.
 func TestAnOrderedMapTagReadsAsTheMapItNames(t *testing.T) {
 	const src = "!!omap [{x: 1}, {b: 2}]\n"
 
@@ -338,9 +335,9 @@ func TestAnOrderedMapTagReadsAsTheMapItNames(t *testing.T) {
 	})
 
 	t.Run("an entry holding a collection is written in flow style", func(t *testing.T) {
-		// The sequence and its mappings are flow collections, and an entry's value was written in block style
-		// inside them, "!!omap [{a:   x: 1}]", which no reader takes. A merge key the document wrote inside an
-		// "!!omap" is held as a "<<" entry, and comes back as one.
+		// The sequence and its mappings are flow collections, so the value of an entry must be in flow style too:
+		// "!!omap [{a:   x: 1}]" does not parse.
+		// A merge key inside an "!!omap" is held as a "<<" entry, and written back as one.
 		const doc = "base: &m\n  x: 1\no: !!omap\n  - <<: *m\n  - a: {x: 1}\n  - b: [1, {c: \"two\\nlines\"}]\n"
 		var v any
 		require.NoError(t, codec.Unmarshal([]byte(doc), &v))
@@ -478,10 +475,8 @@ func TestOrderedMapRefusesAShapeTheTagDoesNotName(t *testing.T) {
 // TestFixedAnAliasToAnOrderedMapKeepsTheTag holds an alias to an anchored
 // "!!omap" to the shape the anchor writes.
 //
-// An alias reaches its target through emitTree, which never opens the tag, so
-// it checks the shape on its own. When the converter folded an "!!omap" into an
-// object, "a: &m !!omap [{x: 1}]" over "b: *m" wrote {"a":{"x":1},"b":[{"x":1}]}:
-// one document, two shapes for one node.
+// An alias reaches its target through emitTree, which never opens the tag, so emitTree checks the shape itself.
+// Both nodes must be the array of one-member objects.
 func TestFixedAnAliasToAnOrderedMapKeepsTheTag(t *testing.T) {
 	for tc := range fixedAnAliasToAnOrderedMapKeepsTheTagCases() {
 		got, err := codec.ToJSON([]byte(tc.src))
@@ -566,18 +561,11 @@ func tokenJSON(t *testing.T, src string) string {
 	return string(out)
 }
 
-// TestAMapSliceKeyCarriesTheTypeItResolvesTo: a MapItem.Key holds the value the
-// key resolves to, as a map[any]any key does.
+// TestAMapSliceKeyCarriesTheTypeItResolvesTo checks that a MapItem.Key holds the value the key resolves to,
+// as a map[any]any key does.
 //
-// It held the key's text instead, so `"1.0": a` and `1.0: b` were two entries
-// under one key where 3.2.1.1 makes a string and a float two nodes. A MapSlice
-// was the only destination that neither told them apart nor complained: a
-// map[any]any keeps both typed, a map[string]any refuses the pair as a
-// duplicate, and UseStringKeys turns the pair into an error by asking for text.
-//
-// Defect 69 was what the collapse cost. A merge asks indexOfKey whether the
-// mapping already writes a key it brings in, and matching by text let an own
-// float override a merged string.
+// Section 3.2.1.1 makes the string "1.0" and the float 1.0 two nodes, so they are two entries.
+// UseStringKeys asks for text instead.
 func TestAMapSliceKeyCarriesTheTypeItResolvesTo(t *testing.T) {
 	t.Run("a typed key and its quoted spelling are two entries", func(t *testing.T) {
 		var got any
@@ -593,13 +581,9 @@ func TestAMapSliceKeyCarriesTheTypeItResolvesTo(t *testing.T) {
 		), got)
 	})
 
-	// Go cannot hash a slice or a map, so a collection key has no place in a
-	// MapSlice either: MapSlice.ToMap panicked on the one it used to hold.
 	t.Run("a collection key does not decode, here as anywhere", func(t *testing.T) {
-		// It used to hold the text Go prints, "[x]". That text named the value
-		// the decoder built and not anything the document wrote, and the three
-		// destinations each answered differently. A collection is refused here
-		// as it is everywhere else, so ToMap meets nothing it cannot hash.
+		// Go cannot hash a slice or a map, so a collection key does not decode into a MapSlice,
+		// and MapSlice.ToMap never meets one.
 		var got any
 		err := codec.Unmarshal([]byte("? [x]\n: f\n1: a\n"), &got, codec.UseOrderedMap())
 		assert.Error(t, err, "read %v", got)
@@ -618,9 +602,7 @@ func TestAMapSliceKeyCarriesTheTypeItResolvesTo(t *testing.T) {
 		), got)
 	})
 
-	// The encoder asserted a string on MapItem.Key, so it panicked on a
-	// MapSlice a caller built with any other key -- and would now panic on
-	// every one the decoder builds.
+	// A caller may build a MapSlice with a key of any type.
 	t.Run("a key of any type marshals", func(t *testing.T) {
 		out, err := codec.Marshal(mapSliceOf(
 			item(1, "a"),
@@ -644,19 +626,14 @@ func TestAMapSliceKeyCarriesTheTypeItResolvesTo(t *testing.T) {
 	})
 }
 
-// TestFixedAMergeDoesNotOverrideAcrossATypeBoundary is defect 69.
+// TestFixedAMergeDoesNotOverrideAcrossATypeBoundary checks
+// that an own key does not override a merged key that has the same text and another type.
 //
-// A mapping's own keys beat the ones a "<<" brings in, and indexOfKey decides
-// which own key a merged one meets. It compared the text, so an own float 1.0
-// overrode a merged string "1.0" and the mapping came back one entry short.
-// 3.2.1.1 makes them two nodes and both entries stand.
+// A mapping's own keys override the ones a "<<" brings in.
+// Section 3.2.1.1 makes the float 1.0 and the string "1.0" two nodes, so here both entries stay.
 //
-// ⚠️ A map[string]any cannot show this either way: it has lost one of the two
-// keys before the fold runs, which is the departure yamlcorpus records as "two
-// keys alike in text and different once resolved". Only a MapSlice can hold
-// the pair, so only a MapSlice can show the override.
-//
-// "%YAML 1.1" because a bare "<<" is an ordinary key under 1.2.
+// Only a destination that keeps the types of its keys can show this, so the test reads a MapSlice.
+// It uses "%YAML 1.1", because a bare "<<" is an ordinary key under 1.2.
 func TestFixedAMergeDoesNotOverrideAcrossATypeBoundary(t *testing.T) {
 	const src = "%YAML 1.1\n---\na: &m\n  \"1.0\": from_merge\n  extra: kept\nb:\n  <<: *m\n  1.0: own\n"
 
@@ -689,10 +666,9 @@ func TestFixedAMergeDoesNotOverrideAcrossATypeBoundary(t *testing.T) {
 	})
 }
 
-// TestAnOrderedMapEntryIsCountedAfterItsMerge holds every reader to one count
-// of an "!!omap" entry holding a "<<": the keys of the mapping the merge
-// produces, not the keys written. The tree counted the written ones, so it
-// refused an entry that merges to one key and read one that merges to two.
+// TestAnOrderedMapEntryIsCountedAfterItsMerge checks how every reader counts the keys of an "!!omap" entry
+// that holds a "<<": it counts the keys of the merged mapping, and not the keys written.
+// So an entry that merges to one key is valid, and one that merges to two is an error.
 func TestAnOrderedMapEntryIsCountedAfterItsMerge(t *testing.T) {
 	type field struct {
 		K any `yaml:"k"`
@@ -754,10 +730,8 @@ func anOrderedMapEntryIsCountedAfterItsMergeCases() iter.Seq[anOrderedMapEntryIs
 // AllowDuplicateMapKey the decoders keep one entry, and the converters write
 // both elements of the array.
 //
-// The parse recorded "<<" itself as an entry's key, so two entries merging
-// different keys were refused as a repeat of "<<", and never recorded what the
-// merge brought in, so a merged repeat went through: the decoders kept the
-// later value and ToJSON wrote the member twice.
+// The parser records the keys the merge brings in, and not "<<" itself.
+// So two entries that merge different keys are no repeat.
 func TestAnOrderedMapRepeatAMergeBringsInIsAKeyWrittenTwice(t *testing.T) {
 	for c := range anOrderedMapRepeatAMergeBringsInIsAKeyWrittenTwiceCases() {
 		t.Run(c.body, func(t *testing.T) {
@@ -823,9 +797,9 @@ func anOrderedMapRepeatAMergeBringsInIsAKeyWrittenTwiceCases() iter.Seq[anOrdere
 	})
 }
 
-// TestAnOrderedMapTagOverAnAliasReadsTheSequenceItNames reads "!!omap *x" on the walk, the tree and ToJSON. The
-// tag stands on what the alias names, a sequence of one-entry mappings, and each reader builds the ordered map. The
-// tree read through an anchor and not an alias, and refused the shape.
+// TestAnOrderedMapTagOverAnAliasReadsTheSequenceItNames reads "!!omap *x" on the walk, the tree and ToJSON.
+// The tag applies to the node the alias names, a sequence of one-entry mappings,
+// and each reader builds the ordered map.
 func TestAnOrderedMapTagOverAnAliasReadsTheSequenceItNames(t *testing.T) {
 	src := []byte("x: &x [{a: 1}, {b: 2}]\ny: !!omap *x\n")
 
@@ -843,10 +817,10 @@ func TestAnOrderedMapTagOverAnAliasReadsTheSequenceItNames(t *testing.T) {
 	assert.JSONEq(t, `{"x":[{"a":1},{"b":2}],"y":[{"a":1},{"b":2}]}`, string(j))
 }
 
-// TestAnAliasToAnOrderedMapWritesItsMergedEntries converts an "!!omap" whose element holds a "<<", read directly
-// and through an alias. ToJSON writes the merged member in both arrays, as the walk and the tree read it, and refuses an
-// element that holds two keys once merged on both paths. Through the alias, the element went over as written, with
-// "<<" as a member name.
+// TestAnAliasToAnOrderedMapWritesItsMergedEntries converts an "!!omap"
+// whose element holds a "<<", read directly and through an alias.
+// ToJSON writes the merged member in both arrays, as the walk and the tree read it.
+// It rejects an element that holds two keys once merged, on both paths.
 func TestAnAliasToAnOrderedMapWritesItsMergedEntries(t *testing.T) {
 	src := []byte("%YAML 1.1\n---\nb: &b {k: 0}\ny: &y !!omap [{<<: *b}, {c: 2}]\nz: *y\n")
 	out, err := codec.ToJSON(src)

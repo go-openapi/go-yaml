@@ -23,15 +23,13 @@ import (
 
 // Why a case of the YAML Test Suite does not decode to its expected JSON.
 //
-// This measures the decoder. The parser is measured separately, by
-// TestSuiteAcceptance in acceptance_test.go, which is at 100% on the same fixtures -- so nothing
-// below is a document the parser refuses, and the two lists no longer overlap
-// at all.
+// This measures the decoder.
+// TestSuiteAcceptance in acceptance_test.go measures the parser, which accepts every document below.
 //
-// None of these is a decoder defect. Twenty-nine are cases this harness cannot
-// score and two are answers this library gives on purpose, and they are worth
-// separating from a defect because a count that mixes them says the decoder is
-// at 92% when the cases it can actually decide put it at 100.0%.
+// None of these is a decoder defect.
+// Twenty-nine are cases this harness cannot score, and one is an answer this library gives on purpose.
+// Keep them separate from a defect:
+// a count that mixes them puts the decoder at 92%, and the cases it can decide put it at 100.0%.
 const (
 	// The fixture states its expectation as out.yaml -- a canonical YAML
 	// document -- and carries no in.json for this harness to compare against.
@@ -58,10 +56,6 @@ const (
 	// The document decodes, to a value other than the expected JSON.
 	reasonWrongValue = "decodes to a value other than the expected JSON"
 
-	// The fixture records the scalar's text and the decoder resolves the tag on
-	// it, so the two sides describe different things rather than disagreeing.
-	// reasonTagResolved = "the fixture records the text and the decoder resolves the tag".
-
 	// The fixture keeps the line breaks RFC 2045 permits inside an encoded
 	// stream, and a Base64 writes the canonical text.
 	reasonBinaryCanonical = "a !!binary writes canonical base64, where the fixture keeps its line breaks"
@@ -71,12 +65,9 @@ const (
 // ToJSONTokens diverge on the same one, scored by jsonLedger and
 // jsonTokenLedger.
 //
-// construct-binary. A "!!binary" reads into a [codec.Base64] -- the
-//     encoded text, canonical -- where the fixture's in.json keeps the line
-//     breaks RFC 2045 permits inside an encoded stream. The characters are the
-//     same and the breaks are not, so the bytes agree and the JSON text does
-//     not. It resolved to []byte before, and json.Marshal wrote those bytes
-//     back as base64 with no breaks either, so the case has never matched.
+// In construct-binary, a "!!binary" reads into a [codec.Base64], which holds the encoded text in canonical form.
+// The fixture's in.json keeps the line breaks RFC 2045 permits inside an encoded stream.
+// The two encode the same bytes, and the JSON texts differ.
 
 // decodeLedger records every case that does not decode to its expected JSON,
 // with why.
@@ -108,16 +99,13 @@ var decodeLedger = map[string]string{
 	"various-trailing-comments":                        reasonStatedAsOutYAML,
 	"various-trailing-comments-1-3":                    reasonStatedAsOutYAML,
 
-	// in.yaml and nothing else. The decoder refuses the first of these --
-	// ": a\n: b\n" holds one null key twice, which the load reports -- and
-	// reads the other eight. It refused the zero-indented sequence too, with
-	// "[5:1] a document holds one root node, and this stands past it", until 8.2.2's seq-space was
-	// admitted as an explicit key's body.
+	// in.yaml and nothing else.
+	// The decoder rejects the first of these, because ": a\n: b\n" holds one null key twice, and reads the other eight.
+	// The sequence in zero-indented-sequences-in-explicit-mapping-keys is valid:
+	// 8.2.2's seq-space admits it as an explicit key's body.
 	//
-	// syntax-character-edge-cases/02 is "!", the non-specific tag on the empty
-	// node, which "!" makes the empty string. It was read as no document at
-	// all until the decoder stopped folding every document into a value to
-	// decide whether it held one.
+	// syntax-character-edge-cases/02 is "!", the non-specific tag on the empty node, which "!" makes the empty string.
+	// The stream holds one document.
 	//
 	// What each of the nine composes to is pinned in noexpectation_test.go.
 	"block-mapping-with-missing-keys":                  reasonNoExpectation,
@@ -130,12 +118,10 @@ var decodeLedger = map[string]string{
 	"syntax-character-edge-cases/02":                   reasonNoExpectation,
 	"zero-indented-sequences-in-explicit-mapping-keys": reasonNoExpectation,
 
-	// The value decodes to a codec.Base64, which holds the base64 the document
-	// wrote and writes it back with the line breaks taken out. in.json keeps
-	// them, so the two texts differ by four newlines and stand for the same
-	// bytes. ToJSON has written the canonical form all along --
-	// json_test.go records the same departure -- and this reads it
-	// through Base64.MarshalJSON, so the two agree with each other now.
+	// The value decodes to a codec.Base64,
+	// which holds the base64 the document wrote and writes it back with the line breaks taken out.
+	// in.json keeps them, so the two texts differ by four newlines and encode the same bytes.
+	// ToJSON writes the canonical form too, and json_test.go records the same departure.
 	"construct-binary": reasonBinaryCanonical,
 }
 

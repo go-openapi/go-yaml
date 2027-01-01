@@ -13,8 +13,8 @@ import (
 	"github.com/go-openapi/go-yaml/parser"
 )
 
-// TestABlockScalarValueIsItsContent reads GetValue off block scalars, bare and under a tag. It returns the content
-// as the header folds and chomps it, not the block as written: an empty "|" is "", where GetValue returned "|".
+// TestABlockScalarValueIsItsContent reads GetValue off block scalars, bare and under a tag.
+// It returns the content as the header folds and chomps it, not the block as written: an empty "|" is "".
 func TestABlockScalarValueIsItsContent(t *testing.T) {
 	for src, want := range map[string]string{
 		"a: |\n":             "",

@@ -243,8 +243,8 @@ func TestAStreamedEncodeTakesEveryFieldShape(t *testing.T) {
 	}
 }
 
-// TestEncodeFallsBackForAHeldNode encodes a parsed node carrying comments: the stream drops comments, so Encode
-// builds the tree, and the comments survive.
+// TestAStreamedEncodeWritesAByteSliceAsTheTreeDoes checks that the stream writes a []byte,
+// as a field, in an any and in a slice, with the bytes the tree writes.
 func TestAStreamedEncodeWritesAByteSliceAsTheTreeDoes(t *testing.T) {
 	type holder struct {
 		B []byte         `yaml:"b"`
@@ -261,6 +261,8 @@ func TestAStreamedEncodeWritesAByteSliceAsTheTreeDoes(t *testing.T) {
 	}
 }
 
+// TestEncodeFallsBackForAHeldNode encodes a parsed node carrying comments:
+// the stream drops comments, so Encode builds the tree, and the comments survive.
 func TestEncodeFallsBackForAHeldNode(t *testing.T) {
 	file, err := parser.ParseBytes([]byte("# above\na: 1 # beside\n"), parser.WithComments())
 	require.NoError(t, err)

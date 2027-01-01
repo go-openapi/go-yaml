@@ -92,14 +92,8 @@ func TestIssue735(t *testing.T) {
 // type.
 type Data []byte
 
-// TestBinaryTagReadsIntoAByteSlice: "!!binary" reads into the one Go type it
-// names.
-//
-// The tag names a sequence of bytes and the decoder builds a []byte for an
-// `any`, but decodeSlice read the node as a YAML sequence and reported `string
-// was used where sequence is expected` -- while the same document into a
-// *string* field gave "hello", the decoded bytes. So the conversion was there
-// and the destination the tag is for was the one it could not reach.
+// TestBinaryTagReadsIntoAByteSlice checks that "!!binary" decodes into a []byte,
+// as a field, a named type, a map value and a sequence entry.
 func TestBinaryTagReadsIntoAByteSlice(t *testing.T) {
 	type box struct {
 		B []byte `yaml:"b"`
@@ -139,11 +133,10 @@ func TestBinaryTagReadsIntoAByteSlice(t *testing.T) {
 	})
 
 	t.Run("a string field and an any hold the encoded text", func(t *testing.T) {
-		// An any holds a codec.Base64, the base64 the document wrote: it is
-		// comparable, so a "!!binary" can key a mapping, and it tells the
-		// encoder the value is binary so a round trip keeps the tag. Bytes
-		// gives the payload. A string field takes the text for the same reason
-		// -- the caller asked for text, and the text is base64.
+		// An any holds a codec.Base64, the base64 text of the document.
+		// It is comparable, so a "!!binary" can key a mapping, and it tells the encoder to write the tag again.
+		// Bytes returns the payload.
+		// A string field takes the base64 text too.
 		var got box
 		require.NoError(t, codec.Unmarshal([]byte("s: !!binary aGVsbG8=\na: !!binary aGVsbG8=\n"), &got))
 		assert.Equal(t, "aGVsbG8=", got.S)
@@ -258,14 +251,12 @@ func TestAnIntTagReadsIntoEveryIntegerField(t *testing.T) {
 	}
 }
 
-// TestABinaryTagReadsAsTheTextItCarries: "!!binary" decodes to [codec.Base64],
-// the base64 the document wrote, with the bytes a method call away.
+// TestABinaryTagReadsAsTheTextItCarries checks that "!!binary" decodes into an any as a [codec.Base64]:
+// the base64 text of the document, whose Bytes method returns the payload.
 //
-// It resolved to []byte before. A []byte cannot key a mapping -- Go hashes no
-// slice -- so "? !!binary" was refused; it carries no sign of being binary, so
-// an encode wrote a plain sequence of numbers and the tag was gone; and ToJSON
-// wrote the bytes as a JSON array, which the decoder then disagreed with. A
-// string fixes the first, and only a named type fixes the other two.
+// A []byte would not do.
+// Go cannot hash a slice, so it could not key a mapping.
+// It does not show that the value is binary, so the encoder could not write the tag again.
 func TestABinaryTagReadsAsTheTextItCarries(t *testing.T) {
 	const src = "a: !!binary aGVsbG8=\n"
 
@@ -305,8 +296,7 @@ func TestABinaryTagReadsAsTheTextItCarries(t *testing.T) {
 		require.NoError(t, err)
 		assert.JSONEq(t, string(folded), string(through))
 
-		// And the same thing encoding/json writes for a []byte, which is what
-		// a JSON reader means by binary.
+		// encoding/json writes the same base64 string for a []byte.
 		std, err := json.Marshal(map[string][]byte{"a": []byte("hello")})
 		require.NoError(t, err)
 		assert.JSONEq(t, string(std), string(folded))
@@ -344,8 +334,7 @@ func TestABinaryTagReadsAsTheTextItCarries(t *testing.T) {
 	})
 
 	t.Run("String is the text and not the payload", func(t *testing.T) {
-		// A Stringer is what fmt reaches for, and printing the payload would
-		// write whatever bytes it happens to hold.
+		// fmt calls String, and printing the payload would write arbitrary bytes.
 		assert.Equal(t, "aGVsbG8=", codec.Base64("aGVsbG8=").String())
 	})
 
@@ -355,14 +344,12 @@ func TestABinaryTagReadsAsTheTextItCarries(t *testing.T) {
 	})
 }
 
-// TestTimestampFormats records which texts decode into a time.Time, and that the rest return an error.
+// TestTimestampFormats checks which texts decode into a time.Time, and that the others return an error.
 //
-// The texts accepted are the ones the expression at yaml.org/type/timestamp.html accepts.
-// An error is the point of the refused cases: a text no format read used to come back as the zero time, with no error.
+// The accepted texts are those the expression at yaml.org/type/timestamp.html accepts.
 //
-// Nothing here is reached by resolution: YAML 1.2's core schema resolves null,
-// bool, int, float and str and no timestamp, so a document gets a time.Time by
-// being decoded into one.
+// YAML 1.2's core schema resolves null, bool, int, float and str, and no timestamp.
+// So each document here decodes into a time.Time field.
 func TestTimestampFormats(t *testing.T) {
 	for tc := range timestampFormatsCases() {
 		t.Run(tc.text, func(t *testing.T) {
@@ -415,21 +402,15 @@ func timestampFormatsCases() iter.Seq[timestampFormatsCase] {
 	})
 }
 
-// TestATimestampResolvesUnderTheVersionTheDocumentDeclares records which
-// version reads a plain timestamp as one.
+// TestATimestampResolvesUnderTheVersionTheDocumentDeclares checks that a plain timestamp resolves under YAML 1.1 only.
 //
-// tag:yaml.org,2002:timestamp is a YAML 1.1 type. 1.2's core schema resolves
-// null, bool, int, float and str and no timestamp, so under 1.2 a plain
-// "2002-12-14" is the string it looks like and only a Go field of type
-// time.Time asks for the conversion. Under a "%YAML 1.1" directive, or
-// parser.WithYAMLVersion at 1.1, it resolves -- the same rule the merge key
-// follows, and Fred's ruling of 2026-09-07: resolution follows the version the
-// document declares.
+// tag:yaml.org,2002:timestamp is a YAML 1.1 type, and the 1.2 core schema has no timestamp.
+// So under 1.2 a plain "2002-12-14" is a string, and only a Go field of type time.Time converts it.
+// Under a "%YAML 1.1" directive, or parser.WithYAMLVersion at 1.1, it resolves.
+// Resolution follows the version the document declares, as for the merge key.
 //
-// The parse marks the tag implicit, so the document renders back as it was
-// written and every consumer of types reads one answer: an `any` holds a
-// time.Time and ToJSON writes the instant, exactly as they do for a written
-// "!!timestamp".
+// The parser marks the tag implicit, so the document renders back as it was written.
+// An any holds a time.Time and ToJSON writes the instant, as for an explicit "!!timestamp".
 func TestATimestampResolvesUnderTheVersionTheDocumentDeclares(t *testing.T) {
 	t.Run("1.2 leaves it a string", func(t *testing.T) {
 		const src = "a: 2002-12-14\n"
@@ -463,11 +444,9 @@ func TestATimestampResolvesUnderTheVersionTheDocumentDeclares(t *testing.T) {
 		assert.Equal(t, src, f.String(), "the implicit tag is not a tag the document holds")
 	})
 
-	// A block scalar is tag:yaml.org,2002:str whatever it spells (10.2.1.2),
-	// and the scanner cuts its content as a plain String token like any other,
-	// so this is the shape that has to be told apart from a plain scalar. The
-	// generated suite found it: parsing refused the document outright, since
-	// parseLiteral requires a StringNode for its content.
+	// A block scalar is a tag:yaml.org,2002:str whatever its text (section 10.2.1.2).
+	// The scanner gives its content the String token of a plain scalar,
+	// so the parser has to tell the two apart before it resolves a timestamp.
 	t.Run("a block scalar stays a string", func(t *testing.T) {
 		const src = "%YAML 1.1\n---\na: >-\n  2002-12-14\n"
 
@@ -578,16 +557,11 @@ func TestTimestampTagDoesNotFollowTheVersion(t *testing.T) {
 	}
 }
 
-// TestATimestampIntoAStringIsWrittenInRFC3339 holds that a timestamp decoded
-// into a string kind is the RFC 3339 text of its instant, in its own zone.
+// TestATimestampIntoAStringIsWrittenInRFC3339 checks
+// that a timestamp decoded into a string kind is the RFC 3339 text of its instant, in its own zone.
 //
-// A timestamp key into a map keyed by string has that name, and ToJSON writes
-// that text. A string field used to refuse the time.Time, so "name: 2001-12-14"
-// failed under YAML 1.1 and "name: !!timestamp 2001-12-14" under every version.
-// An encoding.TextUnmarshaler is handed the same text as a string field: it
-// used to read the scalar again as a YAML 1.2 document of its own, so it got
-// the source text under 1.1 and a "!!timestamp" it could not read came back as
-// a message about GoYAMLUnmarshaler.
+// A map keyed by string names a timestamp key with the same text, and ToJSON writes it.
+// An encoding.TextUnmarshaler receives the same text as a string field.
 func TestATimestampIntoAStringIsWrittenInRFC3339(t *testing.T) {
 	type day string
 	type fields struct {
@@ -683,18 +657,11 @@ func (x *textOnly) UnmarshalText(b []byte) error {
 	return nil
 }
 
-// TestATagThatCannotConvertIsRefused records that a scalar no format reads is
-// an error rather than a zero value.
+// TestATagThatCannotConvertIsRefused checks that a scalar its tag cannot convert is an error.
 //
-// Both conversions used to discard it -- "!!timestamp not-a-date" came back as
-// 0001-01-01 and "!!binary" on a text base64 cannot read came back as an empty
-// []byte, each with a nil error. go.yaml.in/yaml/v3 and gopkg.in/yaml.v2 both
-// refuse them.
-//
-// The complaint now names the tag rather than the type it stands for, because
-// ast.TagNode.Resolve makes it for every tag alike and codec.ToJSON reports the
-// same one: the converter used to write "not-a-date" through as a string while
-// the decoder refused it.
+// go.yaml.in/yaml/v3 and gopkg.in/yaml.v2 reject "!!timestamp not-a-date" and an invalid "!!binary" too.
+// The message names the tag, because ast.TagNode.Resolve builds it for every tag,
+// and codec.ToJSON returns the same one.
 func TestATagThatCannotConvertIsRefused(t *testing.T) {
 	for tc := range aTagThatCannotConvertIsRefusedCases() {
 		src, want := tc.src, tc.want
@@ -744,11 +711,9 @@ func laxDecode(t *testing.T, src string) (any, error) {
 // TestLaxTagsReadsTheTextTheScalarWasWrittenWith covers the fallback the option
 // turns on.
 //
-// A tag is an assertion about the node under it, and by default one that does
-// not hold is reported. Under the option the characters stand in for the value
-// the tag could not make of them, which is what the library used to do for
-// "!!int" and "!!float" -- except that it answered 0, a value a caller can tell
-// neither from a written zero nor from the text that produced it.
+// A tag is an assertion about the node under it, and by default one that does not hold is an error.
+// Under the option, the scalar keeps its text.
+// A zero would not do: a caller could not tell it from a 0 the document wrote.
 func TestLaxTagsReadsTheTextTheScalarWasWrittenWith(t *testing.T) {
 	for tc := range laxTagsReadsTheTextTheScalarWasWrittenWithCases() {
 		src, want := tc.src, tc.want
@@ -857,9 +822,8 @@ func TestLaxTagsReachesTheJSONConverterToo(t *testing.T) {
 // TestLaxTagsDoesNotExcuseAKindMismatch holds the one refusal the option leaves
 // standing.
 //
-// A tag naming a kind its node is not is a claim about shape, and no text
-// stands in for a sequence. Built by hand because the parser still refuses
-// "k: !!seq 5" before a loader sees it.
+// A tag that names a kind its node does not have is an assertion about shape, and no text can replace a sequence.
+// The test sets the tag on the node by hand.
 func TestLaxTagsDoesNotExcuseAKindMismatch(t *testing.T) {
 	f, err := parser.ParseBytes([]byte("k: [1, 2]\n"), parser.WithLaxTags())
 	require.NoError(t, err)
@@ -939,17 +903,17 @@ func TestStrTagAliasesTheString(t *testing.T) {
 	assert.Equal(t, []string{"1.50", "1.50"}, decoded)
 }
 
-// TestAnUnresolvedTagOnNothingIsEmpty holds the empty node under "!", a local tag and a verbatim one: each is the
-// empty string, as a value, as a key and through an alias, on every path that reads it.
+// TestAnUnresolvedTagOnNothingIsEmpty checks the empty node under "!", a local tag and a verbatim one.
+// Each is the empty string, as a value, as a key and through an alias, on every path that reads it.
 //
-// An empty node is a plain scalar with no characters (7.2), and only the core schema resolves an untagged one to
-// null. "!" makes a scalar a string, and a local tag leaves its scalar the text it holds, so these two hold one node:
+// An empty node is a plain scalar with no characters (section 7.2),
+// and the core schema resolves only an untagged one to null.
+// "!" makes a scalar a string, and a local tag leaves its scalar the text it holds, so these two entries are one node:
 //
 //	k: !a
 //	k: !a ''
 //
-// The first read as null and the second as "", where yaml.v3 and libfyaml read "" for both: the scalar's style
-// gave one node two values.
+// yaml.v3 and libfyaml read "" for both.
 func TestAnUnresolvedTagOnNothingIsEmpty(t *testing.T) {
 	type entry struct {
 		K *string `yaml:"k"`
@@ -1002,12 +966,14 @@ func TestAnUnresolvedTagOnNothingIsEmpty(t *testing.T) {
 	})
 }
 
-// TestFixedATypedTagOnTheEmptyNodeIsRefused holds "!!int", "!!float", "!!bool" and "!!timestamp" on the empty node
-// to the error "!!int ”" gives, on every path and in every place a node stands.
+// TestFixedATypedTagOnTheEmptyNodeIsRefused checks that "!!int", "!!float",
+// "!!bool" and "!!timestamp" on the empty node return the error the tag gives on an empty quoted scalar,
+// on every path and wherever the node is.
 //
-// §7.2 makes the empty node a plain scalar with no characters, and §10.3.2 resolves it to null only for a node with
-// no tag. An explicit tag is never resolved, and no integer, float, boolean or date is spelled with no characters.
-// The library gave 0, 0, false and 0001-01-01T00:00:00Z, where libfyaml, yaml.v3 and HsYAML reject all four.
+// Section 7.2 makes the empty node a plain scalar with no characters,
+// and section 10.3.2 resolves it to null only for a node with no tag.
+// An explicit tag is never resolved, and no integer, float, boolean or date is written with no characters.
+// libfyaml, yaml.v3 and HsYAML reject all four.
 func TestFixedATypedTagOnTheEmptyNodeIsRefused(t *testing.T) {
 	for _, tag := range []string{"!!int", "!!float", "!!bool", "!!timestamp"} {
 		t.Run(tag, func(t *testing.T) {
@@ -1295,12 +1261,11 @@ merge:
 	})
 }
 
-// TestABinaryTagTakesWhiteSpaceInsideItsBase64 covers a "!!binary" whose base64 holds a space or a tab.
+// TestABinaryTagTakesWhiteSpaceInsideItsBase64 checks a "!!binary" whose base64 holds a space or a tab.
 //
-// The yaml.org binary type allows white space and line breaks inside the encoded text. A "!!binary" written over two
-// plain lines folds into "aGVs bG8=", and the tag check refused it with `cannot read "aGVs bG8=" as !!binary`: it
-// handed the text to encoding/base64, which skips "\r" and "\n" but not a space or a tab. The block form "!!binary |"
-// read, because its lines end on line breaks.
+// The yaml.org binary type allows white space and line breaks inside the encoded text.
+// A "!!binary" written over two plain lines folds into "aGVs bG8=".
+// encoding/base64 skips "\r" and "\n" but not a space or a tab, so the decoder has to remove those.
 func TestABinaryTagTakesWhiteSpaceInsideItsBase64(t *testing.T) {
 	for tc := range aBinaryTagTakesWhiteSpaceInsideItsBase64Cases() {
 		t.Run(tc.name, func(t *testing.T) {

@@ -12,12 +12,9 @@ import (
 
 // BenchmarkAnchorTable prices the anchors the parser keeps for each document.
 //
-// The five real workloads hold no anchor and no alias between them, which is
-// why the table could not be priced when it was designed. The stress set has
-// two that do: anchors_many declares many at one level, anchors_nested nests
-// them. canada_geometry and citm_catalog are the control -- a document that
-// declares no anchor allocates no table, and their numbers say whether that
-// holds.
+// The five real workloads hold no anchor and no alias, so the benchmark takes two documents of the stress set:
+// anchors_many declares many anchors at one level, and anchors_nested nests them.
+// canada_geometry and citm_catalog are the control: a document that declares no anchor allocates no table.
 func BenchmarkAnchorTable(b *testing.B) {
 	stress, err := workloads.Stress()
 	if err != nil {

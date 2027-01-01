@@ -15,10 +15,10 @@ import (
 // TestAValueOnTheNextLineIsIndentedPastItsKey checks that a value written below a key with properties, or below an
 // explicit key's ':', is refused at the key's column, as it is below a plain key.
 //
-// A block node on the line after its indicator needs s-indent(n+1), so a token at the key's column can only open the
-// next entry. The check measured plain and quoted keys only: "!!str a:" over "b" and "? a" over ":" over "~" were read.
-// The grammar and yaml/yaml-reference-parser refuse each; libfyaml reads the explicit-key shape and
-// go.yaml.in/yaml/v3 the block scalar header.
+// A block node on the line after its indicator needs s-indent(n+1),
+// so a token at the key's column can only open the next entry.
+// The grammar and yaml/yaml-reference-parser reject each document of the first subtest.
+// libfyaml reads the explicit-key shape, and go.yaml.in/yaml/v3 the block scalar header.
 func TestAValueOnTheNextLineIsIndentedPastItsKey(t *testing.T) {
 	t.Run("a token at the key's column is refused", func(t *testing.T) {
 		for _, src := range []string{

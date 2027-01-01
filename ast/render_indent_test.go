@@ -14,10 +14,11 @@ import (
 	"github.com/go-openapi/go-yaml/parser"
 )
 
-// TestEveryIndentRendersADocumentThatParses renders every YAML Test Suite document and every fuzz seed at indents
-// other than 2, and parses each rendering. A mapping or a sequence written after "- " or "? " has its later lines
-// under its first one, at the marker's column + 2. Hung by the indent instead, 557 renderings at indent 3 and 538 at
-// indent 4 did not parse.
+// TestEveryIndentRendersADocumentThatParses renders every YAML Test Suite document
+// and every fuzz seed at indents other than 2, and parses each rendering.
+// A mapping or a sequence written after "- " or "? " has its later lines under its first one,
+// at the marker's column + 2.
+// Hung by the indent instead, they would not parse.
 func TestEveryIndentRendersADocumentThatParses(t *testing.T) {
 	t.Parallel()
 
@@ -57,10 +58,12 @@ func TestEveryIndentRendersADocumentThatParses(t *testing.T) {
 	}
 }
 
-// TestABlankLineAboveASequenceEntryKeepsItsHang renders, at indents 1, 3, 4 and 8, a sequence entry that opens on a
-// blank line. The blank line goes above the "- ", and the entry's later lines hang by the marker's width, as in an
-// entry with no blank line. They hung by the indent, so at indent 4 "- ? a" over "    : 1" put the ':' two columns
-// past the '?', and the rendering did not parse.
+// TestABlankLineAboveASequenceEntryKeepsItsHang renders a sequence entry that opens on a blank line,
+// at indents 1, 3, 4 and 8.
+// The blank line goes above the "- ".
+// The entry's later lines hang by the marker's width, as in an entry with no blank line.
+// Hung by the indent, "- ? a" over "    : 1" would put the ':' two columns past the '?' at indent 4,
+// which does not parse.
 func TestABlankLineAboveASequenceEntryKeepsItsHang(t *testing.T) {
 	t.Parallel()
 
@@ -80,8 +83,9 @@ func TestABlankLineAboveASequenceEntryKeepsItsHang(t *testing.T) {
 }
 
 // TestAPlainKeyEndingInAColonUnderAQuestionMarkReadsBack renders a "?" key holding a plain scalar that ends in ':'.
-// In a flow collection the ':' after the key follows a space, which ends the plain scalar at its own ':':
-// "{? a:: 1}" rendered "{? a: : 1}" and did not parse. The key is written single-quoted, which holds the same string.
+// In a flow collection the ':' after the key follows a space,
+// which ends the plain scalar at its own ':', so "{? a: : 1}" does not parse.
+// The renderer writes the key single-quoted, which holds the same string.
 func TestAPlainKeyEndingInAColonUnderAQuestionMarkReadsBack(t *testing.T) {
 	t.Parallel()
 

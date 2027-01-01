@@ -16,9 +16,9 @@ import (
 
 // TestTextReadsBackAsTheStringItHolds checks the quoting Text does for a caller.
 //
-// A node stands on the token it was built with and a renderer writes that token's text, so a string built
-// from "8080" rendered 8080 and read back as an integer, and one built from "a: b" rendered a line no reader
-// accepts.
+// A renderer writes the text of a node's token.
+// Without the quotes, a string built from "8080" would read back as an integer,
+// and one built from "a: b" would render a line that no reader accepts.
 func TestTextReadsBackAsTheStringItHolds(t *testing.T) {
 	t.Parallel()
 

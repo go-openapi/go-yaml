@@ -61,7 +61,7 @@ func countSpecs(m map[string]spec.Swagger) (specs, paths, definitions int) {
 func TestReadingAnOpenAPISpecification(t *testing.T) {
 	src := azureSrc(t)
 
-	// The route go-openapi takes today, and the yardstick for the rest.
+	// The route go-openapi takes, and the yardstick for the rest.
 	jsonBytes, err := yaml.ToJSON(src)
 	require.NoError(t, err)
 	var viaJSON map[string]spec.Swagger

@@ -69,9 +69,8 @@ func TestWronglyAcceptedDocumentsAreStillWronglyAccepted(t *testing.T) {
 // arrives reduced, with the mutation that produced it and what the library made
 // of it -- and, if it looks like one already in [lax], which.
 //
-// Before adding anything it turns up: check the recognizer, not just the
-// finding. Everything here rests on the grammar's refusal being right, and the
-// recognizer has been wrong in that direction before.
+// Before adding anything it turns up, check the recognizer as well as the finding.
+// Everything here depends on the grammar's refusal being right.
 func TestEveryDocumentTheGrammarRefusesIsRefused(t *testing.T) {
 	if !*runLaxity {
 		t.Skip("known to fail: pass -yamlgen.laxity to hunt for documents the library reads that YAML 1.2 refuses")

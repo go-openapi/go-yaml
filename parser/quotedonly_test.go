@@ -45,8 +45,8 @@ func TestAQuotedScalarMayHoldAnyNonC0Character(t *testing.T) {
 	})
 
 	t.Run("parsed under a tag the decoder then refuses", func(t *testing.T) {
-		// The case the consensus runner found, which libfyaml and the Perl reference parser read. The parse reads it,
-		// and decoding it fails later, at the timestamp.
+		// libfyaml and the Perl reference parser read this document.
+		// The parse reads it, and the decoder rejects it at the timestamp.
 		_, err := parser.ParseBytes([]byte("{k: !!timestamp \"1906-02-07T00:00:\x7f0Z\"} # c1\n"))
 		require.NoError(t, err)
 	})
@@ -64,8 +64,8 @@ func TestAQuotedScalarMayHoldAnyNonC0Character(t *testing.T) {
 			"k: \"x\x7f\" # c\x7f\n",
 			"--- a\n--- b\u0080\n",
 			"%TAG !e\x7f! tag:e,2000:\n--- !e\x7f!x \"v\"\n",
-			// A root block scalar holding one, ended by a less indented line: the dropped content left the header as the
-			// last token, and the block was refused as having no content.
+			// A root block scalar holding one, ended by a less indented line:
+			// the error names the character, and not a block scalar with no content.
 			">\n \x7f\n0\n",
 			"|\n a\x7fb\n0\n",
 			// C0 stays refused, quoted or not.

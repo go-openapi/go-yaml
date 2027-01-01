@@ -5,7 +5,7 @@
 //
 // The parser keeps its tokens in a [TokenArena].
 // Without reuse, every token scanned would stay in memory until the parse ends,
-// which was 34% of the memory a parse of azure_swagger retained.
+// which is 34% of the memory a parse of azure_swagger retains.
 //
 // # The tape
 //

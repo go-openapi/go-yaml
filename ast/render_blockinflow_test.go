@@ -34,8 +34,7 @@ func valueJSON(t *testing.T, src string) string {
 	return string(out[len(`{"v":`) : len(out)-1])
 }
 
-// A block node put into a flow collection by an edit is written so that it parses back to the same value: the
-// renderer used to write its block text with the line breaks replaced by spaces.
+// A block node put into a flow collection by an edit is written so that it parses back to the same value.
 func TestABlockNodeInAFlowCollectionKeepsItsValue(t *testing.T) {
 	blocks := []struct{ name, src string }{
 		{"one-entry mapping", "  a: 1\n"},

@@ -16,8 +16,8 @@ import (
 // TestAnEntrysPropertiesTakeANodeIndentedPastItsDash checks that properties ending a sequence entry's line take no
 // node from the column of the '-'.
 //
-// As for a key, the node is a block node and needs s-indent(n+1). "- &a" over "1" was refused and "- !!int" over "1"
-// read as [1]. The grammar, yaml/yaml-reference-parser and go.yaml.in/yaml/v3 refuse it; libfyaml reads it.
+// As for a key, the node is a block node and needs s-indent(n+1).
+// The grammar, yaml/yaml-reference-parser and go.yaml.in/yaml/v3 reject "- !!int" over "1", and libfyaml reads it.
 func TestAnEntrysPropertiesTakeANodeIndentedPastItsDash(t *testing.T) {
 	t.Run("a node at the column of the '-' is refused", func(t *testing.T) {
 		for _, src := range []string{"- !!int\n1\n", "- &1 !!int\n1\n", "- !!str # c\nx\n", "a:\n  - !!int\n  1\n"} {
@@ -45,9 +45,9 @@ func TestAnEntrysPropertiesTakeANodeIndentedPastItsDash(t *testing.T) {
 // TestFixedATagBelowAnEmptyEntryOpensTheNextNode reads a tag or an anchor on the line after an empty entry, at or
 // before the column of the '-', as the start of the node after the entry.
 //
-// "a:" over " -" over "!!str b: 1" is {a: [null], b: 1} with the key b tagged !!str, as the reference parser reads it. The parser refused it
-// with "tag is not indented past its '-'": the tag stands outside the entry, which ends there, and the mapping
-// around the entry reads it as its next key. The collection around the entry refuses what does not fit there:
+// "a:" over " -" over "!!str b: 1" is {a: [null], b: 1} with the key b tagged !!str, as the reference parser reads it.
+// The entry ends before the tag, and the enclosing mapping reads the tag as the start of its next key.
+// The enclosing collection rejects what does not fit there:
 // a tag past the root sequence is a second root node, and an anchor alone on its line is no key of the mapping.
 func TestFixedATagBelowAnEmptyEntryOpensTheNextNode(t *testing.T) {
 	for _, tc := range []struct {

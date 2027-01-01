@@ -30,13 +30,11 @@ import (
 // toolchains -- ours from yaml-spec-1.2.json, the Perl one from yaml-grammar --
 // and neither of which builds a value.
 //
-// That last part is the point. libfyaml and go.yaml.in/yaml/v3 both construct
-// as they read, so a refusal from either may be the loader declining to hold
-// something rather than the parser refusing the document. An entry here was
-// written on 2026-09-13 saying both refused "{a: !!bool &x}", which they do --
-// because no boolean can be built from an empty node. Asked with "!!str" they
-// read it, and the document had been valid all along. A Strictness is a claim
-// about syntax, so it is asserted against the sources that answer about syntax.
+// libfyaml and go.yaml.in/yaml/v3 both construct as they read,
+// so either may reject a document because of its value and not its syntax.
+// Both reject "{a: !!bool &x}", because no boolean can be built from an empty node, and both read it with "!!str":
+// the document is valid.
+// A Strictness is a claim about syntax, so the test asserts it against the parsers that build no value.
 func TestValidDocumentsTheLibraryRefusesAreStillRefused(t *testing.T) {
 	var open int
 
@@ -48,9 +46,9 @@ func TestValidDocumentsTheLibraryRefusesAreStillRefused(t *testing.T) {
 
 			requireTheReferenceParserAgrees(t, s.Src, true, s.Rule)
 
-			// The parser and not the decoder: an entry is a claim about syntax, and the decoder refuses what a Go
-			// value cannot hold. A collection key decodes into no Go map, so judged by Unmarshal into an any the
-			// two entries of 2026-09 stayed "refused" long after the parser read them.
+			// The parser and not the decoder:
+			// an entry is a claim about syntax, and the decoder rejects what a Go value cannot hold.
+			// A collection key parses, and Unmarshal into an any rejects it, because it decodes into no Go map.
 			file, err := parser.ParseBytes([]byte(s.Src))
 			if err == nil {
 				t.Logf("NOW READ -- %q as %q -- drop it from Strict", s.Src, strings.TrimSpace(file.String()))

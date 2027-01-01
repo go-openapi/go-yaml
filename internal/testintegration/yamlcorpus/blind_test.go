@@ -63,12 +63,11 @@ type Report struct {
 // TestBlindReplay is the blind test's instrument, and is deliberately not an
 // assertion.
 //
-// It replays a corpus against whatever library the module resolves to and
-// writes down what it found. Run against this library it reports the defects
-// that are still open; run in a worktree of an older commit, where the module's
-// replace directive points at that older library, it reports what the corpus
-// would have said had it existed then. The difference between the two reports
-// is the measurement.
+// It replays a corpus against whatever library the module resolves to and writes down what it found.
+// Run against this library, it reports the open defects.
+// Run in a worktree of an older commit,
+// where the module's replace directive points at that older library, it reports what the corpus finds there.
+// The difference between the two reports is the measurement.
 //
 //	go test -run TestBlindReplay ./yamlcorpus/ -args -yamlcorpus.blind=/tmp/new.json
 //
@@ -80,28 +79,13 @@ type Report struct {
 // so a syntax refusal and a resolution refusal look the same to it. A corpus
 // that recorded the grammar's verdict is talking about syntax.
 //
-// # What it measured, against the parser as it was before this branch
+// # What a replay cannot find
 //
-// Replayed against the library at the commit the branch's fixes are parented
-// at, and diffed against the same replay here. Written down rather than
-// asserted, for the reason [TestMeasureK] gives: an assertion would fix the
-// answer to whatever this library happens to do today.
+// A verdict and a value do not show three kinds of defect:
 //
-//	tier    cases    documents the parser got wrong   distinct complaints
-//	smoke   10,102   777 then, 136 now                24 then, 21 now
-//	full    78,044   5,531 then, 464 now              48 then, 42 now
-//
-// Sixteen of the thirty-six fixes are rediscovered, each attributed to the
-// commit that flipped the document, by replaying the differing documents
-// against every commit in between. What the corpus cannot reach divides in
-// two, and the interesting half is small: nine are documents the generator
-// cannot write -- a byte order mark, an explicit key, a flow collection as a
-// key, a tag, a directive -- and every one of them the grammar labels
-// correctly, so they are a generator's gap and not an oracle's. The other
-// eleven are outside what a verdict and a value can see at all: eight are
-// about the text a document is written back as, one is a stream whose later
-// documents are dropped where only the first one's value is compared, and two
-// are API surfaces a corpus never calls.
+//   - the text a document is written back as;
+//   - a later document of a stream that is dropped, because only the first document's value is compared;
+//   - a fault in a part of the API that the corpus never calls.
 func TestBlindReplay(t *testing.T) {
 	if *blindReport == "" {
 		t.Skip("pass -yamlcorpus.blind=<path> to replay")

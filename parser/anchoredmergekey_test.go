@@ -14,8 +14,8 @@ import (
 )
 
 // TestAnAnchoredMergeKeyParses reads "<<" under an anchor, in a block mapping, in a flow mapping and at the root.
-// Under 1.1 the anchored key is the merge key; under 1.2 it is the ordinary key "<<". The parse rejected every one,
-// where "&a k: 1" parses, because the anchor joined a scalar and not the merge key's own token type.
+// Under 1.1 the anchored key is the merge key; under 1.2 it is the ordinary key "<<".
+// The scanner gives "<<" a token type of its own, and the anchor must join that type as it joins a scalar.
 func TestAnAnchoredMergeKeyParses(t *testing.T) {
 	for src, merges := range map[string]bool{
 		"%YAML 1.1\n---\nx: &x {k: 1}\nc:\n  &a <<: *x\n  own: 2\n": true,

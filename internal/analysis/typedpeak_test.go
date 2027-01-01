@@ -83,11 +83,12 @@ type (
 	}
 )
 
-// typedPeakRatioCap caps the typed walk's peak live heap as a multiple of the value it builds. The walk holds the
-// destination and little else, so its peak stays near the size of the result: 1.3x on citm_catalog on 2026-12-03,
-// plain or with an anchor held across the document, where go.yaml.in/yaml/v3 peaks at 21x,
-// github.com/goccy/go-yaml at 66x and the tree path, a fallback, at 37x. The capped rows read the median
-// of peakLiveRuns runs, which one run that counted garbage as live does not move.
+// typedPeakRatioCap caps the typed walk's peak live heap as a multiple of the value it builds.
+// The walk holds the destination and little else, so its peak stays near the size of the result:
+// 1.3x on citm_catalog, plain or with an anchor held across the document.
+// On the same document go.yaml.in/yaml/v3 peaks at 21x, github.com/goccy/go-yaml at 66x,
+// and the tree path, a fallback, at 37x.
+// The capped rows read the median of peakLiveRuns runs, which one run that counted garbage as live does not move.
 const typedPeakRatioCap = 2.0
 
 // TestTypedDecodePeakStaysNearTheResult decodes citm_catalog into its Go types and reports the peak live heap of each

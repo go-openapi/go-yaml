@@ -98,16 +98,15 @@ var keyIdentityCases = []string{
 		"1_000: e\n190:20:30: f\nyes: g\nOff: h\n1.0e+400: i\n",
 }
 
-// TestAKeyNodeAndItsValueHaveOneIdentity holds the two sides of a key's
-// identity together. A float key is the exception: it is named by every digit
-// it wrote, and its float64 is that name rounded. A reader keyed by value
-// refuses two names that round to one float64 (codecutils.FloatNames).
+// TestAKeyNodeAndItsValueHaveOneIdentity checks that a key's node and the value it decodes to have one identity,
+// for every scalar key of the corpus.
 //
-// The parser compares a key by [ast.ComparedKeyName], read off the node. A
-// merge, a MapSlice and the encoder compare a Go value by codecutils.KeyIDOf. Every key
-// defect of this kind sat between two such rules, so for every scalar key the
-// corpus writes, the value the key decodes to must have the identity the key's
-// node has.
+// The parser compares a key by [ast.ComparedKeyName], read from the node.
+// A merge, a MapSlice and the encoder compare a Go value by codecutils.KeyIDOf.
+// If the two disagree, a repeated key is missed or two different keys become one.
+//
+// A float key is the exception: it is named by every digit it wrote, and its float64 is that name rounded.
+// A reader keyed by value rejects two names that round to one float64 (codecutils.FloatNames).
 func TestAKeyNodeAndItsValueHaveOneIdentity(t *testing.T) {
 	srcs := corpusSources()
 	for i, text := range keyIdentityCases {
@@ -145,8 +144,7 @@ func TestAKeyNodeAndItsValueHaveOneIdentity(t *testing.T) {
 		}
 	}
 
-	// 11,191 on 2026-09-11. A floor near it fails when the loop stops reaching
-	// the corpus, which a floor of a few keys would not notice.
+	// A floor of a few keys would not fail when the loop misses the corpus.
 	t.Logf("%d keys compared", compared)
 	assert.GreaterOrEqualf(t, compared, 10000, "the loop has stopped reaching the corpus")
 }

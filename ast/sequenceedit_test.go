@@ -106,9 +106,8 @@ func TestSequenceInsertKeepsCommentsOnTheirValues(t *testing.T) {
 	assert.Equal(t, "s:\n  - first\n  - a\n  # about b\n  - b\n  # about c\n  - c\n", out.String())
 }
 
-// TestSequenceReplaceRefusesAnIndexOutsideTheSequence is the guard for defect
-// 144: Replace bounded only the high side, so a negative index reached
-// n.Values[idx] and panicked.
+// TestSequenceReplaceRefusesAnIndexOutsideTheSequence checks that Replace returns an error
+// for an index below zero or past the end, and leaves the sequence unchanged.
 func TestSequenceReplaceRefusesAnIndexOutsideTheSequence(t *testing.T) {
 	t.Parallel()
 
@@ -150,8 +149,7 @@ func TestSequenceRemoveTakesTheValueAndWhatWasWrittenForIt(t *testing.T) {
 
 // TestSequenceRemoveTakesTheFirstEntrysComment removes the first entry of a block sequence with a comment above it.
 //
-// The parse gave that comment to the sequence, where Remove(0) left it standing above the next entry. It now goes to
-// the first entry, as the comment above a mapping goes to its first entry, and the entry takes it along.
+// The parser gives that comment to the first entry, as it does for a mapping, so Remove(0) takes it with the entry.
 func TestSequenceRemoveTakesTheFirstEntrysComment(t *testing.T) {
 	t.Parallel()
 

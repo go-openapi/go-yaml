@@ -15,12 +15,11 @@ import (
 	"github.com/go-openapi/testify/v2/require"
 )
 
-// TestWithParserOptionsReachesTheParser holds the option to doing something a
-// decode option cannot ask for on its own.
+// TestWithParserOptionsReachesTheParser checks
+// that a parser option passed through WithParserOptions applies to a decode.
 //
-// The version is the case it was added for: parser.WithYAMLVersion selects the
-// schema a plain scalar resolves by, and until this option existed a "%YAML"
-// directive in the document was the only route into 1.1 through the decoder.
+// parser.WithYAMLVersion selects the schema that resolves a plain scalar.
+// Without the option, only a "%YAML" directive in the document can select 1.1.
 func TestWithParserOptionsReachesTheParser(t *testing.T) {
 	t.Run("the version selects the schema", func(t *testing.T) {
 		for tc := range withParserOptionsVersionCases() {
@@ -34,9 +33,8 @@ func TestWithParserOptionsReachesTheParser(t *testing.T) {
 	})
 
 	t.Run("both decode paths honor it", func(t *testing.T) {
-		// Decoding into an `any` walks the source and a map gathers a tree, and
-		// the two take their parser options from the same place. A struct is the
-		// third path, held below.
+		// Both destinations must take the parser options.
+		// The next subtest covers a struct.
 		var walked any
 		require.NoError(t, codec.Unmarshal([]byte("a: yes\n"), &walked,
 			codec.WithParserOptions(parser.WithYAMLVersion(parser.YAML11))))
@@ -49,10 +47,8 @@ func TestWithParserOptionsReachesTheParser(t *testing.T) {
 	})
 
 	t.Run("a struct decode honors it", func(t *testing.T) {
-		// A struct is read by a third path, which walks the source into the Go
-		// type. It built its parser without these options, so "010" read as ten
-		// under 1.1, "<<" stayed a key under WithMergeKeys, and an alias to an
-		// anchor passed with WithAnchors failed to parse.
+		// A struct decode walks the source into the Go type, and its parser must take the same options:
+		// WithYAMLVersion, WithMergeKeys and WithAnchors.
 		for tc := range withParserOptionsStructCases() {
 			t.Run(tc.name, func(t *testing.T) {
 				var got withParserOptionsTarget
@@ -146,8 +142,8 @@ func withParserOptionsStructCases() iter.Seq[withParserOptionsStructCase] {
 // TestADeclaredAnchorReachesTheWalk holds an alias to an anchor passed with parser.WithAnchors to the value the
 // anchor names, when the document is read by walking.
 //
-// The walk hands over only the stream's own nodes, and the walk into an `any` looked the alias up among the
-// anchors it had built. It refused an alias the parser, ToJSON and the tree decode all accept.
+// The walk passes the nodes of the stream only, so it has to look up a declared anchor among those WithAnchors passed.
+// The parser, ToJSON and the tree decoder accept such an alias too.
 func TestADeclaredAnchorReachesTheWalk(t *testing.T) {
 	declared, err := parser.ParseBytes([]byte("base: &x {k: v}\nname: &n given\n"))
 	require.NoError(t, err)

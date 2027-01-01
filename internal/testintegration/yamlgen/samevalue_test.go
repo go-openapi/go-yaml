@@ -169,8 +169,8 @@ func sameValue(want, got any) bool {
 
 		return true
 	case codec.MapSliceSeq:
-		// An "!!omap" holds its values out of reach of the cases above, so
-		// without this a *big.Float inside one was compared Accuracy and all.
+		// An "!!omap" holds its values out of reach of the cases above,
+		// so without this case a *big.Float inside one would be compared Accuracy and all.
 		g, ok := got.(codec.MapSliceSeq)
 
 		return ok && sameItems(codec.MapSlice(w), codec.MapSlice(g))

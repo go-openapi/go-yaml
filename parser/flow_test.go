@@ -260,15 +260,14 @@ func TestParseEmptyNodeInAFlowCollection(t *testing.T) {
 	}
 }
 
-// TestAnUnclosedFlowNamesTheReasonItEnded checks that a flow collection the
-// scanner refused is reported by the scanner's complaint, not by the missing
-// closer the descent runs into afterwards.
+// TestAnUnclosedFlowNamesTheReasonItEnded checks the error for a flow collection that the scanner rejects:
+// it is the scanner's error, and not the missing closer that the parser finds after it.
 //
-// The key window hands a flow collection on as it reads one that cannot stand
-// as a mapping key, so the descent now reaches the end of the tokens before the
-// scanner has refused the badly indented line. Both complaints are true; the
-// scanner's names the line at fault, which is where libfyaml points too, and
-// the descent's names only the "[" it started from.
+// The key window releases the tokens of a flow collection that cannot be a mapping key as it reads them,
+// so the parser reaches the end of the tokens before the scanner rejects the badly indented line.
+// Both errors are true.
+// The scanner's names the line at fault, as libfyaml does,
+// and the parser's names only the "[" that opens the collection.
 func TestAnUnclosedFlowNamesTheReasonItEnded(t *testing.T) {
 	for name, test := range map[string]struct{ source, want string }{
 		"sequence continued at the parent's indent": {
@@ -303,10 +302,10 @@ func TestAnUnclosedFlowNamesTheReasonItEnded(t *testing.T) {
 // TestFixedAFlowMappingCutAfterACommaNamesTheReason checks that a flow mapping whose tokens end after a ',' is
 // reported as a flow sequence is: by the scanner's complaint where the scanner stopped, and as unclosed otherwise.
 //
-// parseFlowMap read on past the ',' and took the missing token for a key with nothing after it, so it reported "a flow
-// mapping entry must be followed by ':', ',' or '}'" at the ','. A '}' at column 0 under a block key stops the scanner
-// on the last line, and the reader keeps back the key and ':' the grouping still held, so the ',' is the last token
-// the descent sees.
+// A '}' at column 0 under a block key stops the scanner on the last line.
+// The reader keeps back the key and the ':' that the grouping still holds,
+// so the ',' is the last token the parser reads.
+// The missing token after it is not a key with nothing after it.
 func TestFixedAFlowMappingCutAfterACommaNamesTheReason(t *testing.T) {
 	const notIndented = "a flow collection continues on a line that is not indented past the one it started on"
 
@@ -394,14 +393,13 @@ func TestANonScalarKeyIsBoundedUnlessAnnounced(t *testing.T) {
 	}
 }
 
-// TestAReleasedKeyNamesTheRuleThatTookIt checks that a ':' reaching back for a
-// key the window has let go is refused by the rule that let it go.
+// TestAReleasedKeyNamesTheRuleThatTookIt checks the error for a ':' whose key the window has already released:
+// it names the rule that released the key.
 //
-// The window hands a flow collection on as soon as it cannot be an implicit
-// key, so its tokens are gone by the time a ':' claims them. Reporting only
-// that the key cannot be found names the symptom: "[a," over " b]: v" is
-// refused because an implicit key holds one line, and a collection past 1024
-// characters because that is the lookahead 7.4.2 allows.
+// The window releases a flow collection as soon as it cannot be an implicit key,
+// so its tokens are gone when the ':' comes.
+// The parser rejects "[a," over " b]: v" because an implicit key holds one line,
+// and a collection past 1024 characters because 7.4.2 allows no more lookahead.
 func TestAReleasedKeyNamesTheRuleThatTookIt(t *testing.T) {
 	for name, test := range map[string]struct{ source, want string }{
 		"across lines at the document level": {
@@ -416,7 +414,7 @@ func TestAReleasedKeyNamesTheRuleThatTookIt(t *testing.T) {
 			source: longFlowSeq(1200) + ": v\n",
 			want:   `a non-scalar key written without "?" is limited to 1024 characters`,
 		},
-		// Nothing was let go: the ']' before the ':' closes no '['. It read "found an invalid key for this map".
+		// The window released nothing here: the ']' before the ':' closes no '['.
 		"a closer with nothing open": {
 			source: "]: 1\n",
 			want:   "[1:1] found ']' with no '[' to close",
@@ -557,9 +555,9 @@ func TestAPropertyInAFlowCollectionBelongsToTheNextNode(t *testing.T) {
 	}
 }
 
-// TestAPairKeyInAFlowSequenceStartsAtItsProperties holds the one-line rule of a pair inside a flow sequence against a
-// key that carries a property. The rule measured the key from its scalar and skipped a key whose first token was an
-// anchor or a tag, so "[&a x" over ": v]" was read as the pair. The reference parser refuses every document below.
+// TestAPairKeyInAFlowSequenceStartsAtItsProperties checks that a pair inside a flow sequence keeps its key on one line,
+// counted from the key's properties and not from its scalar.
+// The reference parser rejects every document below.
 func TestAPairKeyInAFlowSequenceStartsAtItsProperties(t *testing.T) {
 	for name, source := range map[string]string{
 		"an anchored key over its ':'":     "[&a x\n: v]\n",

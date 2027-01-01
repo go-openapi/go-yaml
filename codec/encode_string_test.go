@@ -18,9 +18,8 @@ import (
 )
 
 // TestMarshalEscapesWhatAStreamCannotHoldRaw marshals strings holding each kind of character c-printable leaves out,
-// and the two a quoted scalar alone can carry, as a value and as a key, with and without UseSingleQuote. Each one is
-// double-quoted with an escape, and reads back as it was. Written raw, or single-quoted where there are no escapes,
-// it did not.
+// and the two that only a quoted scalar can hold, as a value and as a key, with and without UseSingleQuote.
+// Each string is double-quoted with an escape, because a single-quoted scalar has no escapes, and reads back as it was.
 func TestMarshalEscapesWhatAStreamCannotHoldRaw(t *testing.T) {
 	for tc := range marshalEscapesWhatAStreamCannotHoldRawCases() {
 		name, s := tc.name, tc.value
@@ -75,13 +74,12 @@ func TestMarshalQuotesAStringThatStartsOrEndsWithATab(t *testing.T) {
 	}
 }
 
-// TestMarshalQuotesAStringThatStartsWithAnIndicator marshals strings that open with "-" or "?" followed by
-// whitespace or nothing, and one where ":" is followed by a tab. Written plain, each read back as a sequence or a
-// mapping: "-\tx" as a sequence holding "x", "? x" as a mapping keyed by "x", "a:\tb" as {a: b}. Each is quoted, as
-// an entry of a sequence and as a key, and reads back as it was.
+// TestMarshalQuotesAStringThatStartsWithAnIndicator marshals strings that open with "-"
+// or "?" followed by whitespace or nothing, and one where ":" is followed by a tab.
 //
-// The JSON corpus of github.com/go-openapi/conformance-suites found the first through codec.FromJSON, which writes
-// a string as Marshal does.
+// Written plain, each would read back as a collection:
+// "-\tx" as a sequence holding "x", "? x" as a mapping keyed by "x", "a:\tb" as {a: b}.
+// Each is quoted, as an entry of a sequence and as a key, and reads back as it was.
 func TestMarshalQuotesAStringThatStartsWithAnIndicator(t *testing.T) {
 	for _, s := range []string{"-\tx", "-\t\t_", "?", "? x", "?\tx", "a:\tb", "- x", "-"} {
 		out, err := codec.Marshal([]any{s, map[string]string{s: "key"}})
@@ -95,10 +93,9 @@ func TestMarshalQuotesAStringThatStartsWithAnIndicator(t *testing.T) {
 	}
 }
 
-// TestMarshalWritesAKeyHoldingALineBreak marshals map keys holding line breaks. An implicit key cannot span lines, so
-// the key is double-quoted; written as a "|" block, it did not parse.
 // TestMarshalAStringSpelledAsATimestampReadsBackAsAString marshals strings that look like timestamps,
-// and reads each back under YAML 1.1 into an any. A 1.1 reader resolves a plain timestamp to a time.Time,
+// and reads each back under YAML 1.1 into an any.
+// A 1.1 reader resolves a plain timestamp to a time.Time,
 // so the encoder quotes each string the yaml.org expression accepts, and leaves the rest plain.
 func TestMarshalAStringSpelledAsATimestampReadsBackAsAString(t *testing.T) {
 	for _, s := range []string{
@@ -120,6 +117,8 @@ func TestMarshalAStringSpelledAsATimestampReadsBackAsAString(t *testing.T) {
 	}
 }
 
+// TestMarshalWritesAKeyHoldingALineBreak marshals map keys holding line breaks.
+// An implicit key cannot span lines, so the key is double-quoted.
 func TestMarshalWritesAKeyHoldingALineBreak(t *testing.T) {
 	for _, k := range []string{"a\nb", "a\n", "\n"} {
 		out, err := codec.Marshal(map[string]any{k: 1, "nested": map[string]int{k: 2}, "seq": []map[string]int{{k: 3}}})
@@ -292,10 +291,9 @@ func encodeMultiLineCases() iter.Seq[encodeCase] {
 			map[string]map[string]string{"hello": {"hello": "hello\nworld\n"}},
 			nil,
 		},
-		// A carriage return has no block scalar spelling: YAML normalizes
-		// "\r\n" and a lone "\r" to "\n" on read, so the block these used to
-		// be written as read back without the CRs. See
-		// TestMarshalStringHoldingCarriageReturn.
+		// A carriage return needs a double-quoted scalar.
+		// YAML normalizes "\r\n" and a lone "\r" to "\n" on read, so a block scalar would lose it.
+		// See TestMarshalStringHoldingCarriageReturn.
 		{
 			"multi-line/carriage-return-double-quoted",
 			"hello: \"hello\\rworld\\r\"\n",
@@ -382,14 +380,11 @@ func encodeWithNestedYAMLCases() iter.Seq[encodeWithNestedYAMLCase] {
 	})
 }
 
-// TestIssue356 covers a block scalar inside a sequence, whose content used to
-// come back mangled.
+// TestIssue356 checks that a block scalar inside a sequence keeps its content through a render.
 //
-// The sequence indentation of the source is not part of what is checked:
-// rendering lays a document out in the library's own layout rather than
-// replaying the columns it was read at. What must survive is the scalar --
-// every line of it, including the blank one, at the relative indentation that
-// makes it one value rather than a nested mapping.
+// The sequence may change its indentation, because the renderer uses its own layout.
+// The scalar must keep every line, the blank one included,
+// at the relative indentation that makes it one value and not a nested mapping.
 func TestIssue356(t *testing.T) {
 	for test := range issue356Cases() {
 		t.Run(test.name, func(t *testing.T) {
@@ -398,7 +393,7 @@ func TestIssue356(t *testing.T) {
 			got := f.String()
 			require.Equal(t, test.want, got)
 
-			// And it settles: reading the result back gives the same text.
+			// Rendering the result again gives the same text.
 			again, err := parser.ParseBytes([]byte(got))
 			require.NoError(t, err)
 			require.Equalf(t, got, again.String(), "a second render changed the document")
@@ -547,10 +542,9 @@ line3`},
 // TestMarshalStringHoldingCarriageReturn checks that a string holding a
 // carriage return survives Marshal and Unmarshal.
 //
-// YAML normalizes a stream's line breaks on read: "\r\n" and a lone "\r" both
-// become "\n". So a carriage return has no plain, single-quoted or block
-// spelling -- only a double-quoted scalar, where "\r" is an escape, carries
-// one. Marshal wrote a literal block for these and dropped every CR.
+// YAML normalizes line breaks on read: "\r\n" and a lone "\r" both become "\n".
+// So only a double-quoted scalar, where "\r" is an escape, can hold a carriage return.
+// A literal block would lose it.
 func TestMarshalStringHoldingCarriageReturn(t *testing.T) {
 	for test := range marshalStringHoldingCarriageReturnCases() {
 		t.Run(test.name, func(t *testing.T) {
@@ -580,7 +574,7 @@ func marshalStringHoldingCarriageReturnCases() iter.Seq[marshalStringHoldingCarr
 		{name: "a CR and nothing else", in: "\r", want: "\"\\r\"\n"},
 		{name: "CR and LF mixed", in: "a\r\nb\nc", want: "\"a\\r\\nb\\nc\"\n"},
 
-		// A value holding only line feeds keeps the block scalar it always had.
+		// A value whose line breaks are all line feeds takes a block scalar.
 		{name: "LF throughout", in: "a\nb\n", want: "|\n  a\n  b\n"},
 	})
 }
@@ -617,10 +611,9 @@ func TestMarshalCarriageReturnInAMapping(t *testing.T) {
 // TestMarshalQuotesLeadingZeroDecimals checks that a string of decimal digits
 // written with a leading zero comes out quoted.
 //
-// This library resolves integers as YAML 1.1 does, where "0" followed by digits
-// is octal and "088253" is not octal at all, so it reads a string. A reader
-// following YAML 1.2's core schema resolves [-+]?[0-9]+ and reads the integer
-// 88253 from the same unquoted text. Quoting settles it for both.
+// The 1.2 core schema resolves [-+]?[0-9]+, so a plain "088253" reads back as the integer 88253.
+// Under YAML 1.1, "0" followed by octal digits is an octal integer.
+// Quotes keep the string under both.
 func TestMarshalQuotesLeadingZeroDecimals(t *testing.T) {
 	quoted := []string{"088253", "09", "0777", "00", "010", "-088", "+09"}
 	for _, in := range quoted {
@@ -685,18 +678,12 @@ func marshalStringHoldingAByteOrderMarkCases(mark string) iter.Seq[marshalString
 	})
 }
 
-// TestAStringSpellingAnInfinityIsQuoted holds a Go string that spells an
-// infinity or a NaN to coming back as the same string.
+// TestAStringSpellingAnInfinityIsQuoted checks that a Go string such as ".inf" or ".nan" reads back as the same string.
 //
-// token.reservedEncKeywordTypes decides what the encoder quotes, and its own
-// doc comment calls it a superset of reservedKeywordTypes -- the keywords the
-// scanner resolves. It was not one: init filled it with the nulls and the
-// booleans and left the infinities and the NaNs out, so the string ".inf" was
-// written as "a: .inf" and read back as the float +Inf. A string turned into a
-// number by being written down and read again.
+// Written plain, ".inf" would read back as the float +Inf.
+// token.reservedEncKeywordTypes lists the texts to quote, and must hold every keyword the scanner resolves.
 //
-// The float path is unaffected: IsNeedQuoted is asked about strings, so +Inf
-// still encodes as ".inf" with no quotes and still reads back as +Inf.
+// A float +Inf still encodes as ".inf" with no quotes, because only a string goes through IsNeedQuoted.
 func TestAStringSpellingAnInfinityIsQuoted(t *testing.T) {
 	t.Run("a string survives the round trip", func(t *testing.T) {
 		for _, spelling := range []string{
@@ -746,14 +733,13 @@ func aStringSpellingAnInfinityIsQuotedFloatCases() iter.Seq[aStringSpellingAnInf
 // TestAStringReadingAsADocumentMarkerRoundTrips checks that Marshal quotes a
 // string opening with "---" or "..." followed by a blank or by nothing.
 //
-// A document's own scalar and a key of its top mapping start their line, where
-// the same text written plain is a marker: "---" read back as null, "..." as an
-// empty stream, "---\tx" as "x", and "... x" did not parse. Each is written
-// alone, as a key and as a sequence entry, and read back as the value it was.
+// A document's own scalar and a key of its top mapping begin their line, where such a text written plain is a marker:
+// "---" would read back as null, "..." as an empty stream, "---\tx" as "x", and "... x" would not parse.
+// The test writes each string alone, as a key and as a sequence entry.
 func TestAStringReadingAsADocumentMarkerRoundTrips(t *testing.T) {
 	for _, s := range []string{
 		"---", "...", "--- x", "... x", "---\tx", "...\tx",
-		// Shapes outside the fault: a fourth character that is no blank.
+		// No marker: the fourth character is not a blank.
 		"----", "....", "...x", "---x",
 	} {
 		for tc := range aStringReadingAsADocumentMarkerRoundTripsCases(s) {
@@ -798,8 +784,9 @@ func aStringReadingAsADocumentMarkerRoundTripsCases(s string) iter.Seq[aStringRe
 // TestAMultiLineStringReadsBackAsWritten encodes strings holding line breaks, at the root, in a mapping and in a
 // sequence, with and without UseLiteralStyleIfMultiline, and requires the decode to read each one back.
 //
-// "\n" was written "|" over one empty line and read back as "", and "\n 0" was written "|-" over an empty line
-// and "   0", and read back as "\n0". FromJSON writes through the same encoder, so a JSON document lost both.
+// Strings made of line breaks, or that begin with one, are the hard cases.
+// "\n" written as "|" over one empty line would read back as "", and "\n 0" would lose the space.
+// FromJSON writes through the same encoder, so the test converts each string from JSON and back too.
 func TestAMultiLineStringReadsBackAsWritten(t *testing.T) {
 	values := []string{
 		"\n", "\n\n", "\n\n\n", "\n 0", "\n\n  x\ny", " a\nb", "a\n b", "\n0", "x\n", "a\n\n", "\t\nx", "\n\tx", "\n \n",

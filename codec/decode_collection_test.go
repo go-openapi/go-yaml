@@ -270,10 +270,8 @@ func TestDecoder_Canonical(t *testing.T) {
 	require.Nil(t, value)
 }
 
-// TestAMapFieldKeepsTheCallersEntries holds both decode paths to a map the
-// caller filled before the decode: its entries stay, and the document's are
-// written over them, as encoding/json and go.yaml.in/yaml/v3 do. The tree
-// decoder replaced the map.
+// TestAMapFieldKeepsTheCallersEntries checks that both decode paths keep the entries a caller put in a map
+// before the decode, and write the document's entries over them, as encoding/json and go.yaml.in/yaml/v3 do.
 func TestAMapFieldKeepsTheCallersEntries(t *testing.T) {
 	type doc struct {
 		Plain map[string]string `yaml:"plain"`
@@ -289,9 +287,9 @@ func TestAMapFieldKeepsTheCallersEntries(t *testing.T) {
 	}
 }
 
-// TestAnArrayGivenTooManyEntriesOverflows decodes a sequence longer than its array, at the root and as a field, on
-// both decode paths. The array holds its first entries, and the decode returns an error of kind ErrOverflow.
-// Indexing past the array's end panicked.
+// TestAnArrayGivenTooManyEntriesOverflows decodes a sequence longer than its array,
+// at the root and as a field, on both decode paths.
+// The array holds its first entries, and the decode returns an error of kind ErrOverflow.
 func TestAnArrayGivenTooManyEntriesOverflows(t *testing.T) {
 	for path := range walkAndTreePaths() {
 		t.Run(path.name, func(t *testing.T) {

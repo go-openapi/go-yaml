@@ -195,9 +195,9 @@ func TestAStreamDecodesIntoAGoTypePerDocument(t *testing.T) {
 				style, w.Text, walkErr, treeErr)
 		}
 		if treeErr != nil {
-			// Both refused. The tree refuses the whole stream on the first
-			// Decode and the walk on the document that breaks, so the values
-			// before that are not comparable.
+			// Both failed.
+			// The tree rejects the whole stream on the first Decode, and the walk rejects the document that breaks.
+			// So the values in front of that document are not comparable.
 			return
 		}
 		compared++

@@ -51,11 +51,11 @@ func TestRendererRoundTrip(t *testing.T) {
 	assert.Zerof(t, unreadable+drifting, "%d documents do not survive a round trip through ast.Renderer", unreadable+drifting)
 }
 
-// TestRendererReachesAFixedPoint pins the property the redesign exists for.
+// TestRendererReachesAFixedPoint checks that a second render changes nothing.
 //
-// Rendering is idempotent by construction: laying a tree out by its depth
-// cannot depend on where the text ended up last time, so a second render has
-// nothing left to change. These are the shapes that grew without bound before.
+// The renderer lays a tree out by its depth, and not by the columns of the source,
+// so a second render has nothing left to change.
+// Laid out by column, these shapes would grow on every render.
 func TestRendererReachesAFixedPoint(t *testing.T) {
 	sources := map[string]string{
 		"tagged mapping in a sequence":    "- !!map\n  a: 1\n",
@@ -83,8 +83,7 @@ func TestRendererReachesAFixedPoint(t *testing.T) {
 	}
 }
 
-// TestRendererIndentWidth covers the option that falls out of laying documents
-// out by depth, which upstream #614 asks for.
+// TestRendererIndentWidth covers ast.WithIndent, which sets the number of spaces for each level of depth.
 func TestRendererIndentWidth(t *testing.T) {
 	file, err := parser.ParseBytes([]byte("a:\n  b:\n    c: 1\n"))
 	require.NoError(t, err)
@@ -94,10 +93,9 @@ func TestRendererIndentWidth(t *testing.T) {
 	assert.Equal(t, "a:\n b:\n  c: 1\n", ast.NewRenderer(ast.WithIndent(1)).File(file))
 }
 
-// TestRendererSequenceIndentation pins the layout choice a block sequence under
-// a mapping key gets. Both are legal YAML; not indenting is what this library
-// has always emitted, and yaml.IndentSequence is the option that asks for the
-// other one.
+// TestRendererSequenceIndentation pins the layout choice a block sequence under a mapping key gets.
+// Both are legal YAML.
+// The renderer does not indent by default, and yaml.IndentSequence selects the other layout.
 func TestRendererSequenceIndentation(t *testing.T) {
 	file, err := parser.ParseBytes([]byte("tags:\n- a\n- b\n"))
 	require.NoError(t, err)
@@ -161,9 +159,8 @@ func TestRendererKeepsAuthoredBlankLines(t *testing.T) {
 		})
 	}
 
-	// And only where the author left one. A scalar written across two lines
-	// occupies them; the second is not a gap, and reading it as one put a stray
-	// blank line after every such entry.
+	// And only where the author left one.
+	// A scalar written across two lines occupies them, so the second is not a gap.
 	t.Run("not for a value spanning lines", func(t *testing.T) {
 		file, err := parser.ParseBytes([]byte("a: 'x\n  y'\nb: 2\n"), parser.WithComments())
 		require.NoError(t, err)
@@ -187,10 +184,9 @@ func TestRendererKeepsAuthoredBlankLines(t *testing.T) {
 // TestRendererFlowCollectionsWithComments covers the one thing that stops a
 // flow collection being written on a single line.
 //
-// A comment cannot go on that line: everything after it is commented out,
-// including the bracket that closes the collection, which is how "{a: 1, b: 2}"
-// with a note on it used to come back as text that no longer parses. Several
-// lines is the only layout that holds both, and it is still a flow collection.
+// A comment cannot go on that line:
+// it would comment out everything after it, including the bracket that closes the collection.
+// So the renderer writes "{a: 1, b: 2}" over several lines when it holds a comment, and it is still a flow collection.
 func TestRendererFlowCollectionsWithComments(t *testing.T) {
 	tests := map[string]struct {
 		source string
@@ -208,10 +204,10 @@ func TestRendererFlowCollectionsWithComments(t *testing.T) {
 			source: "[a, b\n# note\n]\n",
 			want:   "[\n  a,\n  b\n  # note\n]\n",
 		},
-		// Under a key the whole collection moves below it. Left on the key's
-		// line, the lines under it carry no indentation of their own and the
-		// closing bracket lands in column one, outside the mapping it belongs
-		// to -- a document that no longer reads back.
+		// Under a key the whole collection moves below it.
+		// Left on the key's line, the lines under it would carry no indentation of their own,
+		// and the closing bracket would land in column one, outside the mapping it belongs to.
+		// The document would not parse.
 		"comment in a flow mapping under a key": {
 			source: "foo: {a: 1,\n  # note\n  b: 2}\n",
 			want:   "foo:\n  {\n    a: 1,\n    # note\n    b: 2\n  }\n",
@@ -221,8 +217,7 @@ func TestRendererFlowCollectionsWithComments(t *testing.T) {
 			want:   "- {\n    a: 1,\n    # note\n    b: 2\n  }\n",
 		},
 
-		// Without a comment there is nothing to make room for, and the
-		// collection stays where it was written.
+		// Without a comment, the collection stays on one line.
 		"no comment": {
 			source: "[a, b]\n",
 			want:   "[a, b]\n",

@@ -20,8 +20,7 @@ import (
 // own column. Elsewhere the tag stands on the empty node, and what follows is the next entry of the enclosing
 // collection, as yaml/yaml-reference-parser, libfyaml and go.yaml.in/yaml/v3 read it.
 //
-// "a: !!map" over "b: 1", both at column 1, read as {a: {b: 1}}, and "- !!seq" over "- b" as [[b]]: the tag took
-// the next entry for the collection it names.
+// "a: !!map" over "b: 1", both at column 1, reads as {a: null, b: 1}, and "- !!seq" over "- b" as [null, b].
 func TestACollectionTagTakesOnlyTheCollectionItsValueMayBe(t *testing.T) {
 	t.Parallel()
 

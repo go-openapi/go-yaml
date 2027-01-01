@@ -20,9 +20,8 @@ import (
 // insertMarkers puts a synthetic "x-mark: <n>" entry into every block mapping,
 // at the front or at the end, and returns how many it put in.
 //
-// It is the shape a specification loader wants: a caller walks a parsed
-// document and adds a key, and everything it did not touch has to come back the
-// way it was written.
+// A specification loader edits a document this way:
+// it walks the parsed tree and adds a key, and every line it did not touch must come back as written.
 func insertMarkers(t *testing.T, n ast.Node, front bool, count *int) {
 	t.Helper()
 
@@ -149,10 +148,9 @@ func TestRenderNormalisesWhereVerbatimDoesNot(t *testing.T) {
 // TestVerbatimPlacesAnInsertedEntry is the insertion matrix: an entry put at the
 // front of a collection, between two entries, and after the last one.
 //
-// Byte for byte, because the placement is the whole point -- the break in front
-// of the entry, the indentation it opens with, the "-" a sequence element needs
-// back, the ", " a flow collection separates with. A comparison that trimmed
-// either end would have missed the blank line an append used to leave behind.
+// The comparison is byte for byte, and trims neither end, so it covers the placement:
+// the break in front of the entry, its indentation, the "-" of a sequence element, the ", " of a flow collection,
+// and the absence of a blank line after an append.
 func TestVerbatimPlacesAnInsertedEntry(t *testing.T) {
 	t.Parallel()
 
@@ -179,18 +177,16 @@ func TestVerbatimPlacesAnInsertedEntry(t *testing.T) {
 		{"four-space indentation", "root:\n    a: 1\n", true, 1, "root:\n    a: 1\n    x: 9\n"},
 		{"a comment beside the last entry", "a: 1\nb: 2  # note\n", false, 2, "a: 1\nb: 2  # note\nx: 9\n"},
 		{"a blank line between entries", "a: 1\n\nb: 2\n", false, 2, "a: 1\n\nb: 2\nx: 9\n"},
-		// A document ending without a line break still does, and one written with "\r\n" or "\r" gets its own
-		// break around the entry: a "\n" there mixed two kinds of break in one document.
+		// A document that ends without a line break still does.
+		// An entry put into a document written with "\r\n" or "\r" ends with that break, not with "\n".
 		{"no trailing line break", "a: 1", false, 1, "a: 1\nx: 9"},
 		{"carriage returns", "a: 1\r\nb: 2\r\n", false, 2, "a: 1\r\nb: 2\r\nx: 9\r\n"},
 		{"carriage returns, at the front", "a: 1\r\nb: 2\r\n", false, 0, "x: 9\r\na: 1\r\nb: 2\r\n"},
-		// A lone CR ends the line the entry before stands on. Read as spacing, it
-		// sent the search for the end of that line on through the next document,
-		// and the entry went in after that document.
+		// A lone CR ends the line of the entry before, so the new entry goes in there, and not after the next document.
 		{"lines broken by a lone CR", "a: 1 # c\r---\rb: 2\r", false, 1, "a: 1 # c\rx: 9\r---\rb: 2\r"},
 		{"outside a nested mapping", "root:\n  a: 1\n", false, 1, "root:\n  a: 1\nx: 9\n"},
-		// The lines of blanks after a block scalar are the scalar's: put in front of them, the entry took the
-		// empty lines a "|+" keeps, and a line of spaces deeper than the indentation.
+		// The blank lines after a block scalar belong to the scalar, so the entry goes in after them.
+		// In front of them, it would take the empty lines that a "|+" keeps.
 		{"after a keep scalar's empty lines", "k: |+\n a\n\n\n", false, 1, "k: |+\n a\n\n\nx: 9\n"},
 		{"after a line of spaces under a block scalar", "foo: |\n  x\n   \n", false, 1, "foo: |\n  x\n   \nx: 9\n"},
 		{"after a keep scalar, before a comment", "a: |+\n  x\n\n# c\n", false, 1, "a: |+\n  x\n\nx: 9\n# c\n"},
@@ -223,12 +219,11 @@ func TestVerbatimPlacesAnInsertedEntry(t *testing.T) {
 
 // TestVerbatimBracesAPairThatGainsAnEntry covers an entry inserted into a pair of a flow sequence, as in "[a: b]".
 //
-// The pair is a mapping of one entry written without braces. The entry went in on a block line inside the brackets,
-// which no parser reads, and a pair standing under a block key had it go in below the key instead. A pair holding a
-// second entry is the flow mapping it has become, so it is written in braces and the entry goes in as a flow entry.
+// The pair is a mapping of one entry written without braces.
+// With a second entry it must be written as a flow mapping, so it gains the braces.
 //
-// A flow entry inserted in front of a comment landed against the "#", where "1# note" reads as one scalar and the
-// comment is lost; the last case holds that.
+// The last case inserts a flow entry in front of a comment.
+// It needs a space before the "#", because "1# note" reads as one scalar.
 func TestVerbatimBracesAPairThatGainsAnEntry(t *testing.T) {
 	t.Parallel()
 
@@ -277,9 +272,9 @@ func TestVerbatimBracesAPairThatGainsAnEntry(t *testing.T) {
 
 // TestVerbatimIndentsAnInsertedCollection inserts a collection written on several lines, byte for byte.
 //
-// An inserted entry is rendered at depth 0 and placed after the indentation the copy has written. Only its first
-// line went in at that column: "- a: 1" over "b: 2" put into "msgs:" over "  - a: 1" came out as "  - a: 9" over
-// "b: x", and b read back as a key of the root.
+// An inserted entry is rendered at depth 0 and placed after the indentation that the copy has written.
+// Each of its lines must start at that column.
+// With the first line alone indented, the second would read back as a key of the root.
 func TestVerbatimIndentsAnInsertedCollection(t *testing.T) {
 	t.Parallel()
 
@@ -344,10 +339,10 @@ func TestVerbatimIndentsAnInsertedCollection(t *testing.T) {
 // TestVerbatimPlacesAnInsertedSequenceElement inserts into block sequences whose elements do not open on "- value",
 // byte for byte.
 //
-// An element was placed by its value. A value on the line below its "-" took the element in front of it, with no "-":
-// "-" over "  a" read back as one element. An empty element had no value to place by and lost the insert. A tab after
-// the "-", or a ":" in front of it, was copied with it: "-\tx: 9" does not parse, and ": - b" gained a second ":".
-// The element is now placed by the "-" beside it.
+// The renderer places an element by the "-" beside it, and not by its value.
+// The value may be on the line below its "-", or be empty.
+// The "-" may have a tab after it or a ":" in front of it, which the new element must not copy:
+// "-\tx: 9" does not parse.
 func TestVerbatimPlacesAnInsertedSequenceElement(t *testing.T) {
 	t.Parallel()
 
@@ -436,14 +431,9 @@ func onlyValueOf(t *testing.T, body ast.Node) ast.Node {
 
 // insertableDocuments is how many corpus documents hold a mapping an entry can be inserted into. The count may not
 // fall: fewer documents measured is the harness or the parser losing ground, and zero failures over them proves less.
-//
-// 3564 -> 3561 on 2026-11-24, when a plain scalar continued by a '-' on a deeper line began to be held to the plain
-// scalar rules: the three documents that left hold a ": " on a line below the '-', a multi-line implicit key, which
-// yaml/yaml-reference-parser, libfyaml and go.yaml.in/yaml/v3 refuse.
 const insertableDocuments = 3561
 
-// TestInsertingIntoTheCorpus puts one entry into every document the corpus holds
-// and asks for it back.
+// TestInsertingIntoTheCorpus puts one entry into every document of the corpus and reads the result back.
 //
 // Each document must still parse, hold the entry that was put in, be the source byte for byte once the entry is
 // taken out again (see insertedCleanly), and decode to the source's value without it (see decodesAsTheSource).
@@ -487,9 +477,9 @@ func TestInsertingIntoTheCorpus(t *testing.T) {
 // again. A one-line entry, "x-mark-9: 1", goes into the same place too, and must leave every other line of the
 // document as it was written (see insertedCleanly).
 //
-// TestInsertingIntoTheCorpus inserts into mappings only. A sequence element was placed by its value, which may stand
-// on the line below its "-", be empty, or follow a "-" with a tab or a ":" in front: 415 of these 933 documents
-// failed a one-line insert at the front.
+// TestInsertingIntoTheCorpus inserts into mappings only.
+// A sequence element may hold its value on the line below its "-", be empty,
+// or follow a "-" with a tab or a ":" in front.
 func TestInsertingACollectionIntoTheCorpus(t *testing.T) {
 	t.Parallel()
 
@@ -925,9 +915,9 @@ func insertedCleanly(rendered, src string) bool {
 
 // decodesAsTheSource reports whether rendered decodes to the value src decodes to, the marker entry taken out.
 //
-// A rendering can hold every line of the source and still mean something else: put between a "|+" scalar and the
-// empty lines it keeps, the entry took them from it, and the lines were all still there. A source the decoder
-// refuses has no value to compare, and passes.
+// A rendering can hold every line of the source and still have another value:
+// an entry put between a "|+" scalar and the empty lines it keeps takes them from the scalar.
+// A source that the decoder rejects has no value to compare, and passes.
 func decodesAsTheSource(rendered, src string) bool {
 	var want, got any
 	if err := codec.Unmarshal([]byte(src), &want); err != nil {
@@ -1167,12 +1157,11 @@ func TestVerbatimWritesAnInsertedCollectionInFlow(t *testing.T) {
 	}
 }
 
-// TestVerbatimRefusesAMultilineNodeInAFlowCollection is the one shape flow
-// rendering cannot reach: a scalar written over several lines keeps its block
-// header wherever it is put, and the first break would close the collection.
+// TestVerbatimRefusesAMultilineNodeInAFlowCollection inserts a scalar written over several lines into a flow
+// collection.
+// The scalar keeps its block header, and its first line break would close the collection.
 //
-// Refused rather than written, because the alternative is a document that no
-// longer parses and an error that never came.
+// VerbatimFile returns ErrInsert instead of writing a document that does not parse.
 func TestVerbatimRefusesAMultilineNodeInAFlowCollection(t *testing.T) {
 	t.Parallel()
 
@@ -1192,9 +1181,9 @@ func TestVerbatimRefusesAMultilineNodeInAFlowCollection(t *testing.T) {
 	require.ErrorContains(t, err, "spans lines")
 }
 
-// TestVerbatimInsertsInFrontOfAMappingAfterADash puts an entry in front of a mapping written after a "-". The new
-// entry takes the "-", and the entry it pushes down keeps the width of the line. Written with the "-" again, it
-// opened a second sequence entry: "- a: 1" became "- x: 9" over "- a: 1".
+// TestVerbatimInsertsInFrontOfAMappingAfterADash puts an entry in front of a mapping written after a "-".
+// The new entry takes the "-", and the entry it pushes down keeps the width of the line.
+// With a "-" of its own, "a: 1" would be a second sequence entry.
 func TestVerbatimInsertsInFrontOfAMappingAfterADash(t *testing.T) {
 	t.Parallel()
 

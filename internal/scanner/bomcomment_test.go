@@ -14,13 +14,14 @@ import (
 
 // TestACommentCannotHoldAByteOrderMark covers U+FEFF written inside a comment.
 //
-// c-nb-comment-text is '#' nb-char*, and nb-char is c-printable without the line breaks and without
-// c-byte-order-mark, so a comment holding the mark is no comment. scanComment read every character to the end of the
-// line, and "#\ufeff" and "a: 1 # x\ufeff" were read. A mark before the '#' at the start of the stream is a document
-// prefix, and a mark inside a quoted scalar is content; both read.
+// c-nb-comment-text is '#' nb-char*, and nb-char is c-printable without the line breaks and without c-byte-order-mark,
+// so a comment cannot hold the mark.
+// A mark before the '#' at the start of the stream is a document prefix,
+// and a mark inside a quoted scalar is content: both are valid.
 //
-// The verdicts rest on the grammar: yaml/yaml-reference-parser takes a byte order mark only straight before a "---"
-// or a directive, so it refuses every document here.
+// The verdicts come from the grammar:
+// yaml/yaml-reference-parser takes a byte order mark only straight before a "---" or a directive,
+// so it rejects every document here.
 func TestACommentCannotHoldAByteOrderMark(t *testing.T) {
 	t.Parallel()
 

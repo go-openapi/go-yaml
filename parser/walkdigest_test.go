@@ -95,59 +95,6 @@ func TestTheWalkHandsOverTheSameTree(t *testing.T) {
 }
 
 // fixedWalkDigest is the expected digest of a walk over the YAML Test Suite and the synthetic corpus.
-//
-// Re-baselined on 2026-09-11 when a tab began to move the column: the positions changed in 925 of the 19,838
-// sources, 9 of them Test Suite documents, and every one of the 925 holds a tab. No source is accepted or refused
-// differently.
-//
-// Re-baselined again the same day when a double-quoted scalar's end began to take the blanks after a dropped tab.
-// One source moved, suite/trailing-tabs-in-double-quoted/05, whose token now ends on its closing quote.
-//
-// And once more when a plain scalar continued by a "- " line began to start where its text does. One source moved,
-// suite/sequence-entry-that-looks-like-two-with-wrong-indentation, whose token now stands on line 1.
-//
-// Re-baselined on 2026-09-15 when the key window began releasing a flow collection that cannot stand as a key. One
-// source moved, suite/wrong-indented-flow-sequence, and only in what the walk sees before the document is refused:
-// the grouping used to hold the whole sequence, so the visitor received a null for "flow:" and then the error, and
-// it now receives the sequence and the "a" the parse did read. The complaint is unchanged -- "[2:1] a flow
-// collection continues on a line that is not indented past the one it started on" -- and so is every other source.
-//
-// Re-baselined on 2026-09-16 when a mapping the walk entered began to be left on a document the parse refuses.
-// 26 of the 418 sources moved and the parse refuses every one of them; no accepted document changed. The added
-// lines are all "leave", and the leaves that already ran now report their own depth: a sequence holding a mapping
-// that was never left reported the mapping's depth, because leave pops one level off a stack the missing call had
-// left too deep.
-//
-// Re-baselined on 2026-09-16 when Step became the Cursor interface, which moves the digest because
-// digestVisitor prints different fields and not because the walk changed: it drops idx, which Cursor no
-// longer answers, adds root and doc, and reads the position from the node instead of from the step.
-// The walk itself hands over exactly what it did -- a dump of every handover in the fields common to both,
-// 242,506 lines over 19,842 sources, compares byte for byte against the run before the change.
-//
-// Re-baselined on 2026-11-18 when a plain scalar inside a flow collection began to run onto a line left of the
-// last ':', and a flow mapping entry stopped taking a second pair as its value. One source moved,
-// suite/flow-mapping-missing-a-separating-comma, which is still refused: the scalar now folds "1" and "bar" into
-// one value, and the complaint "a flow mapping needs ',' or '}' after an entry" moved from "bar" at [4:2] to the ':' after it at
-// [4:5], where the entry ends. No other source walks differently.
-//
-// Re-baselined on 2026-11-24 when a plain scalar continued by a '-' on a deeper line stopped being scanned as a block
-// scalar. One source moved, suite/sequence-entry-that-looks-like-two-with-wrong-indentation: its scalar's span ended at
-// byte 37, past the line break closing the 37-byte source, and now ends at 36, before it. The value is unchanged, and
-// no other source walks differently.
-//
-// Re-baselined on 2026-11-26 when the parser and scanner messages were reworded. The digest writes each refusal's
-// message, and only those moved: with "refused" written in place of the message, the digest is the same before and
-// after.
-//
-// Again the same day, when a property in front of an alias got its own message: the same check holds.
-//
-// Re-baselined on 2026-11-27 when an explicit entry with no ':' took its '?' as its token, as
-// ast.MappingValueNode.Start documents, where it held the key content's first token. Seven documents moved, each
-// holding such an entry ("? a", "? []: x", spec example 2.25's "!!set"), and no other.
-//
-// Re-baselined on 2026-12-28 when a directive began to need a "..." above it once a "---" has opened a document. Three
-// Test Suite documents moved, in the message only, and each was refused before: directive-variants/01,
-// missing-document-end-marker-before-directive and yaml-directive-without-document-end-marker.
 const fixedWalkDigest = "3dd95ba2935761e98f6aa2c44dde7065d36900cc3d593b150f4277af2b91f075"
 
 // digestVisitor writes each node it is handed, so a node the walk reads from a reused cell changes the digest.

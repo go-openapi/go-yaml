@@ -16,9 +16,8 @@ import (
 
 // What a parser building the tree as it reads would have to hold.
 //
-// The parser keeps the whole token stream and the whole tree today. These
-// measure what it would keep instead if a consumer took each node as it was
-// finished and forgot it, which is what decides whether that is worth building.
+// ParseBytes keeps the whole tree.
+// These tests measure what a consumer would keep instead if it took each node as it was finished and then forgot it.
 
 // TestTopLevelEntriesAreNotAStopGap: splitting the stream at the top level does
 // not bound anything. Two of the five workloads are one root collection, and

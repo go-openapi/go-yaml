@@ -115,10 +115,12 @@ func TestBudgetLeavesRealDocumentsAlone(t *testing.T) {
 	assert.Len(t, dst, 2000)
 }
 
-// TestARefusedExpansionNamesAnAlias holds every decode path to naming an alias when the budget runs out.
+// TestARefusedExpansionNamesAnAlias checks that the error points at an alias on every decode path
+// when the alias budget runs out.
 //
-// The walk names the alias it was copying. The tree named the node it had reached, which sat inside an
-// anchored tree, or in another document's source for an anchor passed with parser.WithAnchors.
+// The tree decoder may run out at a node inside an anchored tree,
+// or in the source of another document when the anchor comes from parser.WithAnchors.
+// The error still points at the alias in the decoded document.
 func TestARefusedExpansionNamesAnAlias(t *testing.T) {
 	refusedAt := func(t *testing.T, err error) *token.Token {
 		t.Helper()
@@ -178,10 +180,8 @@ type aliasPair struct {
 
 const aliasSrc = "base: &b\n  n: 1\nfirst: *b\nsecond: *b\n"
 
-// TestAliasesAreIndependent covers every destination that used to hand two
-// aliases one value. Whether it did turned on whether the destination declared
-// a field for the anchor itself: with one, the decoded value was recorded and
-// every alias got it; without one, each alias read the node afresh.
+// TestAliasesAreIndependent checks that two aliases of one anchor decode to two values,
+// in every kind of destination, whether or not the destination has a field for the anchor itself.
 func TestAliasesAreIndependent(t *testing.T) {
 	t.Run("into an any, walking", func(t *testing.T) {
 		var v any
@@ -273,9 +273,8 @@ func TestAliasesAreIndependent(t *testing.T) {
 	})
 }
 
-// TestShareAliasesGivesOneValue is the other half: the option puts the two
-// names back at one address, which is what MarshalAnchor and WithSmartAnchor
-// read to write an alias back out.
+// TestShareAliasesGivesOneValue checks that ShareAliases puts two aliases at one address,
+// which MarshalAnchor and WithSmartAnchor read to write an alias back.
 func TestShareAliasesGivesOneValue(t *testing.T) {
 	t.Run("into an any, walking", func(t *testing.T) {
 		var v any
@@ -298,9 +297,9 @@ func TestShareAliasesGivesOneValue(t *testing.T) {
 	})
 }
 
-// TestSharingSurvivesTheBudget checks that the option also puts back the
-// immunity: an alias that builds nothing extra cannot run past the budget, so a
-// document naming 10^9 values reads in no time.
+// TestSharingSurvivesTheBudget checks that an alias costs nothing against the budget under ShareAliases,
+// because it builds no value.
+// A document naming 10^9 values then decodes at once.
 func TestSharingSurvivesTheBudget(t *testing.T) {
 	src := aliasBomb(9, 9)
 
@@ -310,10 +309,8 @@ func TestSharingSurvivesTheBudget(t *testing.T) {
 
 // underEleven is src read under YAML 1.1, where "<<" is the merge key.
 //
-// The merge key is tag:yaml.org,2002:merge, a 1.1 type, so the version decides
-// whether a bare "<<" merges at all. These tests are about what a merge means,
-// so they ask 1.1; what the same documents mean as written is asserted in
-// codec_test's TestABareMergeKeyIsAnOrdinaryKeyUnderTheCoreSchema.
+// The merge key is tag:yaml.org,2002:merge, a 1.1 type, so a bare "<<" merges under 1.1 only.
+// For the same documents read under 1.2, see codec_test's TestAMergeResolvesTheSameWayOnEveryPath.
 //
 // The package has its own copy because codec_test is a different package.
 func underEleven(src string) string { return "%YAML 1.1\n---\n" + src }
@@ -324,13 +321,10 @@ type mergePair struct {
 	C int `yaml:"c"`
 }
 
-// TestMergedKeyLosesToTheMappingsOwn covers the point of "<<": the mapping
-// writes what the merged one already writes, and its own value stands.
+// TestMergedKeyLosesToTheMappingsOwn checks that a mapping's own value wins over the value a "<<" brings
+// in for the same key, wherever the "<<" is written.
 //
-// Both were validated against one another until now, so overriding a merged key
-// was refused as a duplicate -- with the position of the anchor's key when the
-// "<<" came last. The document writes each key once; the two stand in different
-// mappings.
+// The two keys are in different mappings, so neither is a duplicate of the other.
 func TestMergedKeyLosesToTheMappingsOwn(t *testing.T) {
 	for tc := range mergedKeyLosesToTheMappingsOwnCases() {
 		t.Run(tc.name, func(t *testing.T) {
@@ -342,7 +336,7 @@ func TestMergedKeyLosesToTheMappingsOwn(t *testing.T) {
 			assert.Equal(t, 1, dst.Use.A, "a from the merge")
 			assert.Equal(t, 3, dst.Use.B, "b from the mapping's own")
 
-			// The two paths read one document, so they answer the same.
+			// The walk reads the same values.
 			var walked any
 			require.NoError(t, Unmarshal([]byte(tc.src), &walked))
 			use, _ := walked.(map[string]any)["use"].(map[string]any)
@@ -379,16 +373,18 @@ func TestEarlierMergeWinsOverLater(t *testing.T) {
 	assert.Equal(t, 1, dst.Use.B, "b from the mapping named first")
 }
 
-// TestDuplicateKeyInOneMappingIsStillRefused holds the line the fix moves: two
-// keys of one mapping still collide.
+// TestDuplicateKeyInOneMappingIsStillRefused checks that a key written twice in one mapping is an error,
+// unlike a key that a merge brings in.
 func TestDuplicateKeyInOneMappingIsStillRefused(t *testing.T) {
 	var dst mergePair
 	assert.Error(t, Unmarshal([]byte("a: 1\na: 2\n"), &dst), "the repeated key was accepted")
 }
 
-// TestNodeToValueBudgetsTheNodeItIsGiven holds the alias budget of a decode from a node. Such a decode has no source,
-// and its budget fell to aliasBudgetFloor, so any document past a few hundred nodes was refused as excessive aliasing.
-// The budget now comes from the nodes the tree holds written out, an alias counting once.
+// TestNodeToValueBudgetsTheNodeItIsGiven checks the alias budget of a decode from a node.
+//
+// Such a decode has no source to size its budget from.
+// The budget comes from the number of nodes in the tree, where an alias counts once.
+// With aliasBudgetFloor alone, a document of a few hundred nodes would be rejected as excessive aliasing.
 func TestNodeToValueBudgetsTheNodeItIsGiven(t *testing.T) {
 	flat := func(n int) string {
 		var b strings.Builder

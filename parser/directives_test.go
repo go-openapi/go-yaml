@@ -16,8 +16,8 @@ import (
 // TestATabSeparatesADirectivesParameters checks that a directive line written with a tab reads as the same line
 // written with a space.
 //
-// The scanner dropped the tab, so "%YAML\t1.1" named a directive "YAML1.1" and the document was read as 1.2,
-// and "%YAML 1\t.1" read as the version 1.1. go.yaml.in/yaml/v3 reads the first as 1.1 and refuses the second.
+// Without the separation, "%YAML\t1.1" would name a directive "YAML1.1", and the document would read as 1.2.
+// go.yaml.in/yaml/v3 reads "%YAML\t1.1" as 1.1 and rejects "%YAML 1\t.1".
 func TestATabSeparatesADirectivesParameters(t *testing.T) {
 	for _, tc := range []struct {
 		src     string
@@ -109,8 +109,8 @@ func TestParseDirectiveWithoutDocument(t *testing.T) {
 	}
 }
 
-// TestADirectiveIsHeldToItsProductions covers three directives the YAML Test Suite generator's laxity hunt found read
-// as empty documents.
+// TestADirectiveIsHeldToItsProductions checks the directives that the grammar rejects,
+// and the ones close to them that it accepts.
 //
 //   - ns-directive-name is ns-char+ and follows the '%' straight away, so "% 1", "%\t1" and a lone "%" name nothing.
 //   - l-directives-document is l-directive+ l-explicit-document, with no document prefix between the two, so a byte
@@ -159,8 +159,8 @@ func TestADirectiveIsHeldToItsProductions(t *testing.T) {
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.want)
 
-			// A comment closing the directive's line is kept on the directive's name, and the name was then
-			// matched with the comment: "%YAML # c" read as a directive named "YAML # c" and passed.
+			// The parser keeps the comment that closes the directive's line on the directive's name.
+			// The comment is no part of the name, so "%YAML # c" is still a "%YAML" directive with no version.
 			_, err = parser.ParseBytes([]byte(tc.src), parser.WithComments())
 			require.Error(t, err, "with comments")
 			assert.Contains(t, err.Error(), tc.want, "with comments")
@@ -200,8 +200,8 @@ func TestADirectiveIsHeldToItsProductions(t *testing.T) {
 
 // TestADirectiveComesBackAsWritten holds DirectiveNode.String to the words of the line.
 //
-// 6.8 makes a directive's name and parameters ns-char+, and gives them no quoting. Rendered as scalars, a word
-// opening with an indicator came back quoted: "%{YAML 1.2" as "%'{YAML' 1.2", a directive with another name.
+// 6.8 makes a directive's name and parameters ns-char+, and gives them no quoting.
+// Quoted as a scalar, "%{YAML 1.2" would be "%'{YAML' 1.2", a directive with another name.
 func TestADirectiveComesBackAsWritten(t *testing.T) {
 	t.Parallel()
 

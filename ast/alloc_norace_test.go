@@ -22,9 +22,8 @@ import (
 // TestFixedACloneOfANestedSequenceSharesEachEntrysValue clones block sequences nested 10 and 20 deep, parsed with
 // comments, so each sequence carries Entries beside Values.
 //
-// An entry holds the same node as Values does at its index. Clone cloned it twice, so each level doubled the work
-// and the copy held two different nodes for one value: keeping the root of the 3.8 MB golang_source workload
-// with WithComments ran past 11 GB.
+// An entry holds the same node as Values does at its index, and Clone copies that node once.
+// Copying it twice would double the work at each level, and would give the copy two different nodes for one value.
 func TestFixedACloneOfANestedSequenceSharesEachEntrysValue(t *testing.T) { //nolint:paralleltest // testing.AllocsPerRun panics in a parallel test
 	nested := func(depth int) ast.Node {
 		var src bytes.Buffer

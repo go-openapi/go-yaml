@@ -17,8 +17,7 @@ import (
 // layout rendering.
 //
 // nb-ns-plain-in-line is (s-white* ns-plain-char)*, and s-white is a space or a tab, so an interior tab is content.
-// The scanner dropped it, so "k: a\tb" read "ab" and File.String() wrote "k: ab".
-// go.yaml.in/yaml/v3 and libfyaml 1.0.0b1 keep it.
+// go.yaml.in/yaml/v3 and libfyaml 1.0.0b1 keep it too.
 func TestATabInsideAPlainScalarIsKept(t *testing.T) {
 	for _, tc := range []struct{ src, want string }{
 		{"k: a\tb\n", "a\tb"},
@@ -80,10 +79,10 @@ func TestATabIsSeparationAndNotIndentation(t *testing.T) {
 			"- \ta: 1\n",
 			"-\ta: 1\n",
 
-			// Here it stands in front of the key's properties, the third run: the properties are cut before the ':'
-			// is read, and the key after them, if any, has only a space in front of it. These were read as
-			// [{null: 1}] and [{k: 1}]. yaml/yaml-reference-parser and go.yaml.in/yaml/v3 refuse each, and libfyaml
-			// refuses those after a '?'.
+			// Here the tab is in front of the key's properties, the third run.
+			// The scanner cuts the properties before it reads the ':',
+			// and the key after them, if any, has only a space in front of it.
+			// yaml/yaml-reference-parser and go.yaml.in/yaml/v3 reject each, and libfyaml rejects those after a '?'.
 			"-\t&a : 1\n",
 			"- \t&a : 1\n",
 			"-\t!!null : 1\n",
@@ -124,8 +123,8 @@ func TestATabIsSeparationAndNotIndentation(t *testing.T) {
 	})
 
 	t.Run("a tab between a key and its ':' separates, whatever the key", func(t *testing.T) {
-		// A quoted key, an alias, a flow collection and a merge key are each cut as a token before the ':' is read,
-		// so the tab is all the separation after them holds. That tab was read as indentation and refused.
+		// The scanner cuts a quoted key, an alias, a flow collection and a merge key as a token before it reads the ':',
+		// so the tab is the only separation after them, and not indentation.
 		// go.yaml.in/yaml/v3 reads the first three as {a: b}.
 		for _, tc := range []struct{ src, key string }{
 			{"\"a\"\t: b\n", "a"},

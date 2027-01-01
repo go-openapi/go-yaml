@@ -227,9 +227,8 @@ func (wk *walker) Leave(node ast.Node, at parser.Closing) error {
 
 // emitLabeled writes the piece that node labels, while node is still valid.
 //
-// The walk reuses a node's cells behind the descent, so a piece written later would carry another node.
-// When pieces were written later, 610 of the corpus's 88,473 labeled pieces carried a wrong node:
-// one gave the string 'a: b: c' the text of an anchor 23 bytes further on.
+// Do not write it later:
+// the walk reuses a node's cells behind the descent, so the piece would carry another node.
 //
 // It writes the piece only if both conditions hold, and neither compares nodes.
 // The label must still be there:
@@ -374,7 +373,7 @@ func implicitNull(n ast.Node, tk *token.Token) bool {
 // The scanner's extents tile the source: a token starts where the text written so far ends, or after it, and
 // ends inside the document. One that does not is a scanner fault, and extent fails the walk on it. Clamping it
 // into place would write the document back byte for byte and hide the fault: "- single multiline\n - sequence
-// entry\n" is 37 bytes, and a scanner fault once had its scalar end at 56. extentLedger in
+// entry\n" is 37 bytes, and a scalar that ends at offset 56 would go unnoticed. extentLedger in
 // internal/ledgers/scanner/extent_test.go records any document that breaks the tiling.
 func (wk *walker) extent(tk *token.Token) (int, int, bool) {
 	from, end := tk.Position.Offset(), tk.EndOffset()

@@ -25,10 +25,8 @@ const bom = "\ufeff"
 // production that admits one, and l-yaml-stream places those prefixes at the start of the stream, after a document
 // suffix, and before an explicit document.
 //
-// Every verdict below was taken from the recognizer compiled from yaml-spec-1.2.json, in
-// github.com/go-openapi/conformance-suites/grammar, and not read off the specification by hand.
-// The two that the ledgers named are the first pair: "a: <mark>b" was read and is now refused, and "a: 1 / ... /
-// <mark>--- / b: 2" was refused and is now read.
+// Every verdict below comes from the recognizer
+// that github.com/go-openapi/conformance-suites/grammar compiles from yaml-spec-1.2.json.
 func TestByteOrderMarkStandsOnlyInADocumentPrefix(t *testing.T) {
 	for test := range markPlacementTestCases() {
 		t.Run(test.name, func(t *testing.T) {
@@ -61,8 +59,7 @@ func TestByteOrderMarkIsDroppedRatherThanRead(t *testing.T) {
 
 // TestOffsetsCountAByteOrderMark checks that a mark the scanner steps over is still counted in the offsets after it.
 //
-// Init used to delete every mark before scanning, so a document carrying one was tokenized against a text the caller
-// never wrote and every offset after the mark was three bytes short.
+// An offset addresses the source the caller passed to Init, and a mark takes three bytes of it.
 func TestOffsetsCountAByteOrderMark(t *testing.T) {
 	for test := range markOffsetTestCases() {
 		t.Run(test.name, func(t *testing.T) {
@@ -164,8 +161,9 @@ func markOffsetTestCases() iter.Seq[markOffsetTestCase] {
 			want: map[string]int{"...": 5, "---": 12, "b": 16, "2": 19},
 		},
 		{
-			// The 1 is still buffered when the scan reaches the mark, a plain scalar being cut only once the next line
-			// is known not to carry it on. The mark reset the buffer and the value was gone.
+			// The 1 is still buffered when the scan reaches the mark,
+			// a plain scalar being cut only once the next line is known not to carry it on.
+			// The mark must not discard it.
 			name: "opening a document after a plain scalar",
 			src:  "a: 1\n" + bom + "---\nb: 2\n",
 			want: map[string]int{"1": 3, "---": 8, "b": 12, "2": 15},

@@ -17,19 +17,11 @@ import (
 	"github.com/go-openapi/go-yaml/token"
 )
 
-// TestFixedACommentEditedOnAParsedNodeIsRendered.
+// TestFixedACommentEditedOnAParsedNodeIsRendered checks that both renderers write an edited comment.
 //
-// A comment on a node the scanner minted was edited by putting another group in
-// its place, which threw away the token saying which bytes of the source it
-// stands on. Renderer.VerbatimFile had nothing left to take the old text out by,
-// so an added comment was dropped and a changed or removed one came back as the
-// text the document wrote -- while Renderer.String showed the edit, so the two
-// renderings disagreed about what the tree said.
-//
-// CommentNode.Replace and CommentNode.Remove record what happens to the comment
-// beside the token instead of over it, and the renderers read that: verbatim
-// takes the source bytes out where it stands on them, and lays out a comment a
-// caller added.
+// CommentNode.Replace and CommentNode.Remove record the edit beside the comment's token, and keep the token.
+// Renderer.VerbatimFile reads the token's offsets to take the old text out of the source.
+// It lays out a comment that the caller added.
 func TestFixedACommentEditedOnAParsedNodeIsRendered(t *testing.T) {
 	for _, tc := range []struct {
 		name, src, want string
@@ -98,12 +90,11 @@ func TestFixedACommentEditedOnAParsedNodeIsRendered(t *testing.T) {
 	}
 }
 
-// TestACommentTheDocumentWroteIsNotAssignedOver.
+// TestACommentTheDocumentWroteIsNotAssignedOver checks when Node.SetComment returns an error.
 //
-// Node.SetComment rejects putting a caller's own comment, or nothing, over one
-// the document wrote: the group being dropped holds the only record of which
-// bytes it stands on. Adding one where the document wrote none is not that, and
-// is allowed.
+// SetComment rejects a group or a nil that would replace a comment from the document,
+// because only that comment's tokens record which bytes of the source it covers.
+// It accepts a comment where the document has none.
 func TestACommentTheDocumentWroteIsNotAssignedOver(t *testing.T) {
 	const src = "a: 1 # old\nb: 2\n"
 
@@ -175,26 +166,17 @@ func TestEditingEveryCommentOfTheCorpus(t *testing.T) {
 	require.Zerof(t, unreadable, "%d documents no longer parse once their comments are removed: %v", unreadable, names)
 }
 
-// TestFixedAnAddedCommentDoesNotBreakTheLineItLandsOn.
+// TestFixedAnAddedCommentDoesNotBreakTheLineItLandsOn checks where VerbatimFile writes an added comment.
 //
-// A comment a caller added was written where the descent stood when it finished
-// the node, which is only the end of a line for a block mapping entry and a
-// block sequence entry. Everywhere else the line goes on: "{a: 1}" closes with a
-// bracket, "a: 1" continues with the value when the comment is on the key, and a
-// block scalar's own line is the "|" header with its content underneath. So
-// "{a: 1 # c}" and "[1 # c, 2]" no longer parsed, and "a # c: 1" and "a: |" over
-// "  text # c" parsed and read back as a different document -- the two that a
-// parseability check waves through.
+// The end of the node is not always the end of its line.
+// "{a: 1}" closes with a bracket, "a: 1" continues with the value when the comment is on the key,
+// and the line of a block scalar is its "|" header, with the content below.
+// Written right after the node, the comment would give "{a: 1 # c}",
+// which does not parse, or "a # c: 1", which parses as another document.
 //
-// verbatimWriter.applyEdits writes an added comment at an anchor instead, the
-// end of the line the node's text closes on, and the anchor is dropped where a
-// node runs through it or the line already ends on a comment: the comment then
-// goes above the node, and where it cannot go there either the rendering fails
-// rather than write a document that says something else.
-//
-// Reported by yaml-transform, who dated all four to 4b41cf9 by running the same
-// shapes at its parent, where an added comment was dropped rather than
-// misplaced.
+// verbatimWriter.applyEdits writes the comment at the end of the line where the node's text closes.
+// When a node runs through that line end, or the line already ends on a comment, the comment goes above the node.
+// When it cannot go there either, the rendering returns an error.
 func TestFixedAnAddedCommentDoesNotBreakTheLineItLandsOn(t *testing.T) {
 	for _, tc := range []struct {
 		name, src, want string
@@ -262,10 +244,8 @@ func TestFixedAnAddedCommentDoesNotBreakTheLineItLandsOn(t *testing.T) {
 	}
 
 	t.Run("and a document written with \\r keeps its own line break", func(t *testing.T) {
-		// Line scanning that knows only "\n" runs off the end of a document
-		// written with "\r", and the anchor then lands wherever the document
-		// ends -- inside a block scalar, for the 803 corpus placements this
-		// was measured on.
+		// "\r" ends a line too.
+		// A scan for "\n" alone would place the comment at the end of the document, which may be inside a block scalar.
 		const src = "a: 1\rb: 2\r"
 
 		file, err := parser.ParseBytes([]byte(src), parser.WithComments())
@@ -278,14 +258,9 @@ func TestFixedAnAddedCommentDoesNotBreakTheLineItLandsOn(t *testing.T) {
 	})
 
 	t.Run("and a comment that cannot be placed is refused, never dropped", func(t *testing.T) {
-		// Fred's ruling of 2026-09-10: where adding a comment is not legitimate,
-		// say so. A node the document did not write says so at SetComment; a
-		// placement the source has no room for says so at the rendering. Over
-		// the 86,086 placements the corpus offers -- a comment on every node
-		// the renderers descend to, one at a time -- nothing is dropped without
-		// a word. A block scalar's content node was not among them, and a
-		// comment on it was dropped by both renderers until
-		// TestACommentOnABlockScalarsContentGoesOnItsHeader.
+		// An added comment is written or reported, never dropped without an error.
+		// SetComment returns the error for a node that the document did not write.
+		// The rendering returns it where the source has no room for the comment.
 		for _, tc := range []struct {
 			name, src string
 			at        func(*ast.File) ast.Node
@@ -318,18 +293,14 @@ func TestFixedAnAddedCommentDoesNotBreakTheLineItLandsOn(t *testing.T) {
 	})
 }
 
-// TestFixedARemovedHeadCommentDoesNotLeaveItsLine.
+// TestFixedARemovedHeadCommentDoesNotLeaveItsLine checks that removing a head comment removes its line,
+// and keeps the blank line above it.
 //
-// Renderer.sequence tested SequenceNode.ValueHeadComments[i] against nil where
-// every other site had moved to Blank, so a group emptied by CommentNode.Remove
-// rendered as nothing and still took its line: "- a" over "# head" over "- b"
-// came back with a blank line where the comment had been.
+// CommentNode.Remove leaves an empty group in SequenceNode.ValueHeadComments, and the renderer writes no line for it.
 //
-// The blank line an author left above the comment is the other half. It is
-// recorded on the comment's own token, and CommentGroupNode.GetToken answers for
-// the comments still written, so reading the gap through it loses one the author
-// did leave. blankAboveComment reads the group's first comment whatever became
-// of it.
+// The comment's own token records the blank line above it.
+// CommentGroupNode.GetToken skips removed comments,
+// so blankAboveComment reads the group's first comment, removed or not.
 func TestFixedARemovedHeadCommentDoesNotLeaveItsLine(t *testing.T) {
 	for _, tc := range []struct{ src, want string }{
 		{src: "- a\n# head\n- b\n", want: "- a\n- b\n"},
@@ -348,14 +319,11 @@ func TestFixedARemovedHeadCommentDoesNotLeaveItsLine(t *testing.T) {
 	}
 }
 
-// TestRemovingACommentBelowABlockScalarLeavesTheNextEntryWhereItStood covers
-// row 123: a comment removed below a block scalar with an explicit indentation
-// indicator, after a whitespace-only line wider than its content.
+// TestRemovingACommentBelowABlockScalarLeavesTheNextEntryWhereItStood removes a comment below a block scalar
+// that has an explicit indentation indicator, after a whitespace-only line wider than its content.
 //
-// Removed and rendered verbatim, the entry after the comment moved two columns
-// right and the document stopped parsing, with "the content of a block scalar is
-// indented less than the indicator in its header states". Found by
-// TestEditingEveryCommentOfTheCorpus once the compact corpus was regenerated.
+// The entry after the comment keeps its column.
+// Moved to the right, it would fail to parse as content of the block scalar.
 func TestRemovingACommentBelowABlockScalarLeavesTheNextEntryWhereItStood(t *testing.T) {
 	src := "k:\n      - |6-\n" + strings.Repeat(" ", 13) + "\n\n\n      # c\n      - x\n"
 	want := strings.Replace(src, "      # c\n", "", 1)
@@ -368,10 +336,8 @@ func TestRemovingACommentBelowABlockScalarLeavesTheNextEntryWhereItStood(t *test
 	assert.NoError(t, err, "the rendering parses")
 }
 
-// renderEdited parses src, applies edit to every comment in it, and renders it
-// back both ways: verbatim, and laid out by depth. The two have to agree about
-// what the tree says, which is the half of this defect that made an edit look
-// as though it had worked.
+// renderEdited parses src, applies edit to every comment in it, and returns two renderings:
+// verbatim, and laid out by depth.
 func renderEdited(t *testing.T, src string, edit func(*ast.CommentNode)) (verbatim, normalized string) {
 	t.Helper()
 
@@ -399,12 +365,10 @@ func comment(text string) *ast.CommentGroupNode {
 // TestACommentOnABlockScalarsContentGoesOnItsHeader holds both renderers to one
 // place for a comment set on a block scalar's content node, LiteralNode.Value.
 //
-// The content is text and has no line of its own, so the comment is written as
-// the block scalar's, on the header's line. Both renderers dropped it and
-// returned no error, because neither reached the content for a comment. Where the
-// header's line has no room -- it ends on a comment already, or the block scalar
-// carries one of its own -- the comment goes above the line, as a group of two
-// lines set on the block scalar does.
+// The content is text and has no line of its own, so the comment goes on the line of the block scalar's header.
+// When that line already ends on a comment,
+// or the block scalar has a comment of its own, the added comment goes above the line,
+// as a group of two lines set on the block scalar does.
 func TestACommentOnABlockScalarsContentGoesOnItsHeader(t *testing.T) {
 	for _, tc := range []struct {
 		name, src, verbatim, laidOut string
@@ -483,10 +447,8 @@ func TestACommentOnABlockScalarsContentGoesOnItsHeader(t *testing.T) {
 // renderers to one place for a comment set on an anchor or a tag standing on a
 // block scalar.
 //
-// The property and the block scalar share the header's line, and the content
-// stands below it, so the comment goes after the header. VerbatimFile read the
-// property as a node spanning two lines, found no end of line to close, and
-// failed where the layout renderer wrote "- &a | # c".
+// The property and the block scalar share the header's line,
+// and the content is below it, so the comment goes after the header: "- &a | # c".
 func TestACommentOnAPropertyOverABlockScalarGoesAfterItsHeader(t *testing.T) {
 	property := func(t *testing.T, f *ast.File) ast.Node {
 		t.Helper()
@@ -579,9 +541,9 @@ func literalOf(t *testing.T, n ast.Node) *ast.LiteralNode {
 }
 
 // TestRemovingACommentBelowAnEmptyBlockScalarTakesItsLine removes a comment alone on its line right below a block
-// scalar with no content. The copy wrote the source up to the "#" before the removal took the line, so the line's
-// indentation stayed and joined the next one: "  - a: >4" over "  # c7" over "  - b: 1" came back with
-// "    - b: 1", which no longer parses.
+// scalar with no content.
+// The indentation of the comment's line goes with it.
+// Left in place, it would indent the next entry, and the document would not parse.
 func TestRemovingACommentBelowAnEmptyBlockScalarTakesItsLine(t *testing.T) {
 	t.Parallel()
 

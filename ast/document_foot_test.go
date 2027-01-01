@@ -18,9 +18,8 @@ import (
 // TestADocumentHoldsTheCommentsAfterARootNode checks DocumentNode.FootComment: the comments written after a root
 // node that has no slot of its own for them.
 //
-// They went to the node's own comment, which holds a comment on the node's line, so the renderer wrote them there:
-// "x" over "# note" as "x # note", a root block scalar's as "| # note" over its content. A block mapping or sequence
-// keeps them in its own FootComment.
+// The node's own comment holds a comment on the node's line, so the parser does not put them there.
+// A block mapping or sequence keeps the comments after it in its own FootComment.
 func TestADocumentHoldsTheCommentsAfterARootNode(t *testing.T) {
 	for _, src := range []string{"x\n# note\n", "|\n  text\n# note\n", "[a]\n# note\n", "&a |\n  text\n# note\n"} {
 		f, err := parser.ParseBytes([]byte(src), parser.WithComments())
@@ -60,9 +59,9 @@ func TestADocumentHoldsTheCommentsAfterARootNode(t *testing.T) {
 	})
 }
 
-// TestACommentAddedToADocumentsFootGoesBelowItsBody sets a comment on DocumentNode.FootComment and renders the file
-// both ways. Booked as a head comment, as a mapping's FootComment is, the verbatim renderer wrote it above the
-// document.
+// TestACommentAddedToADocumentsFootGoesBelowItsBody sets a comment on DocumentNode.FootComment
+// and renders the file both ways.
+// The comment goes below the body, and above a "..." or the next "---".
 func TestACommentAddedToADocumentsFootGoesBelowItsBody(t *testing.T) {
 	for _, tc := range []struct{ src, want string }{
 		{src: "x\n", want: "x\n# added\n"},

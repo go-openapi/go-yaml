@@ -15,8 +15,8 @@ import (
 // TestAFlowMappingCannotOpenOnAComma checks that a ',' before a flow mapping's first entry is refused, as it is before
 // a flow sequence's first element.
 //
-// ns-s-flow-map-entries opens on an entry, and a ',' only follows one. "{,}" was read as the empty mapping, where the
-// grammar, yaml/yaml-reference-parser, libfyaml and go.yaml.in/yaml/v3 refuse it.
+// ns-s-flow-map-entries opens on an entry, and a ',' only follows one.
+// The grammar, yaml/yaml-reference-parser, libfyaml and go.yaml.in/yaml/v3 reject "{,}".
 func TestAFlowMappingCannotOpenOnAComma(t *testing.T) {
 	for _, src := range []string{"{,}", "{ , a: 1}", "&a {,}\n", "\ufeff---\r\n&a1 {,}\r\n"} {
 		_, err := parser.ParseBytes([]byte(src))

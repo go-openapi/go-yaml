@@ -28,8 +28,8 @@ func TestNumberNodeReadsItsToken(t *testing.T) {
 		{"+42", uint64(42)},
 		{"0xFF", uint64(255)},
 		{"0o755", uint64(493)},
-		// A leading zero opens a decimal number under the 1.2 core schema; it
-		// made the number octal under 1.1, which read this as 685230.
+		// A leading zero opens a decimal number under the 1.2 core schema.
+		// Under 1.1 it makes the number octal, and this text would read as 685230.
 		{"02472256", uint64(2472256)},
 		{"18446744073709551615", uint64(18446744073709551615)},
 		{"9223372036854775807", uint64(9223372036854775807)},
@@ -51,8 +51,8 @@ func TestNumberNodeReadsItsToken(t *testing.T) {
 		{"0.0", 0},
 		{".5", 0.5},
 		{"5.", 5},
-		// An exponent needs no fraction in front of it. YAML 1.1's float
-		// required a ".", so this was a string there.
+		// An exponent needs no fraction in front of it under the 1.2 core schema.
+		// The float of YAML 1.1 requires a ".", so this is a string there.
 		{"1e10", 1e10},
 		{"6.02E+23", 6.02e23},
 	} {
@@ -67,10 +67,9 @@ func TestNumberNodeReadsItsToken(t *testing.T) {
 // TestNumberNodeReadsWhatNoNativeTypeHolds holds what a number node does with
 // a value that outgrows int64, uint64 or float64.
 //
-// The scanner types a scalar by the grammar its text follows, never by whether
-// a native type has room for it, so a document may carry a number wider than
-// any of them. It is read exactly rather than dropped: GetValue used to return
-// nil for the integer and 0 for the float.
+// The scanner types a scalar by its grammar, whatever its size,
+// so a number node may hold a number too wide for these types.
+// GetValue then returns a *big.Int or a *big.Float.
 func TestNumberNodeReadsWhatNoNativeTypeHolds(t *testing.T) {
 	for _, text := range []string{
 		"18446744073709551616",                    // one past uint64
@@ -107,14 +106,10 @@ func TestNumberNodeReadsWhatNoNativeTypeHolds(t *testing.T) {
 	}
 }
 
-// TestNumberNodeConvertsBySpelling holds a number node to the base its token's
-// type names, not to the one a fresh reading of the text would pick.
+// TestNumberNodeConvertsBySpelling checks that a number node converts its text in the base that its token's type names.
 //
-// The two part company wherever the schemas spell a number differently. "0100"
-// is octal under YAML 1.1 and decimal under 1.2, and the text alone does not
-// say which document it came out of -- the type does, since that is what the
-// resolver settled. Reading the text again here would give 100 for a document
-// that said 64.
+// "0100" is octal under YAML 1.1 and decimal under 1.2.
+// The text alone does not tell the two apart, and the token's type does, because the scanner resolved it.
 func TestNumberNodeConvertsBySpelling(t *testing.T) {
 	for _, tc := range []struct {
 		text string
@@ -153,13 +148,9 @@ func TestNumberNodeConvertsBySpelling(t *testing.T) {
 	}
 }
 
-// TestBoolNodeReadsEitherSchemasSpelling holds a boolean node to what the
-// document wrote.
+// TestBoolNodeReadsEitherSchemasSpelling reads a boolean node for each boolean of YAML 1.1 and 1.2.
 //
-// strconv.ParseBool stood here and does not know YAML's spellings. It refuses
-// "yes", "y" and "on", which YAML 1.1 reads as true, and ast.Bool threw the
-// error away -- so a 1.1 document's "yes" came back false, which is the same
-// answer it gives for "no".
+// strconv.ParseBool does not fit: it rejects "yes", "y" and "on", which YAML 1.1 reads as true.
 func TestBoolNodeReadsEitherSchemasSpelling(t *testing.T) {
 	for _, tc := range []struct {
 		text string

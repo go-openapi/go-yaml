@@ -25,8 +25,7 @@ func decodeInto(t *testing.T, src string, opts ...codec.DecodeOption) any {
 // TestFixedTheDecoderKeepsTheKeyType: a key that is not a string keeps its type,
 // as yaml.v3 keeps it.
 //
-// Each of these came back as a map[string]any keyed by the name until a mapping
-// widened to a map[any]any on its first key that is not a string.
+// A mapping decodes to a map[string]any, and widens to a map[any]any on its first key that is not a string.
 func TestFixedTheDecoderKeepsTheKeyType(t *testing.T) {
 	for _, tc := range []struct {
 		src  string
@@ -43,9 +42,8 @@ func TestFixedTheDecoderKeepsTheKeyType(t *testing.T) {
 // TestFixedUseStringKeysReadsEveryKeyAsText: with the option, every scalar key
 // comes back as the text a map[string]any would hold it under.
 //
-// A decode into an any goes down the walk, which keys a mapping by what each key
-// resolves to, and it ignored the option: every document read the same with it
-// and without it. The option now sends the decode to the tree, which honors it.
+// The walk keys a mapping by what each key resolves to,
+// so this option sends a decode into an any to the tree, which honors it.
 func TestFixedUseStringKeysReadsEveryKeyAsText(t *testing.T) {
 	for _, tc := range []struct {
 		src  string
@@ -61,12 +59,10 @@ func TestFixedUseStringKeysReadsEveryKeyAsText(t *testing.T) {
 	}
 }
 
-// TestToJSONStringifies is the one of the three that is right to stringify, and
-// it is here so a fix to the other two does not take it with them.
+// TestToJSONStringifies checks that ToJSON writes a key that is not a string by its name.
 //
-// A JSON member name is a string, so ToJSON has no choice. What it must not do
-// is lose the type on the way -- see the integral-float departure, which is the
-// same stringification and is where the bug actually lives.
+// A JSON member name is a string, so ToJSON has no choice.
+// It keeps what the type gives the name: a float key keeps its '.', as "0.5" does.
 func TestToJSONStringifies(t *testing.T) {
 	for _, tc := range []struct{ src, want string }{
 		{src: "true: a\n", want: `{"true":"a"}`},

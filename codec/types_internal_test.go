@@ -63,24 +63,19 @@ func anAllowedOrderedMapRepeatOnEveryPathCases() iter.Seq[anAllowedOrderedMapRep
 		{src: "m: &m {x: 2}\nk: !!omap [{x: 1}, *m]\n", first: `{"m":{"x":2},"k":[{"x":1},{"x":2}]}`, last: `{"m":{"x":2},"k":[{"x":2}]}`},
 		// An alias to an anchored "!!omap", which the tokens read off the tree.
 		{src: "a: &o !!omap [{x: 1}, {x: 2}]\nb: *o\n", first: `{"a":[{"x":1},{"x":2}],"b":[{"x":1},{"x":2}]}`, last: `{"a":[{"x":2}],"b":[{"x":2}]}`},
-		// An entry that repeats its own key is one key written twice, and the
-		// tree read it as the wrong shape.
+		// An entry that repeats its own key has one key written twice, and is still a one-entry mapping.
 		{src: "k: !!omap [{a: 1, a: 2}]\n", first: `{"k":[{"a":1}]}`, last: `{"k":[{"a":2}]}`},
 		{src: "k: !!omap [{a: 1, a: 2}, {b: 3}]\n", first: `{"k":[{"a":1},{"b":3}]}`, last: `{"k":[{"a":2},{"b":3}]}`},
 		{src: "o: &o !!omap [{a: 1, a: 2}]\np: *o\n", first: `{"o":[{"a":1}],"p":[{"a":1}]}`, last: `{"o":[{"a":2}],"p":[{"a":2}]}`},
 	})
 }
 
-// TestAnOrderedMapKeyIsUniqueOnEveryPath holds the four readers of a document to
-// one answer about the keys of an "!!omap".
+// TestAnOrderedMapKeyIsUniqueOnEveryPath checks that the four readers of a document agree on the keys of an "!!omap".
 //
-// Section 3.2.1.1 holds an ordered map's keys to being unique as it holds a
-// mapping's. Each entry of an "!!omap" is a mapping of its own, so the parser
-// records a repeat across entries on the sequence, with the entry's index, and
-// every reader refuses it through that record. Each reader used to compare the
-// entries itself: ToJSON and the tokens compared the written JSON member names,
-// so they refused "1" beside "\"1\"" as a repeat, and the tree refused an entry
-// written as an alias as no entry at all.
+// Section 3.2.1.1 requires the keys of an ordered map to be unique, as in a mapping.
+// Each entry of an "!!omap" is a mapping of its own,
+// so the parser records a repeat across entries on the sequence, with the index of the entry.
+// Every reader rejects the repeat from that record.
 func TestAnOrderedMapKeyIsUniqueOnEveryPath(t *testing.T) {
 	for tc := range anOrderedMapKeyIsUniqueOnEveryPathCases() {
 		src, want := tc.src, tc.want

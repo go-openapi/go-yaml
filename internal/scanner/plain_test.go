@@ -44,9 +44,8 @@ func scanBoth(src string) (fast, slow []string, fastErr, slowErr error) {
 }
 
 // renderToken writes everything about a token the bulk skip could get wrong:
-// its type, its value, the stretch of source it was written as, and where it
-// stands. The extent is the thing the first attempt at a bulk skip lost, so it
-// is read back off the document rather than trusted.
+// its type, its value, the stretch of source it was written as, and where it stands.
+// The extent is read back off the document, so the comparison sees a wrong offset.
 func renderToken(src string, tk *token.Token) string {
 	start, end := tk.Position.Offset(), tk.EndOffset()
 	origin := "<out of range>"
@@ -79,18 +78,16 @@ func itoa[T int | int32](i T) string {
 	return string(b)
 }
 
-// TestAlnumRunReadsWhatTheByteLoopReads decides whether the bulk skip is right.
+// TestAlnumRunReadsWhatTheByteLoopReads checks that the bulk skip and the byte loop scan the same tokens.
 //
-// Stepping over a run of characters in one go has broken something different
-// each of the three times it was tried before -- four origin recordings lost, a
-// mask that borrowed across lanes, a token boundary that moved on a blank line
-// -- and each was a piece of scanner state that is consistent only because it
-// is advanced a character at a time. None of those was caught by a test of the
-// scanner's output on a document anybody would write.
+// Some of the scanner's state stays consistent only because it advances one character at a time.
+// Stepping over a run of characters in one go can lose an origin recording, borrow across the lanes of a mask,
+// or move a token boundary on a blank line.
+// Checking the scanner's output on ordinary documents catches none of these.
 //
-// So the two paths are run over the same source and every token compared: the
-// type, the value, the text it was written as, and all four numbers of its
-// position. A disagreement names the document and the token.
+// So the test runs the two paths over the same source and compares every token:
+// the type, the value, the source text, and all four numbers of its position.
+// A disagreement names the document and the token.
 func TestAlnumRunReadsWhatTheByteLoopReads(t *testing.T) {
 	seeds, err := fuzzseeds.All()
 	require.NoError(t, err)
@@ -154,8 +151,8 @@ func TestTokenizePlainScalars(t *testing.T) {
 // TestATabInsideAPlainScalarIsContent checks that a tab between two characters of a plain scalar stays in its value,
 // and that the column counts it.
 //
-// nb-ns-plain-in-line is (s-white* ns-plain-char)*, and s-white is a space or a tab, so an interior tab is content.
-// The tab arm of Scanner.scan put the tab in the origin and not in the buffer, so "k: a\tb" read "ab".
+// nb-ns-plain-in-line is (s-white* ns-plain-char)*, and s-white is a space or a tab, so an interior tab is content:
+// "k: a\tb" reads "a\tb".
 // A tab that opens a line, or that no text follows, separates and stays out of the value.
 func TestATabInsideAPlainScalarIsContent(t *testing.T) {
 	t.Parallel()
@@ -216,7 +213,8 @@ func TestATabInsideAPlainScalarIsContent(t *testing.T) {
 
 	t.Run("the column counts the tab", func(t *testing.T) {
 		// bufferedToken counts the buffer back from the column to find where a scalar starts,
-		// so a tab in the buffer that left the column alone put the scalar one column early.
+		// so a tab in the buffer has to move the column.
+		// Otherwise the scalar would stand one column early.
 		for _, tc := range []struct {
 			src    string
 			value  string
@@ -281,8 +279,8 @@ func plainNumberCases() iter.Seq[testscanner.Case] {
 		},
 		{
 			Name: "number/leading-zero",
-			// A leading zero made a number octal in YAML 1.1. The 1.2 decimal form is "[-+]?
-			// [0-9]+", which reads the zero and nothing into it.
+			// A leading zero makes a number octal in YAML 1.1.
+			// The 1.2 decimal form is "[-+]? [0-9]+", which reads the zero and nothing into it.
 			YAML: `0100`,
 			Tokens: []testscanner.WantToken{
 				{
@@ -349,8 +347,8 @@ func plainNumberCases() iter.Seq[testscanner.Case] {
 		},
 		{
 			Name: "number/leading-zero-with-non-octal-digits",
-			// 9 and 8 are not octal digits, so this was a string under YAML 1.1. Under 1.2 it is a decimal number that opens
-			// with a zero.
+			// 9 and 8 are not octal digits, so this is a string under YAML 1.1.
+			// Under 1.2 it is a decimal number that opens with a zero.
 			YAML: `098765`,
 			Tokens: []testscanner.WantToken{
 				{

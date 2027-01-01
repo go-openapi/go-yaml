@@ -42,17 +42,16 @@ func refuses(t *testing.T, src string) string {
 	return err.Error()
 }
 
-// TestFixedAKeyIsNamedByItsType is the naming half.
+// TestFixedAKeyIsNamedByItsType checks the name a map[string]any gives each key.
 //
-// Every one of these was named by the source text, or by Go's %v on the
-// resolved value, before 2026-09-10. 1e3 keyed "1000" and 1.0 keyed "1", so a
-// float lost the fact that it was one.
+// The name comes from the key's type and value, and not from the source text or from Go's %v.
+// A float keeps a '.', so "1e3" is named "1000.0" and "1.0" is named "1.0".
 func TestFixedAKeyIsNamedByItsType(t *testing.T) {
 	for _, tc := range []struct{ src, key string }{
 		{src: "1.0: a\n", key: "1.0"},
 		{src: "1e3: a\n", key: "1000.0"},
 		{src: "1.5e3: a\n", key: "1500.0"},
-		// Zero's canonical form carries no sign, §10.2.1.4.
+		// Zero's canonical form carries no sign, section 10.2.1.4.
 		{src: "-0.0: a\n", key: "0.0"},
 		{src: "0.5: a\n", key: "0.5"},
 
@@ -77,10 +76,9 @@ func TestFixedAKeyIsNamedByItsType(t *testing.T) {
 	}
 }
 
-// TestFixedTwoKeysOfOneTypeAndName Conflict is the uniqueness half.
+// TestFixedTwoKeysOfOneTypeAndNameConflict checks that two spellings of one key are an error.
 //
-// Every one of these was read without complaint before 2026-09-10, silently
-// keeping the last value: two spellings of one key, and a value gone.
+// Reading them would keep the last value and lose the other.
 func TestFixedTwoKeysOfOneTypeAndNameConflict(t *testing.T) {
 	for _, src := range []string{
 		"007: a\n7: b\n",
@@ -91,9 +89,7 @@ func TestFixedTwoKeysOfOneTypeAndNameConflict(t *testing.T) {
 		"true: a\nTrue: b\n",
 		".inf: a\n.Inf: b\n",
 		".nan: a\n.NaN: b\n",
-		// Zero carries no sign in its canonical form, §10.2.1.3 and §10.2.1.4.
-		// Both read as two entries until 2026-09-11, and the float pair lost a
-		// value.
+		// Zero carries no sign in its canonical form, sections 10.2.1.3 and 10.2.1.4.
 		"-0: a\n0: b\n",
 		"-0.0: a\n0.0: b\n",
 	} {
@@ -120,12 +116,9 @@ func TestFixedTwoTypesAreTwoKeys(t *testing.T) {
 // TestFixedAnExplicitFloatTagOnAKeyKeepsItsFloatness: writing the tag changes
 // nothing about the name, which is what writing it should do.
 //
-// Found on 2026-09-10 by the two converters in this library disagreeing with
-// each other: ToJSON wrote "226.0" for both spellings and the decoder "226" for
-// the tagged one. They read one node→name walk now, [ast.KeyName], which
-// resolves a tag rather than stepping over it -- so "!!float 226" is the float
-// 226.0 and is named "226.0", where stripping the tag would have read the
-// token "226" and named it after an integer.
+// [ast.KeyName] names a key for ToJSON and for the decoder, and it resolves the tag.
+// So "!!float 226" is the float 226.0 and is named "226.0".
+// Skipping the tag would name it "226", after an integer.
 func TestFixedAnExplicitFloatTagOnAKeyKeepsItsFloatness(t *testing.T) {
 	assert.Contains(t, named(t, "226.0: x\n"), "226.0", "untagged, the float keeps its name")
 	assert.Contains(t, named(t, "!!float 226.0: x\n"), "226.0",
@@ -149,13 +142,9 @@ func TestFixedAnExplicitFloatTagOnAKeyKeepsItsFloatness(t *testing.T) {
 // named by the decimal it denotes, and writing "!!int" in front of it changes
 // nothing.
 //
-// Found on 2026-09-09. Three walks reached a tagged key -- [ast.KeyName],
-// [ast.KeyIdentity] and the parser's duplicate check -- and each carried its own
-// copy of the tag switch, handing token.IntegerType over whatever base the
-// scalar was written in. So "!!int 0x10: v" named the key "0x10" where
-// "0x10: v" named it "16", and the two spellings passed the duplicate check as
-// different keys and then collided in the decoder, which kept the second value
-// and dropped the first with no error. They read [ast.TaggedKeyName] now.
+// [ast.KeyName], [ast.KeyIdentity] and the parser's duplicate check all read [ast.TaggedKeyName],
+// which reads the base the scalar is written in.
+// So "!!int 0x10: v" and "0x10: v" both name the key "16", and a mapping that holds both is an error.
 func TestFixedAnExplicitIntTagOnAKeyKeepsItsBase(t *testing.T) {
 	for _, tc := range []struct{ src, key string }{
 		{src: "0x10: v\n", key: "16"},
@@ -197,16 +186,13 @@ func TestFixedAnExplicitIntTagOnAKeyKeepsItsBase(t *testing.T) {
 // document's schema says what base the digits are written in, so the same
 // characters are one integer under 1.1 and no integer at all under 1.2.
 //
-// ast.readsAsInteger sniffed the base with strconv.ParseInt(text, 0, 64) --
-// Go's rule, not YAML's. It takes a sign on a hex number, a capital "X", a "0b"
-// prefix and "_" separators, so every one of these resolved whatever the
-// document declared, and then decoded to 0 while the key walk named it after
-// the text. The base comes from the type the scanner gave the scalar now, and
-// the scanner typed it under the schema the document declared.
+// The base comes from the type the scanner gives the scalar, under the schema the document declares.
+// strconv.ParseInt(text, 0, 64) would be wrong here.
+// It follows Go's rule, and takes a sign on a hex number,
+// a capital "X", a "0b" prefix and "_" separators at any version.
 //
-// The two paths are checked together on purpose: the value a document decodes
-// to and the name its key is addressed by come from one reading, and 81 is what
-// happens when they part.
+// The test checks the two paths together,
+// because the value a document decodes to and the name of its key have to come from one reading.
 func TestAnIntegerTagReadsTheBaseTheSchemaTyped(t *testing.T) {
 	const under11 = "%YAML 1.1\n---\n"
 
@@ -243,19 +229,16 @@ func TestAnIntegerTagReadsTheBaseTheSchemaTyped(t *testing.T) {
 // as a number, writing the tag gives the same number; where it does not, the
 // tag is refused.
 //
-// The tag names the type, not the spelling. ast.readsAsInteger and
-// ast.readsAsFloat sniffed the text with Go's rules -- strconv.ParseInt at base
-// 0 and strconv.ParseFloat -- so a tag accepted spellings the document's own
-// schema had already read as strings, and the value that came back was 0 or
-// Go's own reading of the characters.
+// The tag names the type, and the document's schema decides which characters write a value of that type.
+// Go's own rules, in strconv.ParseInt at base 0 and in strconv.ParseFloat,
+// accept text that the schema reads as a string.
 func TestATagIsNoLaxerThanTheBareSpelling(t *testing.T) {
 	const under11 = "%YAML 1.1\n---\n"
 
 	t.Run("a spelling 1.1 does not have", func(t *testing.T) {
-		// 1.1's octal is a leading zero and its decimal may not open with one,
-		// so "09" is neither; "0o17" is 1.2's octal, which 1.1 has no form for.
-		// Both fell back to a decimal parse: "!!int 09" was 9 and
-		// "!!int 0o17" was 15, where the bare scalars are the strings.
+		// 1.1's octal is a leading zero and its decimal may not open with one, so "09" is neither;
+		// "0o17" is 1.2's octal, which 1.1 has no form for.
+		// A decimal parse would read "!!int 09" as 9 and "!!int 0o17" as 15, where the bare scalars are strings.
 		for _, text := range []string{"09", "0o17", "08", "0o0", "0O17", "0X10", "+0o17", "0_9"} {
 			assert.Equalf(t, text, valueOf(t, under11+"k: "+text+"\n"),
 				"%q is a string under 1.1", text)

@@ -61,9 +61,8 @@ func TestEncoder_JSON(t *testing.T) {
 	require.Equal(t, expect, actual)
 }
 
-// TestFixedJSONStyleQuotesEveryMemberName: [codec.JSON] wrote a key that is not
-// a string as YAML spells it, so "1: a" came out {1: "a"} -- not JSON, and
-// json.Valid says so. ToJSON wrote {"1":"a"} for the same document all along.
+// TestFixedJSONStyleQuotesEveryMemberName checks that [codec.JSON] quotes a key that is not a string:
+// "1: a" is {"1": "a"}, the JSON that ToJSON writes for the same document.
 func TestFixedJSONStyleQuotesEveryMemberName(t *testing.T) {
 	for tc := range fixedJSONStyleQuotesEveryMemberNameCases() {
 		var v any

@@ -27,10 +27,8 @@ import (
 	"github.com/go-openapi/testify/v2/require"
 )
 
-// toJSONViaValues is the converter ToJSON was until it began writing the
-// document as the parser finished it: unmarshal into an ordered map, marshal
-// that back out. It is kept here as the oracle the folding converter is held
-// to.
+// toJSONViaValues decodes src into an ordered map and encodes the result as JSON.
+// The tests compare ToJSON with it.
 func toJSONViaValues(src []byte) ([]byte, error) {
 	var v any
 	if err := codec.Unmarshal(src, &v, codec.UseOrderedMap(), treeOnly()); err != nil {
@@ -40,16 +38,13 @@ func toJSONViaValues(src []byte) ([]byte, error) {
 	return codec.Marshal(v, codec.JSON())
 }
 
-// TestToJSONMatchesTheValueConverter converts every document of the corpus both
-// ways and compares the values that come back.
+// TestToJSONMatchesTheValueConverter converts every document of the corpus with ToJSON and with toJSONViaValues,
+// the value converter, and compares the results.
 //
-// The two are compared as JSON values rather than as bytes: the folding
-// converter writes compactly and the value converter wrote a space after every
-// ':' and ',', which is a difference in spelling and not in content.
+// It compares JSON values and not bytes:
+// ToJSON writes compactly, and the value converter writes a space after every ":" and ",".
 //
-// A document the value converter cannot write as JSON at all is skipped, and so
-// is a difference knownJSONDivergence names as one the folding converter makes
-// on purpose.
+// It skips a document the value converter cannot write as JSON, and a difference that knownJSONDivergence accepts.
 func TestToJSONMatchesTheValueConverter(t *testing.T) {
 	t.Parallel()
 
@@ -59,26 +54,13 @@ func TestToJSONMatchesTheValueConverter(t *testing.T) {
 		got, gotErr := codec.ToJSON([]byte(src.text))
 
 		if errors.Is(gotErr, yamlerrors.ErrNotJSON) {
-			// ToJSON parses with parser.WithJSONCompatible, so it refuses a
-			// document JSON has no spelling for: a collection used as a mapping
-			// key or an alias naming one, an infinity or NaN, and a cycle.
+			// ToJSON parses with parser.WithJSONCompatible, so it rejects a document JSON cannot hold:
+			// a collection used as a mapping key or an alias to one, an infinity or NaN, and a cycle.
 			//
-			// The value converter answered the first three by inventing a
-			// spelling, "[a b]" for the key and null for the number, so there
-			// is nothing there to agree about, and a cycle it refuses too.
-			//
-			// It may also refuse for a reason of its own, and the reason is not
-			// enumerated here. This assertion used to require a cycle and broke
-			// on a mutant that is malformed twice over: ToJSON refused it for
-			// the "-.inf" it carries and the value converter refused it for the
-			// "!!bool tru" it also carries, both correctly. Listing the
-			// permitted refusals means re-listing them every time the parser
-			// learns to refuse something new.
-			//
-			// Nothing is lost by not constraining it. ToJSON has already
-			// refused, so there is no output to compare; the direction that
-			// matters -- one converter accepting what the other refuses -- is
-			// asserted in the branch below.
+			// The value converter may reject the document too,
+			// for that reason or for another one, or may write it its own way.
+			// Do not compare the reasons:
+			// a document can be wrong in two ways, and each converter then reports another one.
 			if wantErr != nil {
 				t.Logf("%s: ToJSON refuses it as not JSON and the value converter refuses it too: %v",
 					src.name, firstLine(wantErr.Error()))
@@ -97,8 +79,7 @@ func TestToJSONMatchesTheValueConverter(t *testing.T) {
 			continue
 		}
 		if wantErr != nil || gotErr != nil {
-			// Both must refuse, and for the same reason: a converter that
-			// accepts what the other refuses is a different converter.
+			// Both must reject the document.
 			assert.Equalf(t, wantErr != nil, gotErr != nil,
 				"%s: value converter err=%v, folding converter err=%v", src.name, wantErr, gotErr)
 
@@ -107,9 +88,9 @@ func TestToJSONMatchesTheValueConverter(t *testing.T) {
 
 		wantValue, err := readJSON(want)
 		if err != nil {
-			// The value converter wrote something no JSON parser reads. There
-			// is nothing to compare against; the folding converter is held to
-			// writing JSON, which is the whole of the fix.
+			// The value converter wrote text that is not JSON:
+			// a control character takes YAML's "\a" escape, for example.
+			// Only ToJSON has to write JSON.
 			_, gotErr := readJSON(got)
 			require.NoErrorf(t, gotErr,
 				"%s: value converter wrote %q, which is not JSON, and the folding converter wrote %q, which is not JSON either",
@@ -149,25 +130,10 @@ func TestToJSONMatchesTheValueConverter(t *testing.T) {
 		compared, skipped, refused)
 }
 
-// knownJSONDivergence names a difference the folding converter makes on
-// purpose, given the two values that came back.
+// knownJSONDivergence reports whether two values differ only in a way this test accepts, and returns the reason.
 //
-// One so far, a place where the value converter lost something on its way
-// through Go values: a number too wide for int64 or float64 went out as a
-// quoted string. It is a number and is written as one.
-//
-// Two more are not visible here because the value converter's output is not
-// JSON at all and the comparison never reaches this: a control character went
-// out with YAML's "\a" escape, which JSON has no spelling for, and a merge key
-// wrote every merged entry and then the mapping's own, so an overridden key was
-// written twice.
-//
-// Two have stopped being divergences. Infinity and NaN were written bare as
-// ".inf" and ".nan"; the folding converter refuses them. A collection reached
-// through an alias key -- "? *x", where the anchor names one -- went out as Go
-// printed it, "[a b]", against the key's own JSON ["a","b"]; the parser follows
-// the alias to what it names and refuses the key, so neither converter writes
-// it.
+// The value converter may write a number too wide for an int64 or a float64 as a quoted string.
+// ToJSON writes it as a number.
 func knownJSONDivergence(want, got any) (string, bool) {
 	wantText, isText := want.(string)
 
@@ -176,19 +142,14 @@ func knownJSONDivergence(want, got any) (string, bool) {
 		return "", false
 	}
 
-	// Compared by value and not through a float64, because the numbers this
-	// fires on are exactly the ones a float64 cannot hold: a big.Int of forty
-	// digits, a big.Float of -2.91e+1267. Float64 conversion returned a range
-	// error for those and the excuse never fired.
+	// Compare by value and not through a float64, which returns a range error for these numbers:
+	// a big.Int of forty digits, or a big.Float of -2.91e+1267.
 	if sameNumber(json.Number(wantText), gotNumber) {
 		return "a number too wide for a machine word is written as a number, not a string", true
 	}
 
-	// A recorded defect rather than a spelling difference: an explicit "!!int"
-	// on an integer past a machine word makes ToJSON write math.MinInt64,
-	// whatever the value and whatever its sign. Untagged, it writes the number;
-	// the decoder reads either as a big.Int. Pinned in
-	// TestDefectAnIntTagOnAWideIntegerWritesMinInt64.
+	// Accepts math.MinInt64 from ToJSON for an explicit "!!int" on an integer wider than a machine word.
+	// TestFixedAnIntTagOnAWideIntegerKeepsItsDigits checks that ToJSON keeps the digits, so this case should not occur.
 	if gotNumber.String() == "-9223372036854775808" && wantText != gotNumber.String() {
 		return "an explicit !!int on a wide integer makes ToJSON write MinInt64", true
 	}
@@ -217,19 +178,12 @@ func keyNamingTheSameNumber(g map[string]any, k string) (any, bool) {
 	return nil, false
 }
 
-// numberBeyondBigFloat is the recorded defect, and it is the decoder's rather
-// than the converter's.
+// numberBeyondBigFloat accepts a zero from the value converter where ToJSON writes a number past big.Float's exponent.
 //
-// A big.Float holds its exponent in an int32, so a number past 1e2147483647
-// cannot be parsed into one. The decoder falls back to a float64 there and
-// hands back **zero**, with nothing reported -- so the value converter, which
-// goes through the decoder, writes 0 where ToJSON writes what the document
-// said.
-//
-// ToJSON is right and is not excused here. JSON puts no bound on the magnitude
-// of a number: RFC 8259 §6 says an implementation *may* set limits and warns
-// about interoperability, and forbids nothing. A reader holding the value in a
-// big.Float or a json.Number reads it back exactly.
+// A big.Float holds its exponent in an int32, so it cannot hold a number past 1e2147483647.
+// The decoder reads such a number as an infinity, so this case should not occur.
+// ToJSON writes the digits of the document:
+// RFC 8259 section 6 lets an implementation set limits on a number, and sets none itself.
 func numberBeyondBigFloat(want, got any) (string, bool) {
 	gotNumber, isNumber := got.(json.Number)
 	if !isNumber {
@@ -252,17 +206,15 @@ func numberBeyondBigFloat(want, got any) (string, bool) {
 	return "the decoder reads a number past big.Float's exponent as zero, where ToJSON writes the text", true
 }
 
-// jsonCounterpart returns the value got holds for want's key k: under k
-// itself, or under a name one of the two converters gives the key differently,
-// which is a recorded defect rather than a disagreement about the document.
+// jsonCounterpart returns the value got holds for want's key k:
+// under k itself, or under another name of the same number, and it then adds the reason to excused.
 func jsonCounterpart(got map[string]any, k string, excused *[]string) (any, bool) {
 	if other, found := got[k]; found {
 		return other, true
 	}
 
-	// An explicit "!!float" on a key loses its float-ness through the decoder,
-	// so the value converter writes "226" where ToJSON writes "226.0".
-	// Untagged, both write "226.0".
+	// Accepts "226" from the value converter where ToJSON writes "226.0" for a key under an explicit "!!float".
+	// Both name such a key "226.0", so this case should not occur.
 	if float, renamed := got[k+".0"]; renamed {
 		*excused = append(*excused,
 			"an explicit !!float on a key is named as an integer through the decoder")
@@ -270,11 +222,8 @@ func jsonCounterpart(got map[string]any, k string, excused *[]string) (any, bool
 		return float, true
 	}
 
-	// The other way a key is named twice: a float key written the long way
-	// keeps its source text through ToJSON. "? 1e3" over ": x" converts to
-	// {"1e3":"x"} where "1e3: x" converts to {"1000.0":"x"}, and the decoder
-	// names both "1000.0". Pinned in
-	// TestDefectToJSONNamesALongFormFloatKeyByItsText.
+	// A float key with more digits than a float64 holds has two names.
+	// ToJSON names it by its digits, and the value converter by the float64 it rounds to.
 	if number, renamed := keyNamingTheSameNumber(got, k); renamed {
 		*excused = append(*excused,
 			"a float key written the long way keeps its source text through ToJSON")
@@ -287,11 +236,9 @@ func jsonCounterpart(got map[string]any, k string, excused *[]string) (any, bool
 
 // sameJSON compares two decoded documents, with numbers compared by value.
 //
-// UseNumber keeps a number as the text it was written with, and the two
-// converters legitimately spell one number two ways: 4.810363808109991e-10 and
-// 0.0000000004810363808109991 are the same number and neither is wrong. So the
-// comparison reads them as arbitrary-precision decimals rather than as text,
-// which is the only way to be both magnitude-safe and spelling-safe.
+// UseNumber keeps a number as the text it was written with,
+// and the two converters may write one number two ways, such as 4.810363808109991e-10 and 0.0000000004810363808109991.
+// So sameNumber compares them by value.
 func sameJSON(want, got any, excused *[]string) bool {
 	switch w := want.(type) {
 	case json.Number:
@@ -304,9 +251,7 @@ func sameJSON(want, got any, excused *[]string) bool {
 			return true
 		}
 
-		// A leaf that differs may still be a recorded defect, and the
-		// comparison has to say so here rather than at the document, which is
-		// where the difference is not.
+		// Accept a known difference on this one value, and go on with the rest of the document.
 		if reason, known := numberBeyondBigFloat(w, g); known {
 			*excused = append(*excused, reason)
 
@@ -354,18 +299,14 @@ func sameJSON(want, got any, excused *[]string) bool {
 	}
 }
 
-// sameNumber compares two JSON numbers, at the width the value actually has.
+// sameNumber compares two JSON numbers.
 //
-// A number both sides can hold in a float64 is compared as one, because that is
-// what such a number denotes and the two converters reach it by different
-// routes: one round-trips through a double and writes the shortest text back,
-// the other writes what the document said. -18097.449829101555 and
-// -18097.4498291015562 are one double spelled two ways, and neither is wrong.
+// It compares two numbers a float64 can hold as float64s.
+// One converter writes the shortest text of the float64 and the other the digits of the document:
+// -18097.449829101555 and -18097.4498291015562 are one float64.
 //
-// A number too wide for a double is compared exactly, as an arbitrary-precision
-// decimal. That is the case this function exists for: JSON puts no bound on
-// magnitude and ToJSON writes what the document said, so "1e400" has to survive
-// the comparison rather than fail it.
+// It compares a number too wide for a float64 exactly, as an arbitrary-precision decimal.
+// JSON sets no bound on magnitude, and ToJSON writes "1e400" as the document does.
 func sameNumber(a, b json.Number) bool {
 	const precision = 512
 
@@ -386,19 +327,11 @@ func sameNumber(a, b json.Number) bool {
 	return x.Cmp(y) == 0
 }
 
-// readJSON decodes with UseNumber, so a number keeps the text it was written
-// with instead of going through a float64.
+// readJSON decodes with UseNumber, so a number keeps the text it was written with.
 //
-// That matters here rather than being a nicety. JSON puts no bound on the
-// magnitude of a number -- RFC 8259 §6 says an implementation *may* set limits
-// and warns about interoperability, and forbids nothing -- and ToJSON writes
-// what the document said on purpose, so "1e400" is a number it is right to
-// emit. Unmarshalling into an `any` maps every number to a float64 and refuses
-// that one, which would have made this test call a correct conversion a
-// failure.
-//
-// It also makes the comparison stricter: two converters that write "1" and
-// "1.0" for the same value now differ, where a float64 hid it.
+// ToJSON writes the digits of the document, and "1e400" is valid JSON:
+// RFC 8259 section 6 lets an implementation set limits on a number, and sets none itself.
+// Decoding into an any without UseNumber converts every number to a float64 and rejects that one.
 func readJSON(text []byte) (any, error) {
 	dec := json.NewDecoder(bytes.NewReader(text))
 	dec.UseNumber()
@@ -472,21 +405,15 @@ func firstLine(text string) string {
 	return text
 }
 
-// TestToJSONSpelling checks the text ToJSON writes, not the value it stands for.
+// TestToJSONSpelling checks the text ToJSON writes.
 //
-// A float keeps the digits the document wrote wherever JSON spells a number the
-// same way, so "1e3" stays "1e3" and a value of twenty-five significant digits
-// keeps all of them. Where JSON spells it differently -- ".5", "5.", "007.5",
-// "+1.5" -- the text is rewritten to JSON's grammar, digit for digit. Written
-// through a Go value, "+0.12345678901234567890123" was rounded to seventeen
-// digits and ".5e10" came out as 5e+09. YAML 1.1's base-60 floats and its octal
-// integers under "!!float" have no such rewrite and are written as their value.
+// A float keeps the digits of the document where JSON writes a number the same way:
+// "1e3" stays "1e3", and a value of twenty-five significant digits keeps all of them.
+// ToJSON rewrites ".5", "5.", "007.5" and "+1.5" to JSON's grammar, digit for digit.
+// It writes YAML 1.1's base-60 floats, and its octal integers under "!!float", as their value.
 //
-// TestToJSONMatchesTheValueConverter compares what json.Unmarshal reads back,
-// and JSON has one number type: it cannot tell 1.0 from 1, so a converter that
-// stopped writing the fractional part passed it. A document that wrote a float
-// and converts back to YAML should still hold one, since a bare "1" reads as an
-// integer.
+// TestToJSONMatchesTheValueConverter cannot check this, because JSON has one number type and 1.0 equals 1 there.
+// The fractional part matters: converted back to YAML, a bare "1" reads as an integer.
 func TestToJSONSpelling(t *testing.T) {
 	for tc := range toJSONSpellingCases() {
 		t.Run(tc.src, func(t *testing.T) {
@@ -535,9 +462,7 @@ func toJSONSpellingCases() iter.Seq[toJSONSpellingCase] {
 		{"a: 1.5\n", `{"a":1.5}`},
 		{"a: -0.0\n", `{"a":-0.0}`},
 		{"a: 3\n", `{"a":3}`},
-		// "-0" is a JSON number and keeps its sign, as "-0.0" above does. Reading
-		// it through strconv wrote it back as "0", so one converter dropped a sign
-		// the other kept.
+		// "-0" is a JSON number and keeps its sign, as "-0.0" does.
 		{"a: -0\n", `{"a":-0}`},
 		{"a: -9223372036854775808\n", `{"a":-9223372036854775808}`},
 		{"a: 18446744073709551615\n", `{"a":18446744073709551615}`},
@@ -552,22 +477,14 @@ func toJSONSpellingCases() iter.Seq[toJSONSpellingCase] {
 	})
 }
 
-// TestToJSONRefusesWhatJSONCannotSpell records the documents ToJSON stops on
-// rather than inventing a spelling for.
+// TestToJSONRefusesWhatJSONCannotSpell checks the documents that ToJSON rejects with ErrNotJSON.
 //
-// It parses with parser.WithJSONCompatible. A collection used as a mapping key
-// used to be written as the key's own JSON text -- {"[\"a\",\"b\"]":1} -- which
-// no reader takes apart again, and the infinities and NaN used to be written as
-// null, which loses them without saying so.
+// JSON has no collection as a member name, no infinity, no NaN and no cycle.
+// ToJSON parses with parser.WithJSONCompatible, which rejects them.
+// Writing the collection's JSON text as the name, or null for the number, would lose the value with no error.
 //
-// An alias naming a collection goes with them: "a: &x [1, 2]" then "? *x" wrote
-// {"a":[1,2],"[1,2]":3}, and the decoder wrote "[1 2]" for the same key. The
-// parser follows the alias to what its anchor names, however deep in the
-// document the anchor sits.
-//
-// So does a cycle, which JSON cannot hold anywhere: the conversion read the
-// alias as naming an anchor it had not finished writing and reported it as
-// missing, which said nothing about the cycle.
+// The parser resolves an alias used as a key, however deep its anchor is,
+// so "? *x" is rejected where x names a collection.
 func TestToJSONRefusesWhatJSONCannotSpell(t *testing.T) {
 	for tc := range toJSONRefusesWhatJSONCannotSpellCases() {
 		src, want := tc.src, tc.want
@@ -617,11 +534,9 @@ func toJSONRefusesWhatJSONCannotSpellCases() iter.Seq[toJSONRefusesWhatJSONCanno
 // TestToJSONConvertsTheFirstDocument holds ToJSON to the document Unmarshal
 // reads, whatever the first document of the stream is.
 //
-// A document written as nothing between its markers hands over no node at all,
-// so the writer counted the bodies it saw and made "---" over "---" over
-// "b: 2" convert the second document as though it were the first --
-// {"b":2} where the decoder reads null. Which document a node belongs to is
-// parser.Step.Document's to say, and the writer reads it.
+// An empty document has no node,
+// so counting the nodes at the root would take "b: 2" for the first document of "---" over "---" over "b: 2".
+// The writer reads the document number from parser.Step.Document.
 func TestToJSONConvertsTheFirstDocument(t *testing.T) {
 	for tc := range toJSONConvertsTheFirstDocumentCases() {
 		t.Run(tc.name, func(t *testing.T) {
@@ -728,9 +643,8 @@ func toJSONConvertsTheFirstDocumentCases() iter.Seq[toJSONConvertsTheFirstDocume
 	})
 }
 
-// TestToJSONReadsThePastTheFirstDocument is the other half of the contract: the
-// rest of the stream is converted and thrown away, so a document JSON has no
-// spelling for is refused wherever it stands rather than half-answered.
+// TestToJSONReadsThePastTheFirstDocument checks that ToJSON converts the rest of the stream too and drops the result.
+// It returns an error for a document JSON cannot hold, wherever it is in the stream.
 func TestToJSONReadsThePastTheFirstDocument(t *testing.T) {
 	for tc := range toJSONReadsThePastTheFirstDocumentCases() {
 		t.Run(tc.says, func(t *testing.T) {
@@ -758,8 +672,7 @@ func toJSONReadsThePastTheFirstDocumentCases() iter.Seq[toJSONReadsThePastTheFir
 		{src: "a: 1\n---\nb: *nope\n", says: `could not find alias "nope"`},
 		{src: "a: 1\n---\n&x [ *x ]\n", says: "a cycle cannot be written as JSON"},
 
-		// And it still reads past a first document that wrote nothing, which is
-		// the case the skip used to hide.
+		// The first document is empty.
 		{src: "---\n---\nb: .inf\n", says: "JSON has no number for .inf"},
 		{src: "---\n---\n[a]: 1\n", says: "a sequence cannot be a JSON key"},
 	})
@@ -768,10 +681,8 @@ func toJSONReadsThePastTheFirstDocumentCases() iter.Seq[toJSONReadsThePastTheFir
 // TestToJSONReadsTheTagsItKnows records what each tag of the YAML type
 // repository converts to, and that a tag it does not know is transparent.
 //
-// A tag written out reaches the converter differently from one left implicit,
-// and "!!merge <<: *base" is where that mattered: the merge machinery looked
-// for an ast.MergeKeyNode and the key arrived wrapped in a tag, so the "<<"
-// was written as a key with no value and the JSON did not parse.
+// An explicit tag reaches the converter as a node around the value.
+// In "!!merge <<: *base", the merge key is inside a tag node, and the converter must still merge.
 func TestToJSONReadsTheTagsItKnows(t *testing.T) {
 	for tc := range toJSONReadsTheTagsItKnowsCases() {
 		t.Run(tc.name, func(t *testing.T) {
@@ -843,12 +754,8 @@ func toJSONReadsTheTagsItKnowsCases() iter.Seq[toJSONReadsTheTagsItKnowsCase] {
 // decimal exponent is past ±1000, which every path reads as an infinity of its
 // sign, or zero.
 //
-// Two faults sat past the bound. A number past big.Float's own range decoded to
-// 0 -- "1e2147483647" read as zero on the walk and the tree. And a number
-// inside big.Float's range stalled every reader when written as a key: naming
-// it wrote it as decimal, in time that grew about with the square of the
-// exponent, so "1e10000000: a" took over a minute to parse. A key is now named
-// by its digits, from the text, and "1e10000000" stays apart from ".inf".
+// A key past the bound is named by the digits of its text, so "1e10000000" and ".inf" are two keys.
+// Do not write such a number as a decimal to name it: the time grows with about the square of the exponent.
 func TestAFloatPastTheExponentBoundIsAnInfinityOrZero(t *testing.T) {
 	inf := math.Inf(1)
 
@@ -898,7 +805,7 @@ func TestAFloatPastTheExponentBoundIsAnInfinityOrZero(t *testing.T) {
 			require.NoErrorf(t, codec.Unmarshal([]byte(src), &names), "%q", src)
 			assert.Lenf(t, names, 2, "%q", src)
 
-			// One float64 to Go.
+			// The two keys are one float64 in Go.
 			var walked any
 			assert.ErrorIsf(t, codec.Unmarshal([]byte(src), &walked), yamlerrors.ErrDuplicateKey, "the walk: %q", src)
 			var tree codec.MapSlice
@@ -928,20 +835,12 @@ func aFloatPastTheExponentBoundIsAnInfinityOrZeroCases() iter.Seq[aFloatPastTheE
 	})
 }
 
-// TestAFloatPastTheExponentBoundConvertsToTheNumberWritten covers ToJSON and
-// ToJSONTokens on a float past ±1000.
-//
-// The decoder reads one as an infinity or zero, as Go's types require. JSON
-// bounds no number, so both converters write the digits -- but only where the
-// document spelled them as JSON does. "+1e1001", "1.e1001" and every spelling
-// under "!!float" were read as the infinity and written as null, and
-// "!!float 1e-1001" as 0.0.
 // TestFixedAMergedKeyIsNotFoldedIntoAJSONMember merges a key that writes the JSON member of a key of another kind,
-// 1 and "1", under both spellings of a merge: a bare "<<" under %YAML 1.1, and "!!merge <<" under 1.2.
+// 1 and "1", under both forms of a merge: a bare "<<" under %YAML 1.1, and "!!merge <<" under 1.2.
 //
-// YAML holds both keys. The converter compared a merged key with the mapping's keys by JSON name alone, so it dropped
-// the merged value with no error: "b: {<<: *m, 1: own}" over m = {"1": merged} gave {"1":"own"}. The same two keys
-// written in one mapping are rejected with ErrNotJSON. A merged key of the same kind is still overridden.
+// YAML holds both keys and a JSON object cannot,
+// so ToJSON rejects the document with ErrNotJSON, as it does when one mapping writes both keys.
+// A merged key of the same kind is overridden.
 func TestFixedAMergedKeyIsNotFoldedIntoAJSONMember(t *testing.T) {
 	const clash = `two keys write the JSON member "1", first defined at`
 	spellings := []struct{ header, merge string }{
@@ -998,6 +897,11 @@ func TestFixedAMergedKeyIsNotFoldedIntoAJSONMember(t *testing.T) {
 }
 
 func TestAFloatPastTheExponentBoundConvertsToTheNumberWritten(t *testing.T) {
+	// TestAFloatPastTheExponentBoundConvertsToTheNumberWritten checks ToJSON and ToJSONTokens on a float
+	// whose decimal exponent is past +1000 or -1000.
+	//
+	// The decoder reads one as an infinity or zero, as Go's types require.
+	// JSON sets no bound on a number, so both converters write the digits of the document, rewritten to JSON's grammar.
 	for tc := range aFloatPastTheExponentBoundConvertsToTheNumberWrittenCases() {
 		src, want := tc.src, tc.want
 		t.Run(src, func(t *testing.T) {
@@ -1034,32 +938,17 @@ func aFloatPastTheExponentBoundConvertsToTheNumberWrittenCases() iter.Seq[aFloat
 		{src: "k: !!float 1.5e1001\n", want: "1.5e1001"},
 		{src: "k: !!float 007e1001\n", want: "7e1001"},
 
-		// Shapes outside the fault: JSON spells these as the document did.
+		// JSON writes these as the document does.
 		{src: "k: 1e1001\n", want: "1e1001"},
 		{src: "k: 1E+1001\n", want: "1E+1001"},
 	})
 }
 
-// Both converters take the first document of a stream, empty or not.
+// TestFixedBothConvertersTakeTheFirstDocument checks that ToJSON
+// and the decoder both take the first document of a stream, empty or not.
 //
-// "---" over "---" over "b: 2" is a stream of two documents, the first empty.
-// The decoder read the first and gave null; ToJSON wrote {"b":2}, which is the
-// second -- so the library gave both answers to the question of what converting
-// a stream should mean. They had always agreed on a stream whose first document
-// has content, so it was the empty one they parted company over.
-//
-// ✅ Settled on 2026-09-13 in favor of the decoder's reading: ToJSON converts
-// the first document whatever it holds. ToJSON counted the document bodies
-// it saw, and a document written as nothing between its markers hands over no
-// node, so the count never moved for it. parser.Step.Document now says which
-// document a node belongs to, and the writer reads that instead.
-// TestToJSONConvertsTheFirstDocument holds the whole contract; this test
-// keeps the agreement between the two converters, which is what found it.
-//
-// Found on 2026-09-13 by the stream axis, once the corpus carried a document
-// suffix into TestToJSONMatchesTheValueConverter.
-
-// TestFixedBothConvertersTakeTheFirstDocument pins both sides.
+// "---" over "---" over "b: 2" is a stream of two documents, and the first is empty, so both give null.
+// TestToJSONConvertsTheFirstDocument checks more streams.
 func TestFixedBothConvertersTakeTheFirstDocument(t *testing.T) {
 	t.Run("an empty first document is a null to both", func(t *testing.T) {
 		const src = "---\n---\nb: 2\n"
@@ -1106,19 +995,12 @@ func throughValues(t *testing.T, src string) string {
 	return string(out)
 }
 
-// TestAKeyIsNamedByItsType covers the text a non-string mapping key addresses
-// its entry by.
+// TestAKeyIsNamedByItsType checks the name a non-string mapping key gets in a map keyed by string and in JSON.
 //
-// The name is the type's own canonical spelling and not the document's. An
-// integer is written in decimal whatever base it was read from, so "0x10" and
-// "007" name 16 and 7 -- one key each, however many ways YAML spells it. A
-// float always carries a '.' or an exponent, which keeps the floats out of the
-// integers' namespace: "1" and "1.0" are an integer and a float, two keys, and
-// two names.
-//
-// keyText wrote fmt.Sprint of the resolved value before this, which spells
-// float64(1) and int(1) alike, so "1: a" beside "1.0: b" came out of ToJSON as
-// {"1":"a","1":"b"} -- one name twice, which reads back with one of them gone.
+// The name is the canonical form of the key's type.
+// An integer is written in decimal whatever its base, so "0x10" is named 16 and "007" is named 7.
+// A float always has a "." or an exponent, so "1" and "1.0" are two keys with two names.
+// With one name for both, ToJSON would write {"1":"a","1":"b"} and a reader would lose an entry.
 func TestAKeyIsNamedByItsType(t *testing.T) {
 	for tc := range aKeyIsNamedByItsTypeCases() {
 		t.Run(tc.src, func(t *testing.T) {
@@ -1137,8 +1019,7 @@ func TestAKeyIsNamedByItsType(t *testing.T) {
 			require.NoError(t, json.Unmarshal(converted, &fromJSON))
 			assert.Equal(t, tc.want, fromJSON, "ToJSON wrote %s", converted)
 
-			// What it wrote holds as many names as the document wrote keys.
-			// JSON with one name twice reads back with one of them gone.
+			// One name for each key of the document.
 			assert.Len(t, fromJSON, len(tc.want), "ToJSON wrote %s", converted)
 		})
 	}
@@ -1152,7 +1033,7 @@ type aKeyIsNamedByItsTypeCase struct {
 
 func aKeyIsNamedByItsTypeCases() iter.Seq[aKeyIsNamedByItsTypeCase] {
 	return slices.Values([]aKeyIsNamedByItsTypeCase{
-		// The two keys that started this.
+		// An integer and a float.
 		{src: "1: a\n1.0: b\n", want: map[string]any{"1": "a", "1.0": "b"}},
 
 		// An integer in decimal, whatever base the document wrote.
@@ -1227,78 +1108,17 @@ func anInfinityKeyTakesYAMLsSpellingCases() iter.Seq[anInfinityKeyTakesYAMLsSpel
 	})
 }
 
-// Two keys that resolve to different nodes and name themselves alike are read
-// five ways, and only one of them is right.
+// TestFixedATypedKeyKeepsItsOwnNamespace decodes two keys that resolve to different nodes and have one name,
+// such as 1 and "1", into every kind of destination.
 //
-// §3.2.1.1 makes two keys equal when they resolve to the same node, so `1: x`
-// over `"1": y` is an integer key and a string key -- two nodes, two keys, two
-// entries.
+// YAML 1.2.2 section 3.2.1.1 makes two keys equal when they resolve to the same node, so these are two keys.
+// A reader that names a key by the canonical form of its type gives both one name:
+// 0x1f and "31" are both named "31", and an empty key and "null" are both named "null".
 //
-// The rule is general over the resolution table rather than a handful of cases,
-// which `0x1f: x` over `"31": y` is the clearest way to see: those two keys
-// share not one character, and the walk merges them, because a key is named by
-// the canonical spelling of what it resolved to and 0x1f resolves to 31. The
-// empty key reaches it the same way -- it resolves to null, whose spelling is
-// "null" -- so `: x` over `"null": y` merges too.
-//
-// A fix wants to be general over that table rather than to add cases, and the
-// one pair that looks like an exception is the reason to say so.
-//
-// `.inf: x` over `"+.inf": y` keeps both today, and NOT because the naming is
-// careful there. It is that `+.inf` does not resolve at all: token.go's
-// reservedInfKeywords lists `.inf`, `.Inf`, `.INF`, `-.inf`, `-.Inf`, `-.INF`
-// and omits the three `+` spellings, where the 1.2 core schema float production
-// is `[-+]? ( \.inf | \.Inf | \.INF )`. So the quoted key and the plain key are
-// both strings and there is nothing to merge. `.nan` is the control and is
-// right: 1.2 admits no sign there, and we, libfyaml and go.yaml.in/yaml/v3 all
-// read `+.nan` as a string.
-//
-// ⚠️ **That row will start merging when the resolver is fixed**, and it should
-// not be read as a regression here when it does. It is a separate defect
-// standing in front of this one -- both loaders read `+.inf` and `+.INF` as
-// infinity, and codec.ToJSON writes `{"a":"+.inf"}` where it refuses `.inf`
-// outright, so the same value is a number or a string depending on which of two
-// legal spellings the document used.
-//
-// What each destination does with that:
-//
-//	map[any]any     both, typed: uint64(1) => "x" and "1" => "y"   ✅
-//	map[string]any  refused, `duplicate key "1"`
-//	an `any`        one entry, {"1": "y"} -- "x" is gone, silently
-//	UseOrderedMap   both entries, typed: uint64(1) and "1"         ✅
-//	ToJSON          refused as ErrNotJSON                          ✅
-//
-// The map[any]any row is what makes this the naming rather than the read: the
-// library holds the two apart wherever the destination can, so nothing is lost
-// until a key is named by the canonical spelling of its type and both land in
-// the strings' namespace. yamlcorpus.Departures records the reading; this pins
-// which destination does what, since the five disagree and a caller has no way
-// to know which one they are on.
-//
-// RFC 8259 section 4 says the names in a JSON object SHOULD be unique, so the
-// JSON was not invalid -- but every reader collapses it, and "x" is lost one
-// step later.
-//
-// ✅ ToJSON refuses these documents since 2026-09-13, as ErrNotJSON rather than
-// ErrDuplicateKey: they are two keys, and it is JSON that cannot hold both. The
-// parser records the pair the way it records a repeated key, under
-// WithJSONCompatible.
-//
-// ✅ UseOrderedMap holds them apart since defect 69: a MapItem.Key is an
-// interface{} and now carries what the key resolves to, as a map[any]any key
-// does, so the integer 1 and the string "1" are two entries under two keys
-// rather than two under one name.
-//
-// ✅ An `any` keeps both since the mapping built for one widens: it holds
-// map[string]any while every key is a string and moves to map[any]any on the
-// first key that is not, so the integer 1 and the string "1" are two entries
-// under the values they resolve to. It kept one and reported nothing before,
-// having lost a key inside the map before anything could complain.
-//
-// So one row is left, and it is not a defect: map[string]any refuses the pair,
-// which is right, since a Go map keyed by a string cannot hold both.
-
-// TestFixedATypedKeyKeepsItsOwnNamespace pins all five.
+//   - A map[any]any, an any and a MapSlice hold both entries, under the values the keys resolve to.
+//   - A map[string]any cannot hold both, and rejects the pair as a duplicate key.
+//   - ToJSON rejects the pair with ErrNotJSON, because both keys write one member name
+//     and RFC 8259 section 4 says the names of an object SHOULD be unique.
 func TestFixedATypedKeyKeepsItsOwnNamespace(t *testing.T) {
 	for tc := range fixedATypedKeyKeepsItsOwnNamespaceCases() {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1345,11 +1165,9 @@ func TestFixedATypedKeyKeepsItsOwnNamespace(t *testing.T) {
 type fixedATypedKeyKeepsItsOwnNamespaceCase struct {
 	name string
 	src  string
-	// merged is the one name the two keys land on wherever a destination
-	// names a key by the canonical spelling of its type.
+	// merged is the one name of the two keys, where a destination names a key by the canonical form of its type.
 	merged string
-	// resolved is what the plain key resolves to, which a MapSlice keeps
-	// and a Go map cannot.
+	// resolved is the value the plain key resolves to.
 	resolved any
 }
 
@@ -1357,44 +1175,24 @@ func fixedATypedKeyKeepsItsOwnNamespaceCases() iter.Seq[fixedATypedKeyKeepsItsOw
 	return slices.Values([]fixedATypedKeyKeepsItsOwnNamespaceCase{
 		{name: "a boolean and a string", src: "true: x\n\"true\": y\n", merged: "true", resolved: true},
 		{name: "a float and a string", src: "1.0: x\n\"1.0\": y\n", merged: "1.0", resolved: float64(1)},
-		// The one that shows what the rule is. "0x1f" and "31" share not one
-		// character, and the walk merges them: a key is named by the canonical
-		// spelling of what it resolved to, and 0x1f resolves to the integer 31.
+		// 0x1f resolves to the integer 31, which is named "31".
 		{name: "a hexadecimal integer and the decimal string", src: "0x1f: x\n\"31\": y\n", merged: "31", resolved: uint64(31)},
 		{name: "a null and a string", src: "~: x\n\"null\": y\n", merged: "null", resolved: nil},
-		// The empty key reaches it too, since it resolves to null and null's
-		// canonical spelling is "null".
+		// The empty key resolves to null, which is named "null".
 		{name: "an empty key and the string \"null\"", src: ": x\n\"null\": y\n", merged: "null", resolved: nil},
 		{name: "an integer and a string", src: "1: x\n\"1\": y\n", merged: "1", resolved: uint64(1)},
 	})
 }
 
-// TestFixedAnAnchoredFloatKeyIsNamedByYAMLOnBothPaths: an anchor no longer
-// changes the name a float key gets.
+// TestFixedAnAnchoredFloatKeyIsNamedByYAMLOnBothPaths checks that an anchor does not change the name of a float key:
+// "&a .inf" is named ".inf" and "&a 1e3" is named "1000.0", on the walk and on the tree.
 //
-// A float whose YAML spelling differs from Go's formatting was named one way by
-// the walk and another by the tree, and only behind an anchor: the walk called
-// "&a .inf" "+Inf" where the tree called it ".inf", and "&a 1e3" "1000" against
-// "1000.0". Naming 1e3 "1000" puts a float where the integer 1000 already is,
-// which is the collision TestDefectATypedKeyIsNamedIntoTheStringsNamespace is
-// about.
-//
-// parseAnchor attached the anchored node to ast.AnchorNode.Value after
-// readAnchorValue returned, and readAnchorValue fires the walk's Leave on its
-// way out -- so a walking reader was handed the anchor with Value still nil.
-// unwrapKeyNode then unwrapped to nothing, keyName had no node to read a token
-// from, and mapKeyString fell through to fmt.Sprint of the resolved float.
-// readAnchorValue attaches the value before it returns now.
-//
-// Reached on 2026-09-07 by codec.TestWalkMatchesTheStream, once the corpus grew
-// to 3,000 drawn documents. Closing it retired two hold-outs there: an
-// input-keyed anchoredFloatKey, which was excusing 525 documents whatever
-// happened to them, and the difference-keyed differOnlyByAFloatKeySpelling.
+// Go's formatting would name them "+Inf" and "1000", and "1000" is the name of the integer key 1000.
+// The parser must set ast.AnchorNode.Value before it passes the anchor to a walk, which reads the key's token from it.
 func TestFixedAnAnchoredFloatKeyIsNamedByYAMLOnBothPaths(t *testing.T) {
 	t.Run("an anchor leaves the name alone", func(t *testing.T) {
 		for tc := range anchoredFloatKeyLeftAloneCases() {
-			// A string-keyed destination names the key, and the name is the
-			// one being pinned here: the anchor does not change it.
+			// A destination keyed by string names the key.
 			var typed map[string]any
 			require.NoErrorf(t, codec.Unmarshal([]byte(tc.src), &typed), "%q", tc.src)
 			assert.Equalf(t, map[string]any{tc.name: "c"}, typed, "the tree: %q", tc.src)
@@ -1424,13 +1222,6 @@ func TestFixedAnAnchoredFloatKeyIsNamedByYAMLOnBothPaths(t *testing.T) {
 			assert.Equal(t, "c", value)
 		}
 	})
-
-	// ⚠️ A tag is a different fault and is still open: "!!float 1.0: c" is
-	// named "1" on both paths, and "!!float 1: a" over "1: b" reads
-	// {"1": "b"} -- two keys the parser tells apart, since it refuses
-	// "!!float 1: a" over "1.0: b" as one key, collapsed into one Go map entry
-	// with nothing reported. unwrapKeyNode does not unwrap an ast.TagNode, and
-	// naming a tagged key wants the tag resolved rather than stripped.
 
 	t.Run("a string-keyed destination names every one of them the same way", func(t *testing.T) {
 		for tc := range anchoredFloatKeyStringKeyedCases() {
@@ -1476,37 +1267,14 @@ func anchoredFloatKeyStringKeyedCases() iter.Seq[anchoredFloatKeyStringKeyedCase
 	})
 }
 
-// ToJSON names a float key written the long way by its source text.
+// TestToJSONNamesAFloatKeyTheSameBothWays checks that ToJSON gives one name to "? 1e3" and to "1e3: x".
 //
-// "? 1e3" over ": x" converts to {"1e3":"x"}; the same mapping written
-// "1e3: x" converts to {"1000.0":"x"}. So two spellings of one document give
-// two JSON documents, and which one you get depends on where the "?" is.
+// Section 3.2.1.1 makes two keys equal when they resolve to the same node,
+// so a key takes the canonical form of its type, "1000.0" here.
+// A value keeps the digits of the document, and the scalar under a "?" must not be written as one.
+// libfyaml 1.0.0b1 and go.yaml.in/yaml/v3 v3.0.5 give both forms one name too.
 //
-// §3.2.1.1 makes a key equal to another when they resolve to the same node, so
-// the name belongs to the value and not to the text. The decoder names both
-// "1000.0". libfyaml 1.0.0b1 writes {"1000.0": "x"} for both and
-// go.yaml.in/yaml/v3 v3.0.5 reads both as map[1000:x] -- the two spellings get
-// one name from every implementation asked, this library's decoder included.
-//
-// Floats only. "? 007", "? 0x1f", "? ~" and "? true" are named 7, 31, null and
-// true by both converters, so the resolution reaches the key -- only the
-// canonical spelling of a float does not.
-//
-// Found on 2026-09-13, by Style.ExplicitKeys crossing a float once the
-// yamlcorpus/25 draw put the two together.
-
-// TestToJSONNamesAFloatKeyTheSameBothWays: "? 1e3" and "1e3: x" convert to one
-// name.
-//
-// A key takes the canonical spelling of its type -- a float carries its "." or
-// its exponent, which is what keeps 1 and 1.0 apart -- and a value keeps the
-// digits the document wrote where JSON spells the number the same way. The
-// scalar under a "?" arrives with at.Key false, since the "?" is the key and
-// the scalar is what it stands around, so it was written as a value and
-// closeKey quoted the result: "? 1e3" came out "1e3" against "1000.0".
-//
-// Only a float showed it. An integer, a null and a boolean have no source-text
-// path to take, and 1.5 spells itself the same either way.
+// Only a float can show the difference: an integer, a null and a boolean have one text as a key and as a value.
 func TestToJSONNamesAFloatKeyTheSameBothWays(t *testing.T) {
 	t.Run("the float, in every spelling of the key", func(t *testing.T) {
 		for _, src := range []string{
@@ -1518,8 +1286,7 @@ func TestToJSONNamesAFloatKeyTheSameBothWays(t *testing.T) {
 		}
 	})
 
-	// An alias names its entry as the node its anchor names would as a bare key, and the anchored value keeps its
-	// digits. Read from the value, the key was named "1e3" and "1.0e+00".
+	// An alias names its entry as the node it refers to would as a bare key, and the anchored value keeps its digits.
 	t.Run("an alias to the float", func(t *testing.T) {
 		for _, tc := range []struct{ src, want string }{
 			{"a: &a 1e3\n*a : x\n", `{"a":1e3,"1000.0":"x"}`},
@@ -1532,10 +1299,9 @@ func TestToJSONNamesAFloatKeyTheSameBothWays(t *testing.T) {
 	})
 
 	t.Run("a float JSON spells the same way is unchanged", func(t *testing.T) {
-		// The canonical name and the source text agree here, so neither path
-		// moved. The long digits are the case the value path exists for: read
-		// into a float64 and written back they would lose their tail, and a key
-		// keeps them because token.KeyName does.
+		// The canonical name and the text of the document agree here.
+		// A float64 would lose the last of the long digits.
+		// A key keeps them, because token.KeyName reads the text.
 		for tc := range toJSONNamesAFloatKeyUnchangedCases() {
 			out, err := codec.ToJSON([]byte(tc.src))
 			require.NoErrorf(t, err, "%q", tc.src)
@@ -1592,32 +1358,11 @@ func toJSONNamesEveryScalarKindCases() iter.Seq[toJSONNamesEveryScalarKindCase] 
 	})
 }
 
-// A "!!timestamp" is written as the instant it names, by both converters.
+// TestToJSONWritesATimestampAsTheInstantItNames checks that ToJSON and the value converter write a "!!timestamp"
+// as its instant in RFC 3339, and a "!!binary" as its base64 text.
 //
-// ToJSON wrote the scalar's source text until 2026-09-12, so
-// "2001-12-14t21:59:43.1Z" went out with its lowercase "t" and
-// "2001-12-14 21:59:43.1" with its space -- neither RFC 3339, and two documents
-// denoting one instant converting to two JSON documents. The value converter
-// goes through the decoder, which resolves the tag to a time.Time, and wrote
-// "2001-12-14T21:59:43.1Z" for all of them.
-//
-// The field is split on which answer is right: libfyaml 1.0.0b1 writes the
-// source text and go.yaml.in/yaml/v3 v3.0.5 writes the normalized instant. What
-// settled it was inside this library rather than outside -- tagZeroJSON already
-// wrote RFC 3339 for a "!!timestamp" standing on no value, so the text was the
-// odd one out among ToJSON's own answers before it was a question about the
-// field.
-//
-// "!!binary" has no such split: both converters write the decoded bytes as a
-// JSON array of numbers. That differs from encoding/json, which writes a []byte
-// as its base64 string, and from libfyaml, which writes "aGVsbG8=" -- recorded
-// rather than pinned, since the two paths in this library agree.
-//
-// Found on 2026-09-13, once yamlgen drew a Timestamp and the corpus carried one
-// into TestToJSONMatchesTheValueConverter.
-
-// TestToJSONWritesATimestampAsTheInstantItNames holds the two converters to one
-// answer.
+// Two forms of one instant convert to one JSON text.
+// go.yaml.in/yaml/v3 v3.0.5 writes the normalized instant too, and libfyaml 1.0.0b1 writes the text of the document.
 func TestToJSONWritesATimestampAsTheInstantItNames(t *testing.T) {
 	t.Run("every spelling converts to the instant", func(t *testing.T) {
 		for tc := range toJSONTimestampSpellingCases() {
@@ -1643,9 +1388,7 @@ func TestToJSONWritesATimestampAsTheInstantItNames(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, `{"a":"aGVsbG8="}`, string(out))
 
-		// And the decoder reads a codec.Base64, which holds that same text, so
-		// writing the value as JSON writes it too. The two agree, which they
-		// did not while the decoder read the bytes.
+		// The decoder reads a codec.Base64, which holds the same text.
 		var v any
 		require.NoError(t, codec.Unmarshal([]byte(src), &v, codec.UseOrderedMap()))
 		through, err := codec.Marshal(v, codec.JSON())
@@ -1666,15 +1409,8 @@ func TestToJSONWritesATimestampAsTheInstantItNames(t *testing.T) {
 	})
 
 	t.Run("as a key a timestamp and a binary both agree now, which closes defect 30", func(t *testing.T) {
-		// A MapItem.Key carries what the key resolves to, so a "!!timestamp"
-		// key is a time.Time and the encoder writes RFC 3339 -- the instant
-		// ToJSON already wrote. The two agree.
-		//
-		// "!!binary" agrees now too. ToJSON writes the base64 text, which is
-		// what a JSON reader means by binary, and the decoder reads a
-		// codec.Base64 holding that same text -- so the key is the same string
-		// whichever path wrote it. It did not agree while the decoder resolved
-		// the tag to []byte and ToJSON wrote the bytes as a JSON array.
+		// A MapItem.Key holds the value the key resolves to:
+		// a time.Time, which the encoder writes in RFC 3339, or a codec.Base64, which it writes as its text.
 		for tc := range toJSONTimestampKeyCases() {
 			out, err := codec.ToJSON([]byte(tc.src))
 			require.NoErrorf(t, err, "%q", tc.src)
@@ -1725,8 +1461,7 @@ func toJSONTimestampKeyCases() iter.Seq[toJSONTimestampKeyCase] {
 
 // TestFixedATaggedNegativeZeroKeyIsNamedZero names "!!float -0.0" "0.0" in the JSON, as "-0.0" is named.
 //
-// Zero's canonical form carries no sign (10.2.1.4), and the parser's duplicate check holds "!!float -0.0" beside
-// "0.0" as one key, named "0.0". ToJSON named a tagged key from the float64 it read, so the tagged zero was "-0.0".
+// Zero's canonical form has no sign (section 10.2.1.4), and the duplicate check names both "0.0" too.
 func TestFixedATaggedNegativeZeroKeyIsNamedZero(t *testing.T) {
 	for _, src := range []string{
 		"!!float -0.0: a\n",
@@ -1744,8 +1479,8 @@ func TestFixedATaggedNegativeZeroKeyIsNamedZero(t *testing.T) {
 // TestFixedAnAliasedMergeAppliesTheMergesOfWhatItMerges writes an alias to a mapping whose "<<" names a mapping that
 // merges in turn, and compares the JSON with what the decoder reads.
 //
-// The alias writes its target from the tree, and treeEntries read a merged mapping entry by entry: the second
-// mapping's own "<<" came out as a member, so "d: *c" was {"<<":{"x":1},"y":2} where the decoder reads {x: 1, y: 2}.
+// ToJSON writes the target of the alias from the tree.
+// It must merge the second mapping's own "<<", and not write it as a member named "<<".
 func TestFixedAnAliasedMergeAppliesTheMergesOfWhatItMerges(t *testing.T) {
 	for _, tc := range []struct{ src, want string }{
 		{
@@ -1770,8 +1505,8 @@ func TestFixedAnAliasedMergeAppliesTheMergesOfWhatItMerges(t *testing.T) {
 // TestFixedAnInPlaceMergeAppliesTheMergesOfWhatItMerges writes a "<<" whose mapping, written in place, has a "<<" of
 // its own, and compares the JSON with what the decoder reads.
 //
-// The converter collects an in-place source into one buffer. The inner source replaced that buffer, so the outer
-// source lost its tokens up to the inner "<<": "<<: {<<: {x: 1}, y: 2}" over "z: 3" gave {"y":2,"x":1},"z":3}.
+// The converter collects the tokens of an in-place source in a buffer.
+// The inner source needs its own, so that the outer one keeps the tokens it has before the inner "<<".
 func TestFixedAnInPlaceMergeAppliesTheMergesOfWhatItMerges(t *testing.T) {
 	for _, tc := range []struct{ src, want string }{
 		{"!!merge <<: {!!merge <<: {x: 1}, y: 2}\nz: 3\n", `{"z":3,"y":2,"x":1}`},

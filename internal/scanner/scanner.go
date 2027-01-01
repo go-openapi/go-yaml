@@ -847,8 +847,7 @@ func (s *Scanner) progressLine(ctx *Context) {
 // progress steps the cursor over num characters.
 //
 // [Context] holds the only cursor.
-// See the README for the four fields that duplicated it in the Scanner,
-// and the measurements taken when they were removed.
+// Do not copy its position to a field of Scanner.
 func (s *Scanner) progress(ctx *Context, num int) {
 	ctx.progress(num)
 

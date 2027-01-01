@@ -26,7 +26,7 @@ const costDepth = 1200
 
 // costCeiling is how much more a linear parse may allocate per level at costSpan times the depth.
 //
-// Measured on 2026-11-25, the seven shapes land between 0.93 and 1.08, the same on every run.
+// The seven shapes measure between 0.93 and 1.08, the same on every run.
 const costCeiling = 2.0
 
 // TestNestingCostStaysLinear checks that a document eight times as deep allocates about the same per level.

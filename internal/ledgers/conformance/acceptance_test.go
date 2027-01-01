@@ -54,16 +54,14 @@ func (v verdict) diverges() bool { return v == wronglyAccepted || v == wronglyRe
 // acceptanceLedger records every case where the parser disagrees with the YAML
 // Test Suite about whether a document is valid.
 //
-// It is empty: the parser agrees with the suite on all 393 cases that state an
-// expectation. TestSuiteAcceptance checks the verdicts with [ledgers.Compare],
-// both ways -- a new disagreement fails because it is missing from here, and a
-// fixed one fails because it is still listed -- so an empty ledger is a claim
-// that has to be re-earned on every run, not a note about how things once stood.
+// It is empty: the parser agrees with the suite on all 393 cases that state an expectation.
+// TestSuiteAcceptance checks the verdicts with [ledgers.Compare], both ways -- a new disagreement fails
+// because it is missing from here,
+// and a fixed one fails because it is still listed -- so every run checks the empty ledger again.
 //
-// An entry records the verdict and a reason, and a reason is worth only what it
-// was measured at: each one written from what a fixture looked like rather than
-// from running it turned out to be wrong. Reduce a case to the smallest
-// document that reproduces it before naming its cause.
+// An entry records the verdict and a reason.
+// Run the document before you write the reason: what the fixture looks like is not evidence.
+// Reduce a case to the smallest document that reproduces it before naming its cause.
 var acceptanceLedger = map[string]ledgerEntry{}
 
 // ledgerEntry records how a case diverges and why.
@@ -110,9 +108,8 @@ func TestSuiteAcceptance(t *testing.T) {
 		}
 	}
 
-	// The ledger's verdicts are the measurement; its reasons are for the reader. An entry naming a case that states no
-	// expectation is never measured, so it fails as stale: the entries for the empty-key fixtures once went stale
-	// unnoticed that way.
+	// The ledger's verdicts are the measurement; its reasons are for the reader.
+	// An entry naming a case that states no expectation is never measured, so it fails as stale.
 	recorded := make(map[string]verdict, len(acceptanceLedger))
 	for name, entry := range acceptanceLedger {
 		recorded[name] = entry.verdict

@@ -47,11 +47,11 @@ func sameTokens(t *testing.T, want, got []token.Token, what string) {
 	}
 }
 
-// TestWithTokensHandsOverTheScannersOwnStream checks that a consumer reading the parse's tokens sees what
-// its own scanner would, so it need not run one.
+// TestWithTokensHandsOverTheScannersOwnStream checks
+// that a consumer of the parse's tokens receives the same tokens as from a scanner of its own.
 //
-// transform.Walk scanned the source a second time to tile it: the tokens tile a document and the nodes do
-// not. That second pass was a tenth of what a transform cost.
+// transform.Walk needs them, because the tokens tile a document and the nodes do not.
+// A second scan would cost about a tenth of a transform.
 func TestWithTokensHandsOverTheScannersOwnStream(t *testing.T) {
 	t.Parallel()
 

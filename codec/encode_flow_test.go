@@ -176,9 +176,10 @@ m: {test: [1, 2, 3]}
 	require.Equal(t, expect, actual)
 }
 
-// TestFlowQuotesAMultilineString marshals strings holding line breaks under Flow, with and without
-// UseLiteralStyleIfMultiline. A block scalar cannot stand inside a flow collection, so each is quoted and reads back
-// as it was. Written as a block, "{d: |   l}" did not parse.
+// TestFlowQuotesAMultilineString marshals strings holding line breaks under Flow,
+// with and without UseLiteralStyleIfMultiline.
+// A flow collection cannot hold a block scalar: "{d: |   l}" does not parse.
+// So each string is quoted, and reads back as it was.
 func TestFlowQuotesAMultilineString(t *testing.T) {
 	for _, s := range []string{"l\n", "a\nb", "a\nb\n\n"} {
 		for _, literal := range []bool{false, true} {
@@ -192,9 +193,9 @@ func TestFlowQuotesAMultilineString(t *testing.T) {
 	}
 }
 
-// TestFlowQuotesAFlowIndicator marshals keys and values holding "[" or "{" under Flow. A plain scalar inside a flow
-// collection holds no flow indicator, so each is quoted and reads back as it was. Written plain, "{<[<: 1}" opened a
-// flow sequence inside the key and did not parse.
+// TestFlowQuotesAFlowIndicator marshals keys and values holding "[" or "{" under Flow.
+// A plain scalar inside a flow collection holds no flow indicator: "{<[<: 1}" opens a sequence inside the key.
+// So each string is quoted, and reads back as it was.
 func TestFlowQuotesAFlowIndicator(t *testing.T) {
 	for _, s := range []string{"<[<", "a{b", "[", "{x}"} {
 		in := map[string]string{s: s}

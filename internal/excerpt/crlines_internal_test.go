@@ -13,11 +13,10 @@ import (
 // TestSplitLinesCutsWhereTheScannerDoes checks the excerpt counts lines the way
 // the scanner does.
 //
-// The scanner ends a line at "\r" as well as at "\n". Splitting on "\n" alone
-// gave fewer lines than a token's Position.Line counts, so drawing the window
-// around an error read past the end of the text: "\r\r\r\r0\n " is five lines
-// to the scanner and two to strings.Split, and Source panicked with
-// an index out of range on the second of them.
+// The scanner ends a line at "\r" as well as at "\n".
+// Splitting on "\n" alone gives fewer lines than a token's Position.Line counts,
+// and drawing the window around an error would read past the end of the text:
+// "\r\r\r\r0\n " is five lines to the scanner and two to strings.Split.
 func TestSplitLinesCutsWhereTheScannerDoes(t *testing.T) {
 	for _, test := range []struct {
 		src  string
@@ -47,8 +46,7 @@ func TestSplitLinesCutsWhereTheScannerDoes(t *testing.T) {
 // TestSourceSurvivesACarriageReturnDocument draws the window for a
 // token whose line only exists once "\r" is counted as a break.
 //
-// It is the shape FuzzUnmarshalToMap found: the seed is kept at
-// testdata/fuzz/FuzzUnmarshalToMap/d0a27960c094cb4d.
+// FuzzUnmarshalToMap keeps a seed of this shape at testdata/fuzz/FuzzUnmarshalToMap/d0a27960c094cb4d.
 func TestSourceSurvivesACarriageReturnDocument(_ *testing.T) {
 	for _, src := range []string{
 		"\r\r\r\r0\n ", "\r\r\ra: [\n", "\r\n\r\n\ta: 1\n", "\r0\r\r\r\r\r\r{",

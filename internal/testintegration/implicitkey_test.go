@@ -15,9 +15,10 @@ import (
 	"github.com/go-openapi/go-yaml/parser"
 )
 
-// TestV3ReadsALongKeyWeRender checks what we write against libyaml's 1,024-character limit on an implicit key, as
-// go.yaml.in/yaml/v3 enforces it. A key past the limit is written as an explicit key, which v3 reads whatever its
-// length; written as an implicit key, v3 rejected it with "mapping values are not allowed in this context".
+// TestV3ReadsALongKeyWeRender checks what we write against libyaml's 1,024-character limit on an implicit key,
+// as go.yaml.in/yaml/v3 enforces it.
+// A key past the limit is written as an explicit key, which v3 reads whatever its length;
+// written as an implicit key, v3 rejects it with "mapping values are not allowed in this context".
 func TestV3ReadsALongKeyWeRender(t *testing.T) {
 	long := strings.Repeat("k", 1100)
 

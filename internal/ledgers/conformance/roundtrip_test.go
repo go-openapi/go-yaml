@@ -20,7 +20,7 @@ type outcome int
 const (
 	// stable: rendering the reparsed document gives the same text again.
 	stable outcome = iota
-	// unreadable: the rendered document no longer parses.
+	// unreadable: the rendered document does not parse.
 	unreadable
 	// drifting: the rendered document parses, but renders differently.
 	drifting
@@ -47,12 +47,10 @@ func (o outcome) String() string {
 // comments and anchors intact -- is one of the reasons this library exists, and
 // these are the documents where it does not hold.
 //
-// It is empty: every document the YAML Test Suite offers and the parser accepts
-// survives the cycle unchanged, comments and anchors included. The list used to
-// be forty long, and two thirds of it had one cause -- rendering placed a child
-// at the column its token was read at, so every cycle added a little more
-// indentation and no document ever settled. Laying documents out by depth
-// removed that cause and everything that followed from it.
+// It is empty: every document the YAML Test Suite offers and the parser accepts survives the cycle unchanged,
+// comments and anchors included.
+// The renderer lays documents out by depth.
+// Placing a child at the column of its token would add indentation on every cycle, and no document would settle.
 //
 // TestSuiteRoundTrip checks the outcomes with [ledgers.Compare], both ways: a
 // document that stops surviving fails because it is missing from here, one that

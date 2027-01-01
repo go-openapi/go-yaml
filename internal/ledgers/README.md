@@ -23,8 +23,8 @@ Keep an empty ledger with its test: the test still checks on every run that the 
 | `roundTripLedger` | `conformance/roundtrip_test.go` | accepted cases that do not survive render and reparse | YAML Test Suite | `Compare` on the outcome | always |
 | `walkStreamHoldOuts` | `codec/walkvalue_internal_test.go` | documents the walk and the tree decode differently | fuzz corpus | `CompareNames` | always |
 
-Five of the eleven hold entries today: `stateLedger` (6, all at 0), `keyLedger` (1, at 0), `decodeLedger` (31),
-`jsonLedger` and `jsonTokenLedger` (2 each). The other six are empty.
+`decodeLedger`, `jsonLedger` and `jsonTokenLedger` hold entries. `stateLedger` and `keyLedger` list invariants whose
+count must stay at 0. The other six are empty.
 
 Two groups of lists are outside this directory:
 

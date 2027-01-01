@@ -54,21 +54,20 @@ var measureK = flag.Bool("yamlcorpus.k", false, "rebuild the corpus at several q
 //
 // # And not all of those either
 //
-// Some complaints are the corpus's own fault and have to come out before the
-// number means anything -- see [Mislabelled]. The compact tier's 29 include three
-// duplicate-key refusals, one per key spelling, where a byte mutation wrote a
-// key twice and the grammar cannot see it. The two columns were equal for a
-// while, so the separation is what notices when a change to the generator makes
-// them differ again.
+// Some complaints are the corpus's own fault and have to come out
+// before the number means anything -- see [Mislabelled].
+// The compact tier's 29 include three duplicate-key refusals, one per key spelling,
+// where a byte mutation wrote a key twice and the grammar cannot see it.
+// The test reports the two columns separately, which shows when a change to the generator makes them differ.
 func TestMeasureK(t *testing.T) {
 	if !*measureK {
 		t.Skip("pass -yamlcorpus.k to measure the quota")
 	}
 
-	// Both axes, because the quota turned out to be the less useful one. Read
-	// down the quota column and it saturates at sixteen; read across to the
-	// rows that draw more and the number keeps climbing, so the corpus is
-	// short of documents rather than short of quota.
+	// Both axes, because the quota is the less useful one.
+	// Read down the quota column and it saturates at sixteen;
+	// read across to the rows that draw more and the number keeps climbing,
+	// so the corpus is short of documents rather than short of quota.
 	for _, r := range []struct{ documents, mutants, quota int }{
 		{1500, 12, 1},
 		{1500, 12, 4},
@@ -106,19 +105,16 @@ func TestMeasureK(t *testing.T) {
 	}
 }
 
-// TestTheCorpusNoLongerAccusesACorrectParser is the assertion the stage-bound
-// verdict was added for.
+// TestTheCorpusNoLongerAccusesACorrectParser checks
+// that the corpus expects no read of a document a correct parser must reject.
 //
-// A mutation that breaks an anchor leaves a document the grammar accepts and a
-// conforming parser must refuse: the alias resolves to nothing. The corpus
-// recorded the grammar's verdict and no tag, so it expected the document to be
-// read, and a library that correctly refused it was scored wrong. Thirty-six
-// stored cases did this.
+// A mutation that breaks an anchor leaves a document the grammar accepts and a conforming parser must refuse:
+// the alias resolves to nothing.
+// Expecting that document to be read would score a correct library wrong.
 //
-// A mutant now claims its acceptance for parsing and no further, so a consumer
-// that composes scores it on its refusals and leaves its acceptances alone. The
-// refusals are most of what a mutant is worth and they still count everywhere,
-// because a document that does not parse does not compose either.
+// So a mutant claims its acceptance for parsing and no further.
+// A consumer that composes scores it on its refusals and leaves its acceptances alone.
+// The refusals still count everywhere, because a document that does not parse does not compose either.
 func TestTheCorpusNoLongerAccusesACorrectParser(t *testing.T) {
 	_, cases, err := yamlembed.CompactSuite()
 	if err != nil {
@@ -138,13 +134,8 @@ func TestTheCorpusNoLongerAccusesACorrectParser(t *testing.T) {
 			continue
 		}
 
-		// A tab between an anchor and its node is not a mislabel either way:
-		// the corpus is right that the document should be read, and the library
-		// loses the anchor. Mislabelled counts "could not find alias" as the
-		// corpus's fault because a mutation can break one, and here nothing was
-		// mutated. Held out until the parser is fixed -- see
-		// yamlgen_test.TestDefectATabAfterANodesPropertiesIsMishandled and the
-		// ledger entry decode/a-tab-after-an-anchor-loses-the-value.
+		// Skip a document that holds an anchor name ended by a tab.
+		// Such a document is valid, and Mislabelled would count a "could not find alias" on it as the corpus's fault.
 		if anchorFollowedByTab(string(c.Src)) {
 			continue
 		}
@@ -182,9 +173,9 @@ func TestTheCorpusNoLongerAccusesACorrectParser(t *testing.T) {
 
 // anchorFollowedByTab reports whether an anchor name ends at a tab.
 //
-// Crude on purpose: it wants "&" then a name then a tab, anywhere. A document
-// wrongly held out here is one the rest of the suite still scores, where one let
-// through reports a defect of ours as a fault of the corpus.
+// Crude on purpose: it matches "&" then a name then a tab, anywhere.
+// The rest of the suite still scores a document wrongly held out here,
+// and one let through could report a fault of the library as a fault of the corpus.
 func anchorFollowedByTab(src string) bool {
 	for i := 0; i+1 < len(src); i++ {
 		if src[i] != '&' {

@@ -24,26 +24,18 @@ import (
 // That span is the verbatim image of the document, and it writes a file back with its comments, its blank lines and
 // the spelling the author chose.
 //
-// Only a scanner that records everything it consumes can offer it, and this one did not: the escapes naming a code
-// point,
-// \xXX, \uXXXX and \UXXXXXXXX, set how far to skip and appended the decoded rune to the value without counting the
-// marker or its digits, so the extents fell behind by the length of every escape in the document.
+// The scanner has to record everything it consumes.
+// An escape that names a code point, \xXX, \uXXXX or \UXXXXXXXX, puts one rune in the value,
+// and the extent counts its marker and its digits.
 //
-// The ends have to reach the end of the source, less the final line break, which closes the stream instead of
-// opening
-// a token.
-// ⚠️ It reaches what the seven workloads hold and no more. None of them writes a
-// plain scalar continued by a "- " line, whose extents broke until
-// TestAPlainScalarContinuedByADashStartsWhereItsTextDoes, so the documents that
-// did passed here unnoticed. ledgers/scanner's extentLedger covers the Test
-// Suite and the fuzz seeds. Keep the two apart: this is a pin
-// over a fixed corpus and that is a ledger over one that reshuffles on every
-// regeneration, and a pin standing on shifting ground guards nothing.
+// The ends have to reach the end of the source, less the final line break,
+// which closes the stream instead of opening a token.
 //
-// The loop below ranged an empty literal from 037fcbe until 2026-09-08, so
-// assertOriginsTile was never called. The guard was live when 7022e8a cited it
-// as taking over from printer.PrintTokens; a refactor emptied it three days
-// later.
+// The cases hold only the shapes of the seven workloads.
+// None of them writes a plain scalar continued by a "- " line:
+// TestAPlainScalarContinuedByADashStartsWhereItsTextDoes does.
+// The extentLedger of ledgers/scanner covers the Test Suite and the fuzz seeds.
+// Keep the two apart: these cases are fixed, and the fuzz seeds reshuffle on every regeneration.
 func TestOriginsTileTheSource(t *testing.T) {
 	for tc := range originTileCases(t) {
 		t.Run("with "+tc.name, func(t *testing.T) {
@@ -62,27 +54,18 @@ func TestOriginsTileTheSource(t *testing.T) {
 	}
 }
 
-// assertColumnsAddressTheToken checks that a token's Column counts the
-// characters from the start of its line to its Offset, which is the other half
-// of what a position is for: the offset addresses the token in the bytes and
-// the column addresses it on the page, and they have to agree.
-//
-// scanTag stepped over the '!' with progress rather than progressColumn, so
-// "!!str k: v" reported k at offset 6 -- which addresses it -- and column 6,
-// where it is the seventh character. Every token after a tag on that line was
-// one short, and nothing here or anywhere else compared the two.
 // TestADoubleQuotedScalarReachesItsClosingQuote checks the end of a double-quoted scalar written across lines.
 //
-// A tab followed by blanks before a line break is dropped from the value, and the scan stepped over the blanks after
-// it without recording them in the origin. The token's end is counted from the origin, so it fell short by them:
-// "\"6 trailing\t  \n    tab\"" ended two bytes early, and Renderer.Verbatim wrote it without its closing "b\"".
+// A tab followed by blanks before a line break is dropped from the value,
+// and the blanks after it still count in the token's extent.
+// If they did not, Renderer.Verbatim would write "\"6 trailing\t  \n    tab\"" without its closing "b\"".
 func TestADoubleQuotedScalarReachesItsClosingQuote(t *testing.T) {
 	for _, tc := range []struct{ name, src, quoted string }{
 		{"a tab then spaces", "\"6 trailing\t  \n    tab\"\n", "\"6 trailing\t  \n    tab\""},
 		{"a tab then a tab", "k: \"x\t\t\n  y\"\n", "\"x\t\t\n  y\""},
 		{"a tab, a space and a tab", "- \"x\t \t\n  y\"\n", "\"x\t \t\n  y\""},
 
-		// Shapes outside the fault: the blanks after a tab were the ones left out.
+		// The control: no blanks after a tab.
 		{"a tab alone", "\"x\t\n  y\"\n", "\"x\t\n  y\""},
 		{"spaces alone", "\"x  \n  y\"\n", "\"x  \n  y\""},
 	} {
@@ -105,11 +88,9 @@ func TestADoubleQuotedScalarReachesItsClosingQuote(t *testing.T) {
 // TestAPlainScalarContinuedByADashStartsWhereItsTextDoes checks the position of a plain scalar whose continuation line
 // opens with "- ".
 //
-// The dash on a more indented line continues the scalar. The scan read the rest as a block scalar of its own, which
-// recorded its start at the dash, and the token took its position from there: "- single multiline" over
-// " - sequence entry" gave line 2, offset 21 and an end past the source, and Renderer.Verbatim wrote
-// " sequence entry". The scalar is now scanned as plain to its end, and stops before the line break closing the
-// source.
+// The dash on a more indented line continues the scalar and opens no sequence entry.
+// "- single multiline" over " - sequence entry" holds one scalar,
+// which starts at line 1, offset 2, and ends before the line break closing the source.
 func TestAPlainScalarContinuedByADashStartsWhereItsTextDoes(t *testing.T) {
 	for _, tc := range []struct {
 		name, src, text string
@@ -119,7 +100,7 @@ func TestAPlainScalarContinuedByADashStartsWhereItsTextDoes(t *testing.T) {
 		{"a number continued", "- -14\n    - x\n", "-14\n    - x", 1},
 		{"line breaks written as CRLF", "- {}\r\n- null\r\n    - '-1'\r\n", "null\r\n    - '-1'", 2},
 
-		// The shape outside the fault: no dash, so no block of its own.
+		// The control: a continuation line with no dash.
 		{"a continuation without a dash", "- single multiline\n   sequence entry\n", "single multiline\n   sequence entry", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -143,10 +124,9 @@ func TestAPlainScalarContinuedByADashStartsWhereItsTextDoes(t *testing.T) {
 // TestATokenCutAtACRLFEndsBeforeIt holds the end of a token the scan cuts at a CR LF line break: before the '\r', as
 // a token cut at a '\n' ends before the '\n'.
 //
-// scanNewLine cut such a token after stepping past the '\r', at the end of the source and after an anchor, an alias
-// or a directive's parameter, so the token's extent took the '\r' in: "a\r\n" spanned "a\r" where "a\n" spans "a".
-// A token cut further on keeps the break it was read across in both spellings, "x: a\r\ny" spanning "a\r\n" as
-// "x: a\ny" spans "a\n", so those are compared too.
+// The cases cut a token at the end of the source, and after an anchor, an alias or a directive's parameter.
+// A token cut further on keeps the break it was read across in both spellings:
+// "x: a\r\ny" spans "a\r\n" as "x: a\ny" spans "a\n", so the test compares those too.
 func TestATokenCutAtACRLFEndsBeforeIt(t *testing.T) {
 	for _, src := range []string{
 		"a\n", "a  \n", "&x\n", "&x\ny\n", "*x\n", "%YAML 1.2\n---\na\n", "x: a\ny: b\n", "- a\n  b\n",
@@ -167,6 +147,11 @@ func TestATokenCutAtACRLFEndsBeforeIt(t *testing.T) {
 	}
 }
 
+// assertColumnsAddressTheToken checks that a token's Column counts the characters
+// from the start of its line to its Offset.
+//
+// The Offset addresses the token in the bytes and the Column on the page, and they have to agree.
+// In "!!str k: v", k stands at offset 6 and column 7.
 func assertColumnsAddressTheToken(t *testing.T, src string) {
 	t.Helper()
 

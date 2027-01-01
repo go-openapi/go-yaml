@@ -18,12 +18,10 @@ import (
 // TestABlockScalarBelowItsKeyStatesTheWidthFromTheMapping checks the width a
 // block scalar header states when File.String writes it on a line below its key.
 //
-// Section 8.1.1.1 counts the indentation indicator from the node enclosing the
-// scalar, not from the line the header stands on. "k: # c" over "  |2-" over
-// "   x" reads " x": the mapping sits in column 0, so the content starts at
-// column 2 and the third space is part of the value. Written back with the
-// header two columns in and the content four, "|2-" dropped two more spaces
-// into the value, and each rendering added two again.
+// Section 8.1.1.1 counts the indentation indicator from the node enclosing the scalar, not from the line of the header.
+// "k: # c" over "  |2-" over "   x" reads " x":
+// the mapping sits in column 0, so the content starts at column 2 and the third space is part of the value.
+// With the content indented from the header instead, the value would gain two spaces at each rendering.
 func TestABlockScalarBelowItsKeyStatesTheWidthFromTheMapping(t *testing.T) {
 	for name, src := range map[string]string{
 		"a comment on the key":            "k: # c\n  |2-\n   x\n",

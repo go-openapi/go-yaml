@@ -18,12 +18,10 @@ import (
 // jsonTokenLedger records the cases whose tokens rebuild JSON that departs from the fixture's on purpose, and carries
 // the same settled entry jsonLedger does, for the reason given there.
 //
-// It is a two-way ratchet, as jsonLedger is: a case that starts departing fails as a regression, and one that stops
-// departing fails too.
+// It is a two-way ratchet, as jsonLedger is:
+// a case that starts departing fails, and one that stops departing fails too.
 //
-// ⚠️ Both converters read one parse, so a second entry appearing here and not in
-// jsonLedger is the token converter's own -- which is the question this harness
-// is here to answer.
+// Both converters read one parse, so an entry here and not in jsonLedger is a departure of the token converter.
 var jsonTokenLedger = map[string]string{
 	"construct-binary": "!!binary resolves to the bytes it encodes, where the fixture records the text",
 }

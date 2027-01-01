@@ -388,13 +388,9 @@ nested:
 	require.Equal(t, "default", v.Default.Val)
 }
 
-// TestANullDocumentLeavesAStructAsItWas holds a decode into a struct to a
-// document that is only a null: it writes nothing, so the struct keeps what the
-// caller put in it, through the tree as through the walk.
-//
-// The tree handed the null to decodeStruct, which read every source as a
-// mapping and refused it with "null was used where mapping is expected".
-// go.yaml.in/yaml/v3 leaves the struct as it was.
+// TestANullDocumentLeavesAStructAsItWas decodes a document that is only a null into a struct,
+// on the walk and on the tree.
+// The struct keeps what the caller put in it, as in go.yaml.in/yaml/v3.
 func TestANullDocumentLeavesAStructAsItWas(t *testing.T) {
 	type doc struct {
 		A string `yaml:"a"`
@@ -416,11 +412,9 @@ func TestANullDocumentLeavesAStructAsItWas(t *testing.T) {
 	}
 }
 
-// TestAnInlineMapKeepsAKeyThatIsNotAString holds a `,inline` map to what a
-// map[string]any reads from the same mapping, less the entries a field claims:
-// a key that is not a string is named by its canonical spelling, own or merged.
-// The inline map came back empty, with no error, as soon as one key was not a
-// string.
+// TestAnInlineMapKeepsAKeyThatIsNotAString checks that a `,inline` map holds what a map[string]any reads
+// from the same mapping, without the entries that name a field.
+// A key that is not a string is named by its canonical form, whether the mapping writes it or a merge brings it in.
 func TestAnInlineMapKeepsAKeyThatIsNotAString(t *testing.T) {
 	type doc struct {
 		Name string         `yaml:"name"`
@@ -452,10 +446,6 @@ func TestAnInlineMapKeepsAKeyThatIsNotAString(t *testing.T) {
 // decoded before the error stands. A nested struct keeps the fields it read and
 // the caller's other defaults, an element keeps its place, and a map keeps the
 // caller's entries.
-//
-// The tree decoded each value into a copy and wrote it only on success, so a
-// nested struct lost the fields it had read, a slice field came back empty and
-// a map lost the caller's entry under the failing key.
 func TestAFailedValueStandsAsFarAsItDecoded(t *testing.T) {
 	preset := func() failedValueShape {
 		return failedValueShape{
@@ -651,14 +641,11 @@ func TestUseJSONTagsDoesNotPoisonTheFieldCache(t *testing.T) {
 	})
 }
 
-// TestTheDefaultModeReadsNoJSONTag pins the rule the default mode takes from
-// go.yaml.in/yaml/v3: a `json` tag names no field, and a field carrying one
-// alone is reached by its lowercased Go name.
+// TestTheDefaultModeReadsNoJSONTag checks that a `json` tag names no field by default.
+// A field that has only a `json` tag is named by its lowercased Go name.
 //
-// The fork inherited the opposite from goccy/go-yaml, where `json` stood in
-// wherever a `yaml` tag was missing and no option had been asked for. v3 reads
-// no `json` tag at all, and a v3 user who swaps the import has to find the same
-// fields filled from the same keys.
+// go.yaml.in/yaml/v3 reads no `json` tag either,
+// so a v3 user who changes the import finds the same fields filled from the same keys.
 func TestTheDefaultModeReadsNoJSONTag(t *testing.T) {
 	type jsonOnly struct {
 		Field string `json:"field_name"`
@@ -778,10 +765,7 @@ func TestUseInferredNamesTakesTheGoNameVerbatim(t *testing.T) {
 // UseInferredNames says what a field no tag names is called -- so each cell
 // names the two fields differently.
 //
-// Each row gets the document its own mode calls for. One document for all four
-// would not do: under UseJSONTags a key matching only in case reaches the field
-// too, so "unnamed" and "Unnamed" would both land in the same place and the
-// later one would win.
+// Each row reads a document written with the names its own mode uses.
 func TestTheTwoDecodeOptionsAreIndependent(t *testing.T) {
 	for c := range theTwoDecodeOptionsAreIndependentCases() {
 		t.Run(c.name, func(t *testing.T) {
@@ -971,18 +955,12 @@ type (
 	}
 )
 
-// TestANameReachedTwiceRefusesTheType covers the rule go.yaml.in/yaml/v3
-// applies to a struct it cannot read unambiguously: where one mapping key would
-// reach two fields, v3 refuses the whole type rather than picking one.
+// TestANameReachedTwiceRefusesTheType checks that the decoder rejects a struct
+// where one mapping key names two fields, at any depth of inlining, as go.yaml.in/yaml/v3 does.
 //
-// The fork used to pick. An outer field won and decodeInlineFields zeroed the
-// inlined one afterwards, which covered a collision one level down and no
-// other. Two sibling inlines both got the value, and a collision two levels
-// down went unnoticed.
-//
-// v3 raises this as a panic, treating a malformed struct as the caller's bug.
-// We return it as an error, recorded against the type when its fields are first
-// read, so the encoder refuses the type as well.
+// v3 panics.
+// This library returns an error, recorded against the type when its fields are first read,
+// so the encoder rejects the type as well.
 func TestANameReachedTwiceRefusesTheType(t *testing.T) {
 	const src = "name: N\nonlyO: O\ntail: T\n"
 
@@ -1041,17 +1019,12 @@ func TestInliningWithoutACollisionStillReads(t *testing.T) {
 	})
 }
 
-// TestInlineOnlyGoesOnAStructOrAMap covers what `,inline` may be written on.
+// TestInlineOnlyGoesOnAStructOrAMap checks which field types accept `,inline`.
 //
-// go.yaml.in/yaml/v3 takes a struct, or a chain of pointers ending in one, and
-// promotes its fields; or a map with string keys, which takes the entries no
-// field claims. It refuses everything else, refuses a map whose keys are not
-// exactly string, and refuses a second map in the same struct, since only one
-// of them could take the leftovers.
-//
-// All three passed silently here. `,inline` on an int marked the field inline
-// and then matched no entry, so the field stayed zero and Unmarshal reported
-// success; two inline maps left both empty.
+// go.yaml.in/yaml/v3 accepts a struct, or a chain of pointers ending in one, and promotes its fields.
+// It accepts a map with string keys, which takes the entries no field names.
+// It rejects every other type, a map whose keys are not exactly string,
+// and a second map in the same struct, because only one map can take the remaining entries.
 func TestInlineOnlyGoesOnAStructOrAMap(t *testing.T) {
 	refused := func(t *testing.T, v any, want string) {
 		t.Helper()
@@ -1242,20 +1215,13 @@ type (
 	}
 )
 
-// TestConflictsResolveAsEncodingJSONDoes covers a name more than one field
-// answers to.
+// TestConflictsResolveAsEncodingJSONDoes checks which field gets a name that several fields have.
 //
-// The rule has three clauses and the middle one is easy to miss: the shallowest
-// candidate wins; at equal depth the one a tag names wins, if exactly one does;
-// otherwise the name reaches no field at all. flatten used to walk depth-first
-// and keep whichever field it met first, so a name two levels down under the
-// first embed beat one directly under the second.
+// The shallowest field wins.
+// At equal depth, the one named by a tag wins, if there is exactly one.
+// Otherwise the name reaches no field.
 //
-// Both options are set, since encoding/json parity is what that pair claims: a
-// field no tag names has to take its Go name verbatim before the same document
-// can be handed to both libraries. These shapes are plain structs, which the
-// walk decoder fills; the tree decoder still hands the whole mapping to each
-// embedded struct.
+// The test sets both options, because encoding/json names an untagged field by its verbatim Go name.
 func TestConflictsResolveAsEncodingJSONDoes(t *testing.T) {
 	for c := range conflictsResolveAsEncodingJSONDoesCases() {
 		t.Run(c.name, func(t *testing.T) {
@@ -1386,11 +1352,9 @@ type (
 // TestAJSONTagCarriesEncodingJSONsFlags covers the flags a `json` tag may carry
 // under [codec.UseJSONTags].
 //
-// Each tag keeps its own vocabulary. `,inline`, `,flow` and the anchor
-// spellings belong to the `yaml` tag; encoding/json defines `omitempty`,
-// `omitzero` and `string`, and ignores anything else. The option used to apply
-// the `yaml` flag set to a `json` tag, so `json:",inline"` inlined a field that
-// encoding/json leaves alone.
+// Each tag has its own flags. `,inline`, `,flow` and the anchor flags belong to the `yaml` tag.
+// encoding/json defines `omitempty`, `omitzero` and `string`,
+// and ignores any other, so `json:",inline"` on a named field inlines nothing.
 func TestAJSONTagCarriesEncodingJSONsFlags(t *testing.T) {
 	t.Run("inline on a named field is ignored", func(t *testing.T) {
 		const src = "nested:\n  b: B\n"
@@ -1445,18 +1409,14 @@ func TestAJSONTagCarriesEncodingJSONsFlags(t *testing.T) {
 	})
 }
 
-// TestAnUnsupportedTagFlagRefusesTheType covers the flags a `yaml` tag may
-// carry after the field name.
+// TestAnUnsupportedTagFlagRefusesTheType checks the flags a `yaml` tag may carry after the field name.
 //
-// go.yaml.in/yaml/v3 knows `omitempty`, `flow` and `inline`, and refuses the
-// type on anything else -- an empty flag included, so `yaml:"a,"` and
-// `yaml:"a,,flow"` are both refused. This library adds `omitzero`, which
-// encoding/json defines, and `anchor`, `anchor=name`, `alias` and `alias=name`
-// for a YAML feature no v3 tag reaches. Those four are the whole of what we add.
+// go.yaml.in/yaml/v3 knows `omitempty`, `flow` and `inline`, and rejects the type on anything else.
+// An empty flag is rejected too, as in `yaml:"a,"` and `yaml:"a,,flow"`.
+// This library adds `omitzero`, which encoding/json defines,
+// and `anchor`, `anchor=name`, `alias` and `alias=name` for anchors and aliases.
 //
-// Until now every unknown flag fell through the switch and did nothing, so
-// `yaml:"a,omitEmpty"` was read as `yaml:"a"` and the field was written when
-// the author meant it skipped.
+// Ignoring an unknown flag would read `yaml:"a,omitEmpty"` as `yaml:"a"`, and write a field the author meant to skip.
 func TestAnUnsupportedTagFlagRefusesTheType(t *testing.T) {
 	refused := func(t *testing.T, v any, flag string) {
 		t.Helper()
@@ -1556,9 +1516,8 @@ func TestTheSupportedTagFlagsStillRead(t *testing.T) {
 	assert.Equal(t, "B", v.B)
 }
 
-// TestAnUnknownFlagInAJSONTagIsIgnored holds the asymmetry ruling: a `yaml` tag
-// with a flag we do not know refuses the type, and a `json` tag with one does
-// not, because encoding/json ignores a flag it does not know.
+// TestAnUnknownFlagInAJSONTagIsIgnored checks that an unknown flag in a `json` tag does not reject the type,
+// unlike one in a `yaml` tag, because encoding/json ignores a flag it does not know.
 func TestAnUnknownFlagInAJSONTagIsIgnored(t *testing.T) {
 	type jsonFlagged struct {
 		A string `json:"a,nosuchflag"` //nolint:staticcheck // the unknown flag is the subject of the test
@@ -1846,8 +1805,8 @@ func allowDuplicateMapKeyCases() iter.Seq[allowDuplicateMapKeyCase] {
 	})
 }
 
-// TestANullSetsAPointerFieldToNil decodes a null into pointer fields that the caller set, on the walk and on the
-// tree, and requires both to set them to nil, as encoding/json does. The walk left them as they stood.
+// TestANullSetsAPointerFieldToNil decodes a null into pointer fields that the caller set, on the walk and on the tree,
+// and requires both to set them to nil, as encoding/json does.
 func TestANullSetsAPointerFieldToNil(t *testing.T) {
 	type pointers struct {
 		P  *int       `yaml:"p"`
@@ -1864,9 +1823,9 @@ func TestANullSetsAPointerFieldToNil(t *testing.T) {
 	}
 }
 
-// TestFixedANullSetsASliceOrMapToNil decodes a null into slices and maps that the caller set, as fields and at the
-// root, on the walk and on the tree. Both set them to nil, as encoding/json and go.yaml.in/yaml/v3 do, and leave an
-// int and a struct field as they stood. Both kept the caller's slice and map.
+// TestFixedANullSetsASliceOrMapToNil decodes a null into slices and maps that the caller set,
+// as fields and at the root, on the walk and on the tree.
+// Both set them to nil, as encoding/json and go.yaml.in/yaml/v3 do, and leave an int and a struct field unchanged.
 func TestFixedANullSetsASliceOrMapToNil(t *testing.T) {
 	type nullables struct {
 		L []int          `yaml:"l"`
@@ -1901,9 +1860,9 @@ func TestFixedANullSetsASliceOrMapToNil(t *testing.T) {
 	}
 }
 
-// TestAnInterfaceFieldRejectsAValueItCannotHold decodes a scalar into a field of type fmt.Stringer, on both decode
-// paths. A string does not implement the interface, so the decode returns a type mismatch and goes on to the next
-// field. Setting the string panicked.
+// TestAnInterfaceFieldRejectsAValueItCannotHold decodes a scalar into a field of type fmt.Stringer,
+// on both decode paths.
+// A string does not implement the interface, so the decode returns a type mismatch and goes on to the next field.
 func TestAnInterfaceFieldRejectsAValueItCannotHold(t *testing.T) {
 	for path := range walkAndTreePaths() {
 		t.Run(path.name, func(t *testing.T) {

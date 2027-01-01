@@ -67,10 +67,9 @@ func TestDoubleQuoteCodePointEscapes(t *testing.T) {
 
 // TestDoubleQuoteRefusesACodePointThatIsNotACharacter holds the range check in escapedRune.
 //
-// "\U" takes eight hexadecimal digits, which reach past the largest code point and past what an int32 holds, and the
-// surrogate halves name no character on their own.
-// Each of these used to read as U+FFFD, a replacement character the document never wrote and no caller could tell
-// from one it did.
+// "\U" takes eight hexadecimal digits, which reach past the largest code point and past what an int32 holds,
+// and the surrogate halves name no character on their own.
+// Reading them as U+FFFD would give the caller a replacement character the document never wrote.
 func TestDoubleQuoteRefusesACodePointThatIsNotACharacter(t *testing.T) {
 	for _, written := range []string{
 		`\UFFFFFFFF`, // wraps to -1 as an int32

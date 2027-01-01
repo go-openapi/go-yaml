@@ -121,8 +121,8 @@ func TestWithJSONSyntaxKeepsOtherKinds(t *testing.T) {
 
 // TestWithoutJSONSyntaxTheDocumentIsYAML reads the same text with and without the option.
 //
-// A raw DEL inside a string no longer tells the two apart: YAML 1.2.2 5.1 admits every non-C0 character inside a
-// quoted scalar, so that JSON text holding one is also YAML.
+// A raw DEL inside a string is valid with and without the option:
+// YAML 1.2.2 5.1 admits every non-C0 character inside a quoted scalar.
 func TestWithoutJSONSyntaxTheDocumentIsYAML(t *testing.T) {
 	_, err := parser.ParseBytes([]byte("a: b"))
 	require.NoError(t, err)

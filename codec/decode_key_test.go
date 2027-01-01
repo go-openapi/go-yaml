@@ -62,27 +62,15 @@ func decodeErrorCases() iter.Seq[decodeErrorCase] {
 	})
 }
 
-// The explicit-key documents that are YAML 1.2, pinned so that closing the ones
-// that are not cannot take these with it.
+// TestAnExplicitKeyReadsWhereTheGrammarAllowsIt parses explicit keys
+// whose ":" is in a column that YAML 1.2.2 section 8.2.2 allows.
 //
-// yamlgen.Lax held four documents where a "?" entry's ":" stands in a column
-// 8.2.2 does not put it in and the library read them anyway. Three parser paths
-// were involved, so it took three fixes, and the tempting shortcut for all of
-// them was a column test: refuse the ":" unless it is at the mapping's own
-// indent.
+// Do not reject a ":" because its column is not the mapping's own indent.
+// A ":" indented past the "?" is legal where the first line of the key opened a mapping:
+// in "? a: b" the key is a mapping at column 3, and "  : d" under it is its second entry.
+// After a scalar key, only the entry's own ":" may follow, at the indent of the mapping.
 //
-// That shortcut is wrong, and these are why. A ":" indented past the "?" is
-// legal where the key's first line opened a mapping for it to continue: in
-// "? a: b" the key is a mapping at column 3 and "  : d" is its second entry, so
-// the ":" belongs to the key rather than to the entry. What made the invalid
-// four invalid is that their key is a *scalar*, after which nothing may follow
-// but the entry's own ":" at the mapping's indent.
-//
-// All four closed on 2026-09-09 and Lax is empty. These stay: they are what a
-// fourth attempt at a column test would break.
-//
-// Each of these was checked against grammar.NewRecognizer and read back through
-// the reference parser before being written down.
+// grammar.NewRecognizer and the reference parser both accept every document here.
 func TestAnExplicitKeyReadsWhereTheGrammarAllowsIt(t *testing.T) {
 	for tc := range anExplicitKeyReadsWhereTheGrammarAllowsItCases() {
 		t.Run(tc.name, func(t *testing.T) {
@@ -149,13 +137,11 @@ func anExplicitKeyReadsWhereTheGrammarAllowsItCases() iter.Seq[anExplicitKeyRead
 			want: map[string]any{"a": nil},
 		},
 		{
-			// The two that a column test would refuse. The ':' is deeper than
-			// the '?' in both, and legal in both, because the key's first line
-			// is a mapping and the ':' continues it.
+			// The ":" is deeper than the "?" and legal:
+			// the first line of the key is a mapping, and the ":" continues it.
 			//
-			// These four key on a collection, which parses and does not decode:
-			// a collection has no text to name an entry by. The shape is what
-			// this test is about, so the parse is what it asserts.
+			// These four documents use a collection as a key.
+			// They parse and do not decode, because a collection has no text to name an entry by.
 			name:      "a mapping key opened on the '?' line, continued below",
 			src:       "? a: b\n  : d\n: v\n",
 			parseOnly: true,
@@ -178,13 +164,10 @@ func anExplicitKeyReadsWhereTheGrammarAllowsItCases() iter.Seq[anExplicitKeyRead
 	})
 }
 
-// TestACollectionKeyIsRefusedNotPanicked records that a sequence or a mapping
-// used as a mapping key is an error.
+// TestACollectionKeyIsRefusedNotPanicked checks that a sequence or a mapping used as a mapping key is an error.
 //
-// It used to panic. A map[any]any takes any key the compiler can see, so
-// nothing stopped a []interface{} reaching SetMapIndex, which paniced with
-// "hash of unhashable type []interface {}" -- on a well-formed YAML document,
-// so a fuzzer reached it.
+// A map[any]any accepts any key at compile time,
+// and SetMapIndex panics with "hash of unhashable type []interface {}" on a slice.
 func TestACollectionKeyIsRefusedNotPanicked(t *testing.T) {
 	for _, src := range []string{"? [a]\n: 1\n", "? {a: 1}\n: 2\n", "? &x [a]\n: 1\n"} {
 		t.Run(src, func(t *testing.T) {
@@ -194,8 +177,7 @@ func TestACollectionKeyIsRefusedNotPanicked(t *testing.T) {
 			assert.ErrorIs(t, err, yamlerrors.ErrUnhashableKey)
 			assert.Contains(t, err.Error(), "as a map key: it is not comparable")
 
-			// UseStringKeys does not make one usable either -- it reads keys as
-			// text, and a collection has no text.
+			// UseStringKeys does not help: it reads keys as text, and a collection has no text.
 			into = nil
 			err = codec.Unmarshal([]byte(src), &into, codec.UseStringKeys())
 			assert.Error(t, err)
@@ -221,9 +203,7 @@ func TestUseStringKeysReadsEveryKeyAsText(t *testing.T) {
 	})
 
 	t.Run("and an any takes a map of strings with the option", func(t *testing.T) {
-		// A decode into an any goes down the walk, which keys a mapping by what
-		// each key resolves to. It ignored the option until the option sent the
-		// decode to the tree.
+		// Without the option, the walk keys this mapping by the value each key resolves to.
 		var into any
 		require.NoError(t, codec.Unmarshal([]byte(src), &into, codec.UseStringKeys()))
 		assert.Equal(t, map[string]any{"1.5": "a", "true": "b"}, into)
@@ -252,10 +232,10 @@ func TestUseStringKeysReadsEveryKeyAsText(t *testing.T) {
 	})
 }
 
-// TestTwoKeysOnOneGoKeyAreRefusedWhateverTheKeyType covers two YAML keys that
-// land on one key of the destination. The parse sees two keys, so the decoder is
-// the one to refuse them, and it compared only string keys: "1: a" and "1.0: b"
-// into a map[float64]string read {1: "b"}, "a" dropped with nothing reported.
+// TestTwoKeysOnOneGoKeyAreRefusedWhateverTheKeyType checks
+// that the decoder rejects two YAML keys that become one key of the destination.
+//
+// "1" and "1.0" are two keys to the parser and one key of a map[float64]string, so only the decoder can reject them.
 func TestTwoKeysOnOneGoKeyAreRefusedWhateverTheKeyType(t *testing.T) {
 	const src = "1: a\n1.0: b\n"
 
@@ -291,17 +271,10 @@ func TestTwoKeysOnOneGoKeyAreRefusedWhateverTheKeyType(t *testing.T) {
 	})
 }
 
-// TestANullKeyIsTheWordNull records that every path addresses a null key by
-// "null", not by the empty string.
+// TestANullKeyIsTheWordNull checks that a null key has the name "null" in a map keyed by string and in JSON.
 //
-// decodeMap read it through the general value decoder, which gives a string
-// its Go zero, so a null key and a genuinely empty key both came back as "" --
-// two entries of the document read as one, and the document then refused as
-// holding a duplicate key. nodeToValue and ToJSON already said "null".
-//
-// The tagged spelling is "!!null null" and not "!!null x": a tag naming a type
-// its scalar is not is refused rather than answered with the type's zero, so
-// "!!null x" is an error and no longer a way to write a null key.
+// The name keeps it apart from the empty key "", which is another key of the document.
+// The tagged form is "!!null null": "!!null x" is an error, because "x" is not a null.
 func TestANullKeyIsTheWordNull(t *testing.T) {
 	for _, src := range []string{"null: a\n", ": a\n", "~: a\n", "NULL: a\n", "!!null null: a\n"} {
 		t.Run(src, func(t *testing.T) {
@@ -309,10 +282,7 @@ func TestANullKeyIsTheWordNull(t *testing.T) {
 			require.NoError(t, codec.Unmarshal([]byte(src), &into))
 			assert.Equal(t, map[string]any{"null": "a"}, into)
 
-			// An `any` keeps what the key resolves to, and a null resolves to
-			// nothing rather than to the four characters that spell it, so the
-			// mapping widens. The word is the name a string-keyed destination
-			// gives it, above, and the member name JSON writes, below.
+			// An any holds the key as nil, in a map[any]any.
 			var asAny any
 			require.NoError(t, codec.Unmarshal([]byte(src), &asAny))
 			assert.Equal(t, map[any]any{nil: "a"}, asAny)
@@ -345,14 +315,12 @@ func TestANullKeyIsTheWordNull(t *testing.T) {
 	})
 }
 
-// TestAReaderKeyedByNameRefusesTwoKeysOfOneName holds every reader that keys
-// its entries by name to one answer for two keys YAML tells apart and their
-// name does not: refused by default, and the last of them under
-// AllowDuplicateMapKey, as a repeat is. A reader keyed by value holds both.
+// TestAReaderKeyedByNameRefusesTwoKeysOfOneName checks every reader
+// that keys its entries by name against two YAML keys that have one name, such as 1 and "1".
+// Each rejects the pair by default, and keeps the last entry under AllowDuplicateMapKey, as for a repeated key.
+// A reader keyed by value holds both.
 //
-// The parse records such a pair as ast.DuplicateKey.NameOnly. Before, only the
-// tree's map[string]T refused it, through a check of its own; the walk's map and
-// both struct paths wrote the second over the first.
+// The parser records such a pair as ast.DuplicateKey.NameOnly.
 func TestAReaderKeyedByNameRefusesTwoKeysOfOneName(t *testing.T) {
 	const src = "k: {1: x, \"1\": y}\n"
 
@@ -433,14 +401,10 @@ func aReaderKeyedByNameRefusesTwoKeysOfOneNameCases() iter.Seq[aReaderKeyedByNam
 	})
 }
 
-// TestADuplicateKeyIsReportedAtTheLoad covers where a repeated key is refused.
+// TestADuplicateKeyIsReportedAtTheLoad checks that the decoder rejects a repeated key, and that the parser does not.
 //
-// §3.2.1.1 makes it an error, and the parse records it rather than refusing: a
-// document that cannot be parsed cannot be linted, rendered or colorized
-// either. So the parse reads it and says where, and the load decides.
-//
-// The two documents below were parser.TestSyntaxError cases until 2026-09-07,
-// and the message and the line it is drawn under are unchanged.
+// YAML 1.2.2 section 3.2.1.1 makes a repeated key an error.
+// The parser only records it, so that a tool can lint, render or color the document.
 func TestADuplicateKeyIsReportedAtTheLoad(t *testing.T) {
 	for tc := range aDuplicateKeyIsReportedAtTheLoadCases() {
 		t.Run(tc.want, func(t *testing.T) {
@@ -448,14 +412,14 @@ func TestADuplicateKeyIsReportedAtTheLoad(t *testing.T) {
 			_, err := parser.ParseBytes([]byte(tc.src))
 			require.NoError(t, err)
 
-			// The load refuses it, at the entry that repeats.
+			// The decoder rejects it, at the entry that repeats.
 			var into any
 			err = codec.Unmarshal([]byte(tc.src), &into)
 			require.Error(t, err)
 			assert.ErrorIs(t, err, yamlerrors.ErrDuplicateKey)
 			assert.Contains(t, err.Error(), tc.want)
 
-			// And the option takes the last entry written.
+			// With the option, the document decodes.
 			require.NoError(t, codec.Unmarshal([]byte(tc.src), &into, codec.AllowDuplicateMapKey()))
 		})
 	}
@@ -479,15 +443,12 @@ func aDuplicateKeyIsReportedAtTheLoadCases() iter.Seq[aDuplicateKeyIsReportedAtT
 	})
 }
 
-// TestADuplicateKeyIsPerTypeAtTheLoad is the identity half, measured through
-// every path that reads a document.
+// TestADuplicateKeyIsPerTypeAtTheLoad checks which keys are the same key, on every path that reads a document.
 //
-// The decoder and ToJSON part company on one shape. §3.2.1.1 makes two keys the
-// same when they resolve to the same node, so "1" and "\"1\"" are an integer and
-// a string and the decoder holds both. JSON has one spelling for a member name,
-// so both write "1" and RFC 8259 §4 says a name SHOULD be unique -- ToJSON
-// refuses it as ErrNotJSON rather than writing an object with the member twice,
-// which is defect 37.
+// Section 3.2.1.1 makes two keys equal when they resolve to the same node,
+// so 1 and "1" are two keys and the decoder holds both.
+// In JSON both write the member name "1", and RFC 8259 section 4 says a name SHOULD be unique,
+// so ToJSON rejects the pair with ErrNotJSON.
 func TestADuplicateKeyIsPerTypeAtTheLoad(t *testing.T) {
 	for tc := range aDuplicateKeyIsPerTypeAtTheLoadCases() {
 		t.Run(tc.name, func(t *testing.T) {
@@ -585,11 +546,9 @@ func TestAJSONMemberCollisionIsFoundPastTheIndex(t *testing.T) {
 // TestATimestampKeyIsItsInstant covers a "!!timestamp" mapping key, which every
 // destination holds as the instant it resolves to.
 //
-// The duplicate check compares the instant in UTC, the canonical form
-// yaml.org/type/timestamp.html gives, so two spellings of one instant are one
-// key written twice and the document is refused. Compared by the text, they
-// passed the check and met in the decoder as one time.Time, which kept the
-// second value and dropped the first with nothing reported.
+// The duplicate check compares instants in UTC, the canonical form of yaml.org/type/timestamp.html.
+// Two forms of one instant are one key written twice, and the document is rejected.
+// Compared by text, the two would pass the check and become one time.Time, and the decoder would drop the first value.
 func TestATimestampKeyIsItsInstant(t *testing.T) {
 	t.Parallel()
 
@@ -701,8 +660,7 @@ func TestATimestampKeyIsItsInstant(t *testing.T) {
 	t.Run("under 1.1 a plain key that spells a timestamp is one", func(t *testing.T) {
 		t.Parallel()
 
-		// As the same scalar is where it stands as a value, after a "?" and
-		// under an anchor. It stayed a string in a block and a flow mapping.
+		// Under YAML 1.1 a plain timestamp resolves as a key as it does as a value, in a block and in a flow mapping.
 		want := time.Date(2001, time.December, 14, 0, 0, 0, 0, time.UTC)
 		for _, src := range []string{
 			"%YAML 1.1\n---\n2001-12-14: v\n",
@@ -824,10 +782,9 @@ func TestANumberKeyIsOneKeyWhateverItsGoType(t *testing.T) {
 		for _, src := range []string{
 			"-0: a\n0: b\n",
 			"!!int -0: a\n0: b\n",
-			// Go's == holds -0.0 and 0.0 as one map key, so named apart the
-			// pair passed the parser and the decoder kept "b" alone.
+			// Go's == makes -0.0 and 0.0 one map key, so the parser has to name them alike.
 			"-0.0: a\n0.0: b\n",
-			// Too wide for a float64, and named by the text they were.
+			// Both are too wide for a float64.
 			"1e400: a\n10e399: b\n",
 		} {
 			var asAny any
@@ -910,33 +867,18 @@ func TestANumberKeyIsOneKeyWhateverItsGoType(t *testing.T) {
 	})
 }
 
-// TestTwoCollectionKeysAreTwoKeys is the key-identity rule where the key is not
-// a scalar.
+// TestTwoCollectionKeysAreTwoKeys checks the duplicate check on keys that are sequences or mappings.
 //
-// Parser.mapKeyIdentity names a key by its text and its type, and unwraps the
-// wrappers it knows -- an explicit key, an anchor, a tag. An alias hands back
-// nothing on purpose, since the load resolves what it names. A sequence or a
-// mapping fell past all of that to the node's own first token, so every
-// sequence key was named "[" and every mapping key "{": "{[a]: 1, [b]: 2}" was
-// refused as `mapping key "[" already defined`, two keys sharing not one
-// character between them.
+// Two collections are one key when their contents match, and ast.KeyIdentity compares them.
+// Comparing their first tokens alone would reject "{[a]: 1, [b]: 2}" as a repeat.
 //
-// The block spelling was always read, so the two disagreed as well.
-//
-// A collection has no name to be had -- two of them repeat a key when their
-// contents match, which is a comparison of trees and not of text -- so it hands
-// back nothing, as the alias does, and recordKeyOnce records neither.
-//
-// grammar.NewRecognizer reads every document here. go.yaml.in/yaml/v3 v3.0.5
-// and libfyaml 1.0.0b1 both parse them and then refuse to hold a collection as
-// a map key, which is a value model declining rather than a syntax verdict.
+// grammar.NewRecognizer reads every document here.
+// go.yaml.in/yaml/v3 v3.0.5 and libfyaml 1.0.0b1 parse them all,
+// and reject a collection as a map key when they load one.
 func TestTwoCollectionKeysAreTwoKeys(t *testing.T) {
 	t.Run("two collection keys parse as two, and neither decodes", func(t *testing.T) {
-		// The parse is where this rule lives: two collections that differ are
-		// two keys, and the check that says so is ast.KeyIdentity's. Reading
-		// them into Go is a separate question and the answer is no -- a
-		// collection has no text to name an entry by -- so the decode is where
-		// they stop, not the parse.
+		// Two collections that differ are two keys, so the document parses.
+		// It does not decode: a collection has no text to name an entry by.
 		for _, src := range []string{
 			"{[a]: 1, [b]: 2}\n",
 			"{{a: 1}: x, {b: 2}: y}\n",
@@ -961,12 +903,7 @@ func TestTwoCollectionKeysAreTwoKeys(t *testing.T) {
 	})
 
 	t.Run("a collection key repeated is refused, in every spelling", func(t *testing.T) {
-		// 913fb19 stopped naming a collection key and so stopped checking it,
-		// and the walking reader then folded two entries into one and dropped
-		// the first value without a word. The check that commit ran to prove it
-		// had not over-reached -- "<<: {a: 1, a: 2}" still refused -- was a
-		// repeat INSIDE the key rather than a repeat OF the key, which is why
-		// it passed while this went out.
+		// Without this check, the walk would keep one of the two entries and drop the other value with no error.
 		for _, src := range []string{
 			"{{a: 0}: 1, {a: 0}: 2}\n",
 			"{[a]: 1, [a]: 2}\n",
@@ -985,11 +922,8 @@ func TestTwoCollectionKeysAreTwoKeys(t *testing.T) {
 	})
 
 	t.Run("and two collections that differ are still two keys", func(t *testing.T) {
-		// The name is the document's own spelling, taken from the source rather
-		// than from the node: mapKeyIdentity runs before a collection's
-		// children are hung on it, so String() renders "[]" and "{}" and every
-		// sequence key collided with every other. The suite caught that --
-		// spec-example-2-11-mapping-between-sequences has two sequence keys.
+		// The parser takes the identity of a collection key once its children are read.
+		// spec-example-2-11-mapping-between-sequences of the YAML Test Suite has two sequence keys.
 		for _, src := range []string{
 			"{{a: 0}: 1, {a: 1}: 2}\n",
 			"{[a]: 1, [b]: 2}\n",
@@ -998,18 +932,14 @@ func TestTwoCollectionKeysAreTwoKeys(t *testing.T) {
 			"? [a]\n: 1\n? [b]\n: 2\n",
 			"? - Detroit Tigers\n  - Chicago cubs\n: 1\n? [ New York Yankees ]\n: 2\n",
 		} {
-			// Two keys and not one, which the parse says by accepting: a repeat
-			// is refused above and these are not repeats.
+			// The parser accepts two keys that differ.
 			_, err := parser.ParseBytes([]byte(src))
 			assert.NoErrorf(t, err, "%q", src)
 		}
 	})
 
 	t.Run("and a scalar key repeated is still refused", func(t *testing.T) {
-		// The skip is for keys mapKeyIdentity gave up on. Everything it can
-		// name is recorded, and a key written empty is one of those: a quoted
-		// "" is the string, the empty node is "null", and neither is the
-		// nothing a collection hands back.
+		// An empty key has an identity too: a quoted "" is the empty string, and the empty node is "null".
 		for _, src := range []string{
 			"{a: 1, a: 2}\n",
 			"a: 1\na: 2\n",
@@ -1024,18 +954,8 @@ func TestTwoCollectionKeysAreTwoKeys(t *testing.T) {
 	})
 
 	t.Run("and the refusal names both positions", func(t *testing.T) {
-		// The guard for a fix that is coming rather than a rule of its own.
-		//
-		// 65 and 66 want the duplicate check moved to the mapping's close,
-		// where every key is built and can be compared by what it resolves to.
-		// A check that runs there has the MAPPING in hand and will point at it
-		// unless it carries each key's own position along -- and the position
-		// is what a user reads. Nothing asserted it: yamlgen's
-		// TestFixedARepeatedCollectionKeyIsRefused matches "already defined"
-		// and no more, so it passes either way.
-		//
-		// Both positions are measured, not chosen: the repeat's own token and
-		// the token of the entry that first wrote the key.
+		// The message gives the position of the key that repeats and of the entry that first wrote it,
+		// not the position of the mapping.
 		for tc := range twoCollectionKeysRefusalCases() {
 			var got any
 			err := codec.Unmarshal([]byte(tc.src), &got, codec.UseOrderedMap())
@@ -1070,8 +990,7 @@ func twoCollectionKeysRefusalCases() iter.Seq[twoCollectionKeysRefusalCase] {
 		{"[a]: 1\n[a]: 2\n", `[2:1] mapping key "[a]" already defined at [1:1]`},
 		{"? [a]\n: 1\n[a]: 2\n", `[3:1] mapping key "[a]" already defined at [1:1]`},
 
-		// The scalar spellings, so a change that moves a collection key's
-		// position cannot quietly move theirs too.
+		// Scalar keys, which report the same two positions.
 		{"a: 1\na: 2\n", `[2:1] mapping key "a" already defined at [1:1]`},
 		{"{a: 1, a: 2}\n", `[1:8] mapping key "a" already defined at [1:2]`},
 	})
@@ -1128,8 +1047,9 @@ func TestARepeatStopsTheDocumentAfterItsMapping(t *testing.T) {
 
 // TestFixedAWholeNumberUnderAFloatTagIsOneKeyWithTheFloat holds "!!float 0x10" and "16.0" as one key on every reader.
 //
-// ast.TaggedKeyName named a whole number under "!!float" by its text, "0x10", where the decoder and ToJSON read the
-// float 16. The pair passed the duplicate check, the decoder kept "b" alone, and ToJSON wrote {"16.0":"a","16.0":"b"}.
+// ast.TaggedKeyName names "0x10" under "!!float" by the float it resolves to.
+// Named by its text, the pair would pass the duplicate check, and ToJSON would write one member name twice:
+// {"16.0":"a","16.0":"b"}.
 func TestFixedAWholeNumberUnderAFloatTagIsOneKeyWithTheFloat(t *testing.T) {
 	t.Parallel()
 
@@ -1153,10 +1073,9 @@ func TestFixedAWholeNumberUnderAFloatTagIsOneKeyWithTheFloat(t *testing.T) {
 
 // TestFixedAFloatKeyIsNamedByEveryDigit holds two float keys that a float64 rounds to one value as two keys.
 //
-// They were named through a float64: "1.0" and "1.00000000000000000001" were both "1.0", the parse recorded a
-// repeat, and every reader refused the document. A key is now named by its digits. A reader with a name for each
-// key holds both. A reader keyed by float64 cannot, and refuses the pair as a duplicate key instead of keeping the
-// second value alone.
+// A key is named by its digits, so "1.0" and "1.00000000000000000001" are two names and the parser records no repeat.
+// A reader keyed by name holds both.
+// A reader keyed by float64 cannot, and rejects the pair as a duplicate key.
 func TestFixedAFloatKeyIsNamedByEveryDigit(t *testing.T) {
 	t.Parallel()
 
@@ -1235,13 +1154,13 @@ func (s mergeSpelling) message(want string) string {
 	return before
 }
 
-// TestFixedAMergedFloatKeyIsNotOverriddenUnderAnotherName holds a key a "<<" brings in apart from an own key that
-// rounds to the same float64.
+// TestFixedAMergedFloatKeyIsNotOverriddenUnderAnotherName checks
+// that an own key does not override a merged key that has another name and rounds to the same float64.
 //
-// The merge lets an own key override a merged key of the same name. "1.0" and "1.00000000000000000001" are two
-// names, and so two YAML keys, but one float64: a reader keyed by value kept the own key and dropped the merged
-// one with no error. The walk builds the source mapping before the "<<" reads it, so it keeps the names of a
-// mapping whose float keys have more digits than a float64 holds.
+// The merge lets an own key override a merged key of the same name only.
+// "1.0" and "1.00000000000000000001" are two YAML keys and one float64, so a reader keyed by value rejects the pair.
+// The walk builds the source mapping before the "<<" reads it,
+// so it keeps the key names of a mapping whose float keys have more digits than a float64 holds.
 func TestFixedAMergedFloatKeyIsNotOverriddenUnderAnotherName(t *testing.T) {
 	t.Parallel()
 
@@ -1304,12 +1223,13 @@ func checkAMergedFloatKeyIsNotOverriddenUnderAnotherName(t *testing.T, spelling 
 	}
 }
 
-// TestFixedAMergedKeyIsNotFoldedIntoATypedKey pins defect 244: a "<<" into a typed map or a struct compared Go
-// keys, so a merged key that the destination folds onto an own key of another identity was dropped with no error.
+// TestFixedAMergedKeyIsNotFoldedIntoATypedKey checks a "<<" into a typed map or a struct,
+// where a merged key and an own key of another identity become one key of the destination.
 //
-// 1 and "1" are two YAML keys and one key of a map[string]T, one field of a struct. 1 and 1.0 are one key of a
-// map[float64]T. The decoder refuses such a pair between two own keys, and now between a merged key and the key
-// written before it. A merged key of the same identity is still the override a merge allows.
+// The keys 1 and "1" are two YAML keys, and one key of a map[string]T or one field of a struct.
+// The keys 1 and 1.0 are one key of a map[float64]T.
+// The decoder rejects such a pair, as it does between two own keys.
+// A merged key of the same identity is overridden, as a merge allows.
 func TestFixedAMergedKeyIsNotFoldedIntoATypedKey(t *testing.T) {
 	t.Parallel()
 

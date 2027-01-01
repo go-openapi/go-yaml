@@ -135,10 +135,10 @@ func yamlRepeatsOf(f *ast.File) []ast.DuplicateKey {
 	return found
 }
 
-// TestARepeatByNameIsRecordedBesideTheYAMLRepeat checks the record of two keys that YAML tells apart and a name
-// does not, below the spill and past it: the parse records them as NameOnly, and a key repeated after them is still
-// found as the repeat it is. "{1: a, \"1\": b, \"1\": c}" repeats the string "1", which the scan used to compare
-// against the integer and stop at.
+// TestARepeatByNameIsRecordedBesideTheYAMLRepeat checks the record of two keys
+// that YAML tells apart and a name does not, below the spill and past it.
+// The parse records them as NameOnly, and still finds a key repeated after them:
+// in "{1: a, \"1\": b, \"1\": c}", the third key repeats the second, and only the name of the first.
 func TestARepeatByNameIsRecordedBesideTheYAMLRepeat(t *testing.T) {
 	wide := func(body string) string {
 		var b strings.Builder

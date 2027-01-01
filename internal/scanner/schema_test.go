@@ -39,9 +39,10 @@ func scalarTypes(t *testing.T, src string, schema token.Schema) map[string]token
 
 // TestSetSchemaChangesWhatAScalarResolvesTo holds the scanner to the schema it was given.
 //
-// A plain scalar's meaning is a question about a schema, not about its text: "0100" is 100 under YAML 1.2 and 64 under
-// 1.1, and "no" is a string under 1.2 and false under 1.1. The scanner reads whichever it was told and reads nothing
-// into the choice. The parser makes it, from the "%YAML" directive and from the option that will stand beside it.
+// A plain scalar's meaning is a question about a schema, not about its text:
+// "0100" is 100 under YAML 1.2 and 64 under 1.1, and "no" is a string under 1.2 and false under 1.1.
+// The scanner applies the schema it is given.
+// The parser chooses it, from the "%YAML" directive or from parser.WithYAMLVersion.
 func TestSetSchemaChangesWhatAScalarResolvesTo(t *testing.T) {
 	const src = `
 plain: 0100

@@ -19,18 +19,13 @@ import (
 //
 // changed counts documents, not comments, and moves in both directions:
 //
-//   - Fewer. A comment is dropped, or two are written onto one line. The second
-//     is invisible to everything else we have: "key: # Comment" over "# lines"
-//     over "  value" rendered as "key: value # lines # Comment", which the
-//     scanner reads as one comment because a "#" inside a comment is text. The
-//     text settles, so a fixed-point check sees nothing, and both comments are
-//     attached, so a census counting attachment sees nothing either.
+//   - Fewer.
+//     A comment is dropped, or two are written on one line.
+//     "key: # Comment" over "# lines" over "  value" must not render as "key: value # lines # Comment",
+//     which the scanner reads as one comment, because a "#" inside a comment is text.
+//     Neither a check that the text is stable nor a count of the comments on the tree detects that.
 //   - More. Rendering a block onto one line can turn what followed a "#" into
 //     comment text and leave a "#" elsewhere opening a comment that did not.
-//
-// 6293 -> 9330 on 2026-11-23 with yamlcorpus/48, once a comment on a "?" line over a commented key stopped being lost.
-//
-// 9330 -> 9326 on 2026-11-26 with conformance-suites v0.0.3, whose corpus holds 210 fewer cases. None differs.
 const commentedDocuments = 9326
 
 // TestRenderingKeepsTheCommentsItWasGiven counts the comment tokens a document
@@ -87,9 +82,9 @@ func commentTokensIn(src string) int {
 	return comments
 }
 
-// TestACommentOnAQuestionMarkLineOverACommentedKeyIsKept renders an explicit key whose "?" line closes on a comment
-// and whose node holds a comment of its own. The parse leaves the first on the "?", and the renderer wrote only the
-// second: "? # c8" over "  # c9" over "  - a" came back as "? # c9" over "  - a".
+// TestACommentOnAQuestionMarkLineOverACommentedKeyIsKept renders an explicit key
+// whose "?" line closes on a comment and whose node holds a comment of its own.
+// The parse sets the first on the "?" and the second on the node, and the renderer writes both.
 func TestACommentOnAQuestionMarkLineOverACommentedKeyIsKept(t *testing.T) {
 	t.Parallel()
 
@@ -103,10 +98,10 @@ func TestACommentOnAQuestionMarkLineOverACommentedKeyIsKept(t *testing.T) {
 	}
 }
 
-// TestACommentBelowAnEmptyBlockScalarStaysOnItsLine renders a comment line standing right below a block scalar
-// header with no content. The empty content is a token of no width at the start of the comment's line, and the
-// comment was taken for one closing that token's line: "a: >" over "# c7" came back as "a: > # c7", and a header
-// comment of its own, "a: > # c6", went above the key with it.
+// TestACommentBelowAnEmptyBlockScalarStaysOnItsLine renders a comment line standing right below a block scalar header
+// with no content.
+// The empty content is a token of no width at the start of the comment's line.
+// The comment does not close that token's line, so it must not move up to the header's line.
 func TestACommentBelowAnEmptyBlockScalarStaysOnItsLine(t *testing.T) {
 	t.Parallel()
 
@@ -121,9 +116,10 @@ func TestACommentBelowAnEmptyBlockScalarStaysOnItsLine(t *testing.T) {
 	}
 }
 
-// TestABlankLineBelowAnEntrysCommentStaysInsideTheEntry covers a sequence entry with a comment on its '-' line and a
-// blank line before its value. The renderer wrote that blank line above the '-', so the first entry of a document came
-// back behind a leading break, which the next parse dropped. A blank line the author left above the '-' stays there.
+// TestABlankLineBelowAnEntrysCommentStaysInsideTheEntry covers a sequence entry
+// with a comment on its '-' line and a blank line before its value.
+// The blank line does not move above the '-', where it would open the document with a line break.
+// A blank line that the author left above the '-' stays there.
 func TestABlankLineBelowAnEntrysCommentStaysInsideTheEntry(t *testing.T) {
 	t.Parallel()
 

@@ -36,18 +36,16 @@ func at(src string, offset int) string {
 // offsetMissLedger records how many tokens of each type carry an Offset that does not address their own text, over the
 // whole YAML Test Suite. It holds none, and a type that starts missing fails.
 //
-// It was 1,031 until three places in the scanner stopped stepping over a character without counting its byte: scanTag
-// over the '!', scanComment over the '#', and scanMultiLineHeaderOption over the '|' or '>'. Each left s.offset one
-// byte behind ctx.idx for the rest of the document, so every token after the first tag, comment or block scalar was
-// reported that many bytes early.
+// Every step of the scanner has to count the bytes it takes.
+// A step that misses one shifts the Offset of every token after it in the document.
 //
-// It was 16 until two kinds of token were measured for what their Offset means:
-//   - an Invalid token, the one an error carries, stands at the fault it names, which may lie inside its text: the '.'
-//     of "\.", the '{' of "!invalid{}tag". Its Offset must address the byte its Line and Column do. Two did not: a
-//     block scalar header refused for its options had the column on the '|' or '>' and the offset past it.
-//   - a block scalar's content begins with the spaces its indentation indicator leaves in it: under "- |1",
-//     "  explicit" holds " explicit". Its Offset addresses the first line of its value, those spaces included, which
-//     a comparison with the text less its leading whitespace counted as a miss.
+// Two kinds of token have an Offset that is easy to misread:
+//
+//   - an Invalid token, the one an error carries, stands at the fault it names, which may lie inside its text:
+//     the '.' of "\.", the '{' of "!invalid{}tag". Its Offset addresses the byte its Line and Column do.
+//   - a block scalar's content begins with the spaces its indentation indicator leaves in it:
+//     under "- |1", "  explicit" holds " explicit".
+//     Its Offset addresses the first line of its value, those spaces included.
 var offsetMissLedger = map[string]int{} //nolint:gochecknoglobals // ok to store and immutable map as a global
 
 // TestTokenOffsetsAddressTheSource measures, over the YAML Test Suite, how often a token's Offset addresses that token

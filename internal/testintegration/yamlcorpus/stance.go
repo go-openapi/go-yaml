@@ -29,7 +29,7 @@ var GoYAML = stance.Table{
 	Speaks:   yamlbuild.Vocabulary(),
 	Requires: yamlbuild.AllRules(),
 	Stands: map[stance.Tag]stance.Stand{
-		// Fred's ruling of 2026-09-10: refuse a collection as a mapping key.
+		// The decoder rejects a collection as a mapping key.
 		// Accepting "first: &x [1, 2]\n*x : keyed\n" names the key "[1 2]",
 		// which is how Go prints the decoded value and not text from the document.
 		// Three destinations then give three answers for one key,
@@ -45,18 +45,16 @@ var GoYAML = stance.Table{
 		yamlbuild.TagKeyNotAScalar: stance.Refuses,
 
 		// A scalar key that resolves to a type other than a string, and a float key with a whole value.
-		// Measured 2026-11-28 on the key family:
-		// the decoder keeps the key's type,
+		// The decoder keeps the key's type,
 		// so "true: a" is keyed by true and "0.5: a" by 0.5 (TestFixedTheDecoderKeepsTheKeyType).
 		// A collection key carries TagKeyNotAScalar, which refuses.
 		yamlbuild.TagKeyNotAString:    stance.Accepts,
 		yamlbuild.TagKeyIntegralFloat: stance.Accepts,
 
 		// A tab between a property, or a key, and its node: "a:\tx" reads {"a": "x"}.
-		// Measured 2026-11-28 on the separation family.
 		yamlbuild.TagSeparatedByTab: stance.Accepts,
 
-		// Changed 2026-08-27: the decoder refuses a cycle.
+		// The decoder rejects a cycle.
 		//
 		// The decoder records an anchor only once the node it names is resolved,
 		// so an alias inside that node has nothing to resolve to, and the decoder returns an error.
@@ -119,15 +117,10 @@ var GoYAML = stance.Table{
 		// The specification does not say what a processor must then do:
 		// refusing, zeroing and echoing the text all conform.
 		//
-		// A lax answer hides the failure.
-		// Measured on 2026-09-07, before the ruling below:
-		// "!!int abc" read 0, which a caller could not tell from a written zero,
-		// and for "!!timestamp not-a-date" the decoder returned an error while codec.ToJSON wrote the text as a string.
-		//
-		// ast.TagNode.Resolve now decides for every consumer.
-		// Fred's ruling of 2026-09-07 makes the strict answer the default:
-		// a tag is an assertion, and an assertion that does not hold is reported.
-		// The lax policy is an option, parser.WithLaxTags, and falls back to the text, not to a zero.
+		// The default is strict, because a lax reading hides the failure:
+		// if "!!int abc" read as 0, a caller could not tell it from a written zero.
+		// The option parser.WithLaxTags falls back to the text, not to a zero.
+		// ast.TagNode.Resolve decides for every consumer, so the decoder and codec.ToJSON agree.
 		yamlbuild.TagBoolNotABoolean:   stance.Refuses,
 		yamlbuild.TagTimestampNotADate: stance.Refuses,
 		yamlbuild.TagBinaryNotBase64:   stance.Refuses,
@@ -147,7 +140,6 @@ var GoYAML = stance.Table{
 
 		// A tag over the wrong kind of node is refused with "!!seq does not support this kind of node":
 		// a collection tag on a scalar or on the other collection, and a scalar tag on either collection.
-		// Fred ruled on the four collection tags together:
 		// "!!seq" and "!!omap" need a sequence, "!!map" and "!!set" need a mapping.
 		//
 		// A tag on the empty node is not a mismatch and takes the tag's own default, so "k: !!map" reads.
@@ -270,7 +262,7 @@ type Departure struct {
 // That is deliberate: no legitimate document writes both, and a caller who has one can set the option.
 //
 // The decoder and codec.ToJSON each answer within their own target,
-// and a difference that follows from the target is expected, not a defect (Fred's ruling of 2026-09-11).
+// and a difference that follows from the target is expected, not a defect.
 // ToJSON writes values JSON can represent, and the decoder builds values Go's types can hold.
 //
 // The decoder keeps "1: a" beside "\"1\": b" as two keys, uint64(1) and "1".
@@ -280,21 +272,7 @@ type Departure struct {
 // and ToJSON writes the number as the document does, which JSON allows.
 
 // Departures lists the known departures of this library.
-// It is empty: every one found so far is fixed.
-//
-// The anchor patterns found the first ones,
-// and none of those appears in the four hundred documents of the YAML Test Suite.
-//
-// The fixed departures are:
-//
-//   - a cycle that decoded to nil, and an alias naming an earlier document's anchor (2026-08-27);
-//   - a flow entry written as a key alone, which the duplicate check missed (2026-09-03);
-//   - a version directive that did not apply to the root scalar,
-//     and a document with two directives that was refused (2026-09-07);
-//   - "{a: 1, <<}" under 1.1, and "{<<: {x: 1}, <<}" under either version (2026-09-10, Fred's ruling of 2026-09-08).
-//     parser.refuseMergeKeyAlone and the StringNode arm of Parser.mapKeyIdentity handle them;
-//   - "1: x" beside "\"1\": y", two keys with one text and two types, which decoded to the single entry {"1": "y"}.
-//     A mapping with a key that is not a string now widens to a map[any]any, which holds uint64(1) and "1" as two keys.
+// It is empty: no departure is known.
 var Departures = []Departure{}
 
 // GoYAML11 records the stands of the same decoder on a document that declares YAML 1.1.
@@ -329,7 +307,7 @@ func elevenStands() map[stance.Tag]stance.Stand {
 	out[yamlbuild.TagMergeNonMapping] = stance.Refuses
 	// The merge key requires its ":".
 	// "{a: 1, <<}" is therefore invalid under 1.1, and an ordinary key holding null under the core schema.
-	// Fred's ruling of 2026-09-08.
+	// See parser.refuseMergeKeyAlone.
 	// go.yaml.in/yaml/v3 v3.0.5 refuses it too, but because the merge value is not a mapping.
 	out[yamlbuild.TagMergeKeyAlone] = stance.Refuses
 

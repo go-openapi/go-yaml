@@ -23,22 +23,16 @@ func reading(t *testing.T, src string) any {
 	return v
 }
 
-// TestFixedAVersionDirectiveReachesTheRootScalar covers the one position a
-// "%YAML" directive did not reach.
+// TestFixedAVersionDirectiveReachesTheRootScalar covers a "%YAML" directive above a document that is one plain scalar.
 //
-// 6.8.1: the directive applies to the document that follows it. It reached
-// every scalar of that document except the one written directly under the
-// "---", so "%YAML 1.1" over "N" read the string "N" where the same document
-// read false at every other position.
+// 6.8.1: the directive applies to the document that follows it, so "%YAML 1.1" over "N" reads false.
 //
-// The scanner resolves a plain scalar as it cuts it, and the grouping reads one
-// token past the directive to know the directive's own document has ended. For
-// a document whose body is a bare scalar that one token is the body, already
-// cut and typed by 1.2 before the parser read the directive at all; inside any
-// collection a "-", a key or a "[" stands between the two, so the schema was in
-// place by the time the scalar was cut. Parser.retypeAhead reads what was cut
-// too early again, which token.ScalarType makes cheap: it is a pure function of
-// the text and the schema.
+// The scanner resolves a plain scalar as it cuts it,
+// and the grouping reads one token past the directive to find the end of the directive's own document.
+// For a bare scalar that token is the body, cut and typed by 1.2 before the parser reads the directive.
+// Inside any collection a "-", a key or a "[" stands between the two, so the schema is in place when the scalar is cut.
+// Parser.retypeAhead types the early token again.
+// This is cheap, because token.ScalarType is a pure function of the text and the schema.
 func TestFixedAVersionDirectiveReachesTheRootScalar(t *testing.T) {
 	for _, tc := range []struct {
 		src  string
@@ -56,7 +50,7 @@ func TestFixedAVersionDirectiveReachesTheRootScalar(t *testing.T) {
 	}
 }
 
-// TestAQuotedRootScalarIsUntouched holds the line the fix must not cross.
+// TestAQuotedRootScalarIsUntouched checks that a "%YAML" directive does not change a quoted root scalar.
 //
 // A quoted or folded scalar is a string whatever it spells, so reading it again
 // against another schema would be wrong. The scanner gives it a type of its own
@@ -153,18 +147,11 @@ func equalAny(a, b any) bool {
 	}
 }
 
-// TestFixedADocumentCarriesMoreThanOneDirective covers the commonest header
-// YAML has.
+// TestFixedADocumentCarriesMoreThanOneDirective checks that a document with two directives is read and written back.
 //
-// §6.8 puts no limit on how many directives a document may carry, and a "%YAML"
-// beside a "%TAG" is the ordinary prelude. Every document with two was refused,
-// whatever the two were: "a directive must be followed by a '---' line".
+// Section 6.8 puts no limit on how many directives a document may carry, and a "%YAML" beside a "%TAG" is ordinary.
 //
-// The grouping read the '%' of the second one as a value belonging to the
-// first, and the reader then handed both to one document body, which holds a
-// single node. So the fix is in two places -- a '%' on a new line ends the
-// directive it follows, and the next directive ends the document that carried
-// the previous one.
+// A '%' on a new line ends the directive above it, and both directives belong to the document that follows.
 func TestFixedADocumentCarriesMoreThanOneDirective(t *testing.T) {
 	for _, tc := range []struct {
 		src  string
@@ -194,13 +181,10 @@ func TestFixedADocumentCarriesMoreThanOneDirective(t *testing.T) {
 	}
 }
 
-// TestADirectiveIsStillDeclaredOnce holds the two rules the specification does
-// state about repeating one, both of which the parser could not reach while any
-// second directive was refused at the grouping.
+// TestADirectiveIsStillDeclaredOnce checks the two rules the specification states about repeating a directive.
 //
-// §6.8.1 for the version and §6.8.2.2 for the handle: "It is an error to
-// specify more than one '%TAG' directive for the same handle in the same
-// document.".
+// Section 6.8.1 covers the version and section 6.8.2.2 the handle:
+// "It is an error to specify more than one '%TAG' directive for the same handle in the same document.".
 func TestADirectiveIsStillDeclaredOnce(t *testing.T) {
 	for _, tc := range []struct{ src, want string }{
 		{src: "%YAML 1.2\n%YAML 1.1\n---\nk: 1\n", want: "a document takes at most one YAML directive"},

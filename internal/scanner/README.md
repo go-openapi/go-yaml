@@ -44,10 +44,10 @@ are a plain `|` or `>`, with no digit, and `ParseInt("")` allocates a `*strconv.
 `validateIndentColumn` makes the call once per character of content: with `ParseInt`, it made 95% of the scanner's
 allocations on block scalars.
 
-The scanner has one cursor, in `Context`. `Scanner` once had its own `source`, `sourceSize`, `sourcePos` and
-`offset`, which copied `Context.src`, `size` and `idx`. Over the fuzz corpus, 395,323 checks of each pair found no
-difference, so the copies were removed. `stateLedger` counts the differences in the pairs that remain. A count that
-goes up shows a broken invariant, and a count that goes down may show a field to remove.
+The scanner has one cursor, in `Context`. Do not copy its position to a field of `Scanner`.
+
+`stateLedger` counts the disagreements between pairs of fields that should agree. A count that goes up shows a broken
+invariant, and a count that goes down may show a field to remove.
 
 ## `blanks.go`
 

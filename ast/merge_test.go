@@ -50,13 +50,10 @@ func entryUnder(t *testing.T, src string) *ast.MappingValueNode {
 	return nil
 }
 
-// TestMergeOfAnswersForEveryEntry holds the one rule thirteen readers used to
-// infer for themselves.
+// TestMergeOfAnswersForEveryEntry checks the verdict of MergeOf for each kind of entry.
 //
-// Each of them asked MapKeyNode.IsMergeKey and drew its own conclusion from a
-// bare yes -- the decoder folded, ToJSON deferred to the mapping close, the
-// typed walk gave up on the document, and none agreed about a "<<" whose value
-// is not a mapping. MergeOf answers the question itself.
+// MapKeyNode.IsMergeKey reads the key alone, and does not tell whether the value is a mapping.
+// Every reader calls MergeOf, so that all of them treat a "<<" alike.
 func TestMergeOfAnswersForEveryEntry(t *testing.T) {
 	t.Run("an ordinary key is not a merge", func(t *testing.T) {
 		for _, src := range []string{"a: 1\n", "{a: 1}\n"} {

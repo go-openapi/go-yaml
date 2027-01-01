@@ -13,7 +13,7 @@ import (
 
 // ===================================== Scanner benchmarks =====================================.
 
-// The benchmarks below are the regression baseline for the scanner.
+// The benchmarks below are the baseline for the scanner.
 //
 // They measure this library only.
 // Comparisons against other libraries live in the benchmarks and analysis modules, which take the dependencies.
@@ -33,8 +33,8 @@ import (
 // allocation added here is one the whole pipeline carries.
 //
 // Each benchmark reuses one Scanner across its runs, as the parser does: Init calls Reset, which keeps the buffers.
-// A Scanner built for every run allocated itself and its first buffers each time, about 1 KiB and five allocations,
-// and on a small document that was most of B/op.
+// Building a Scanner for every run would add about 1 KiB and five allocations to each,
+// which is most of B/op on a small document.
 
 // ==============================================================================================.
 

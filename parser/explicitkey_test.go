@@ -48,9 +48,10 @@ func TestAZeroIndentedSequenceIsAnExplicitKeysBody(t *testing.T) {
 		assert.Equal(t, "? a\n:\n- x\n", f.String())
 	})
 
-	// s-l+block-collection opens with the node's properties, so a tag or an anchor in front of the sequence, on the
-	// '?'s line or on its own, still leaves the body to the sequence. libfyaml and yaml.v3 parse every one of these;
-	// go-yaml refused them as "a line at the column of a mapping must open an entry: a key and its ':'".
+	// s-l+block-collection opens with the node's properties,
+	// so a tag or an anchor in front of the sequence,
+	// on the line of the '?' or on its own, still leaves the body to the sequence.
+	// libfyaml and go.yaml.in/yaml/v3 parse every one of these.
 	t.Run("the sequence's properties stand in front of it", func(t *testing.T) {
 		for _, tc := range []struct{ src, want string }{
 			{"?\n !!seq\n- a\n: x\n", "? !!seq\n  - a\n: x\n"},

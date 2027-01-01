@@ -191,8 +191,7 @@ d: *a
 }
 
 func TestDecoder_AnchorInUnmappedField(t *testing.T) {
-	// Test that anchors defined in fields not mapped to struct
-	// can be referenced using aliases (regression test for v1.16.0)
+	// An alias may name an anchor defined in a field that the struct does not map.
 	type Config struct {
 		Name string `yaml:"name"`
 		Jobs []struct {
@@ -233,10 +232,9 @@ jobs:
 }
 
 func TestDecoder_SiblingAnchorAlias(t *testing.T) {
-	// Test that aliases to sibling anchors within a parent anchor resolve
-	// correctly. An anchor counts as open only while its own node is decoded:
-	// one left open after its node was done made a sibling alias look like an
-	// alias inside its own anchor.
+	// An alias to a sibling anchor resolves inside a parent anchor.
+	// An anchor counts as open only while its own node is decoded.
+	// If it stayed open after that, the sibling alias would look like an alias inside its own anchor.
 	t.Run("simple sibling alias", func(t *testing.T) {
 		yml := `
 a: &a
@@ -288,10 +286,8 @@ service: &service
 	})
 
 	t.Run("self recursion is refused", func(t *testing.T) {
-		// An alias standing inside the node its own anchor names makes a cycle,
-		// which a Go value cannot hold. It used to decode to nil, which reported a mapping with a
-		// null in it and no error at all; libfyaml and go.yaml.in/yaml/v3 both
-		// refuse the document.
+		// An alias inside the node its own anchor names makes a cycle, which a Go value cannot hold.
+		// libfyaml and go.yaml.in/yaml/v3 both reject the document.
 		yml := `
 a: &a
   self: *a
@@ -303,13 +299,11 @@ a: &a
 	})
 }
 
-// TestAliasInsideItsOwnAnchor holds the rule that a decode refuses a cycle.
+// TestAliasInsideItsOwnAnchor checks that a decode rejects a cycle.
 //
-// The parser resolves the alias and the tree holds the cycle, but a Go value has nowhere to put one.
-//
-// The alias used to decode to nil, which reported a mapping with a null in it
-// and no error at all. libfyaml and go.yaml.in/yaml/v3 both refuse the
-// document; PyYAML accepts it and builds the cycle. Nothing returns nil.
+// The parser resolves the alias and the tree holds the cycle, but a Go value cannot.
+// Decoding the alias to nil would put a null in the mapping with no error.
+// libfyaml and go.yaml.in/yaml/v3 both reject the document; PyYAML accepts it and builds the cycle.
 func TestAliasInsideItsOwnAnchor(t *testing.T) {
 	t.Parallel()
 
@@ -351,15 +345,12 @@ func aliasInsideItsOwnAnchorCases() iter.Seq[aliasInsideItsOwnAnchorCase] {
 	})
 }
 
-// TestAnchorScopeIsOneDocument holds the rule that an anchor belongs to the
-// document it was written in.
+// TestAnchorScopeIsOneDocument checks that an alias resolves only to an anchor of its own document.
 //
-// A stream is a run of documents, each independent of the rest, so the books
-// close at every boundary. libfyaml keeps a stream-scoped table and resolves
-// across boundaries; go.yaml.in/yaml/v3 does the same by an accident it is
-// removing (yaml/go-yaml#328). We refuse, because an alias may name any earlier
-// anchor of its name, so carrying the table on would pin every anchored subtree
-// of the stream until the stream ends.
+// libfyaml and go.yaml.in/yaml/v3 resolve an alias across documents.
+// This library rejects it.
+// An alias may name any earlier anchor,
+// so a table kept for the stream would hold every anchored subtree until the stream ends.
 func TestAnchorScopeIsOneDocument(t *testing.T) {
 	t.Parallel()
 
@@ -435,28 +426,6 @@ func decodeStreamAll(t *testing.T, src string) ([]any, error) {
 	}
 }
 
-// The walking reader lost an anchor declared on a flow entry written as a key
-// alone, when the entry's tag stands before its anchor.
-//
-// Decoding into an any walks the source, so "{!!null &a1 null, k: *a1}" came
-// back as `could not find alias "a1"`, and ToJSON, which walks too, refused it
-// the same way. The tree holds the anchor: it reads {"null": null, "k": null}.
-//
-// The parse hands a flow key written alone over as its outermost property and
-// nothing under it, so the anchor inside the tag never opened. The walk and
-// ToJSON now record that anchor as the tag closes, with the tagged value.
-//
-// Three things had to be true at once, and changing any one of them made the
-// walk agree with the tree: the entry is in a flow *mapping*, it is written as
-// a key with no value, and its tag comes before its anchor. So
-// "{&a1 !!null null, k: *a1}", "{!!str &a1 x: 1, k: *a1}" and
-// "[!!null &a1 null, *a1]" kept the anchor on both paths.
-//
-// The reference parser reports the anchor -- "=VAL &a1 <tag:yaml.org,2002:null>
-// :null" -- and libfyaml 1.0.0b1 and go.yaml.in/yaml/v3 both read the document.
-// Found on 2026-09-11 by the generator, once the flow axes were weighted to
-// reach a key written alone more than once in 350 documents.
-
 // treeRead decodes src by building a tree. treeOnly keeps the decode off the walk,
 // and UseOrderedMap reads each mapping into a MapSlice.
 func treeRead(t *testing.T, src string) any {
@@ -468,8 +437,18 @@ func treeRead(t *testing.T, src string) any {
 	return v
 }
 
-// TestFixedTheWalkKeepsAnAnchorOnATaggedFlowKeyAlone holds the walk, ToJSON and
-// the tree to one reading on both sides of that line.
+// TestFixedTheWalkKeepsAnAnchorOnATaggedFlowKeyAlone checks that the walk,
+// ToJSON and the tree read the same value from a flow mapping entry written as a key with no value,
+// whose tag comes before its anchor: "{!!null &a1 null, k: *a1}" is {"null": null, "k": null}.
+//
+// The parser passes such a key to the walk as its outermost property, with nothing under it.
+// So the walk and ToJSON record the anchor when the tag closes, with the tagged value.
+//
+// The fault needs a flow mapping, a key with no value, and a tag before the anchor.
+// The last subtest changes each of the three in turn.
+//
+// The reference parser reports the anchor, "=VAL &a1 <tag:yaml.org,2002:null> :null",
+// and libfyaml 1.0.0b1 and go.yaml.in/yaml/v3 both read the document.
 func TestFixedTheWalkKeepsAnAnchorOnATaggedFlowKeyAlone(t *testing.T) {
 	t.Run("the walk and ToJSON keep the anchor, as the tree does", func(t *testing.T) {
 		for tc := range walkKeepsTaggedFlowKeyAnchorCases() {
@@ -553,13 +532,12 @@ func walkAgreesOnFlowKeyVariantCases() iter.Seq[walkAgreesOnFlowKeyVariantCase] 
 	})
 }
 
-// TestAnAnchoredNullDecodesAsTheNullItNames holds the tree to the null an anchor
-// stands on: "&a ~" decodes as "~" does, in every place a null can stand.
+// TestAnAnchoredNullDecodesAsTheNullItNames checks that the tree decodes "&a ~" as it decodes "~",
+// in every place a null can appear.
 //
-// The tree tested a node for null by its type, and an anchored null has the
-// anchor's. It decoded the null into a struct and refused it with "null was used
-// where mapping is expected", and into a pointer it made a value where a null
-// leaves nil. go.yaml.in/yaml/v3 and the walk both read it as the null.
+// The anchored null has the type of its anchor, so a test of the node's type alone would miss it:
+// a struct would reject it, and a pointer would get a value instead of nil.
+// go.yaml.in/yaml/v3 and the walk both read it as the null.
 func TestAnAnchoredNullDecodesAsTheNullItNames(t *testing.T) {
 	type leaf struct{ S string }
 	type shape struct {

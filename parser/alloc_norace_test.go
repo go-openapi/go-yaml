@@ -17,12 +17,12 @@ import (
 // The tests of this file count allocations. The race detector makes sync.Pool drop objects at random, and allocates on
 // its own, so the counts hold only without it.
 
-// TestKeepingASubtreeCostsTheSubtree holds a walk that keeps one small subtree to the memory of one that
-// skips it.
+// TestKeepingASubtreeCostsTheSubtree checks that a walk
+// that keeps one small subtree allocates about as much as one that skips it.
 //
-// The tape is pinned while the kept node is read and let go once its Leave returns. Left pinned, the walk
-// would hold every token after the kept node. Measured, keeping the subtree costs five allocations more
-// than skipping it, on 5,000 keys as on 20,000.
+// The walk pins the tape while it reads the kept node, and releases it once Leave returns.
+// Left pinned, the tape would hold every token after the kept node.
+// Keeping the subtree costs five allocations more than skipping it, for any number of keys after it.
 func TestKeepingASubtreeCostsTheSubtree(t *testing.T) {
 	src := []byte("first:\n  a: [1, 2]\n  b: {c: d}\n" + corpus.FlatMap(5000))
 
@@ -36,11 +36,11 @@ func TestKeepingASubtreeCostsTheSubtree(t *testing.T) {
 	assert.LessOrEqual(t, allocs(false), allocs(true)+16)
 }
 
-// TestAWalkReceivingNothingStillReleasesTheTape holds a walk whose visitor skips the root, or stops at once,
-// to the memory of one that takes every node.
+// TestAWalkReceivingNothingStillReleasesTheTape checks that a walk whose visitor skips the root,
+// or stops at once, allocates no more than one that takes every node.
 //
-// The parse reads the rest of the stream either way. The tape's tail moved only when a node was handed over,
-// so such a walk held every token it read: on 5,000 flat keys, several times the allocations of a full walk.
+// The parse reads the rest of the stream either way,
+// so it must release the tokens of the nodes it does not pass to the visitor.
 func TestAWalkReceivingNothingStillReleasesTheTape(t *testing.T) {
 	src := []byte(corpus.FlatMap(5000))
 	allocs := func(first error) float64 {

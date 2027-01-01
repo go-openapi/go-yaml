@@ -59,13 +59,9 @@ type namedOnly struct {
 	N    int    `yaml:"n"`
 }
 
-// TestKeyNoFieldCanBeNamedAfterIsSkipped covers a mapping key that is not a
-// string. No field can be named after "1" or "true", and the entries around it
-// still decode.
-//
-// The whole struct came back at its zero, with no error, whether the key stood
-// before the fields or after: reading the entries into a map gave up on the
-// first key that was not a string and handed back nothing.
+// TestKeyNoFieldCanBeNamedAfterIsSkipped checks that a struct decode skips a mapping key that is not a string,
+// and decodes the entries before and after it.
+// No field can be named after "1" or "true".
 func TestKeyNoFieldCanBeNamedAfterIsSkipped(t *testing.T) {
 	for tc := range keyNoFieldCanBeNamedAfterIsSkippedCases() {
 		t.Run(tc.name, func(t *testing.T) {
@@ -92,9 +88,7 @@ func keyNoFieldCanBeNamedAfterIsSkippedCases() iter.Seq[keyNoFieldCanBeNamedAfte
 	})
 }
 
-// TestLastOfTwoEntriesWins holds the order the inverted loop reads entries in.
-// Under AllowDuplicateMapKey the mapping writes the field twice and the second
-// stands, as it did when the entries were read into a map.
+// TestLastOfTwoEntriesWins checks that the second of two entries for one field wins under AllowDuplicateMapKey.
 func TestLastOfTwoEntriesWins(t *testing.T) {
 	dec := NewDecoder(bytes.NewReader([]byte("name: first\nname: second\n")), AllowDuplicateMapKey())
 
@@ -103,8 +97,8 @@ func TestLastOfTwoEntriesWins(t *testing.T) {
 	assert.Equal(t, "second", dst.Name)
 }
 
-// TestUnknownFieldIsStillFound checks DisallowUnknownField against the inverted
-// loop, which no longer deletes claimed names from a map but never adds them.
+// TestUnknownFieldIsStillFound checks that DisallowUnknownField rejects a key that names no field,
+// and accepts a document whose keys all name one.
 func TestUnknownFieldIsStillFound(t *testing.T) {
 	dec := NewDecoder(bytes.NewReader([]byte("name: x\nn: 1\nnope: 2\n")), DisallowUnknownField())
 

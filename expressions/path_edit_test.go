@@ -129,10 +129,8 @@ a:
    - 4
    - 5
 `,
-			// The merged document comes back in the library's own layout, not in
-			// the three-space indentation the fixtures happen to use: rendering
-			// lays a document out from its structure rather than replaying the
-			// columns the source was read at.
+			// The renderer lays the merged document out from its structure, at its own indentation,
+			// and not at the three spaces of the source.
 			expected: `
 a:
   b:
@@ -304,12 +302,10 @@ building:
 // ">" scalar, while codec.ValueToNode with UseLiteralStyleIfMultiline builds an
 // *ast.StringNode holding the same text.
 //
-// ReplaceWithNode writes the whole file again from the tree rather than
-// patching one span of the source text, so the expected output is laid out at
-// DefaultIndent throughout with sequences left unindented under their key. A
-// document written with four-space steps comes back with two. Use
-// ast.NewRenderer with WithIndent and WithIndentSequence to write it some
-// other way.
+// ReplaceWithNode renders the whole file from the tree,
+// so the expected output is laid out at DefaultIndent throughout, with sequences unindented under their key.
+// A document written with four-space steps comes back with two.
+// Use ast.NewRenderer with WithIndent and WithIndentSequence to write it some other way.
 func TestReplaceWithNodeWritesBlockValues(t *testing.T) {
 	tests := []struct {
 		name string
@@ -326,7 +322,6 @@ func TestReplaceWithNodeWritesBlockValues(t *testing.T) {
 		decodes string
 	}{
 		{
-			// Reported upstream as goccy/go-yaml#636.
 			name: "block mapping into a two-space document",
 			path: "$.b",
 			dst: `
@@ -422,11 +417,9 @@ content: |
 			decodes:  "AAA\nBBB\n",
 		},
 		{
-			// A folded scalar keeps its line structure in the source text and
-			// nowhere else: the value it decodes to has already had the single
-			// breaks folded into spaces, so the blank line separating the two
-			// paragraphs survives only if the node is written back from what it
-			// was read from.
+			// Only the source text of a folded scalar holds its line structure.
+			// Its value has the single breaks folded into spaces,
+			// so the renderer must write the source text to keep the blank line between the two paragraphs.
 			name:     "folded scalar keeps the blank line between its paragraphs",
 			path:     "$.content",
 			dst:      "\ncontent: old\n",

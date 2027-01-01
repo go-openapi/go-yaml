@@ -14,8 +14,8 @@ import (
 // TestFixedATypedKeyStandsBesideTheStringThatSpellsIt: a typed key and the
 // string that spells it are two keys and two entries.
 //
-// Refusing these would have been wrong too: they are two keys and not one, so
-// the answer was a key model that can hold both.
+// Rejecting them would be wrong, because the types differ.
+// A map[any]any holds both entries.
 func TestFixedATypedKeyStandsBesideTheStringThatSpellsIt(t *testing.T) {
 	for _, tc := range []struct {
 		src  string
@@ -36,18 +36,13 @@ func TestFixedATypedKeyStandsBesideTheStringThatSpellsIt(t *testing.T) {
 	})
 }
 
-// TestFixedAPositiveInfinityIsOneKeyHoweverItIsSpelled is the smaller one, and
-// it is closed.
+// TestFixedAPositiveInfinityIsOneKeyHoweverItIsSpelled:
+// "+.inf" and ".inf" are one key, and the library rejects the pair.
 //
-// "+.inf" and ".inf" spell one value, so 3.2.1.1 makes them one key -- as "+1"
-// and "1" already were, the sign being normalized away for an integer. They
-// came back as two entries because "+.inf" did not resolve as a float at all:
-// token.reservedInfKeywords listed the six unsigned and "-" spellings where the
-// 1.2 core schema's production is `[-+]? ( \.inf | \.Inf | \.INF )`, so the
-// scalar stayed a string and the string is a key of its own.
+// Both write one value, so 3.2.1.1 makes them one key, as "+1" and "1" are.
+// The sign is optional in the 1.2 core schema's production for an infinity.
 //
-// The string really is a separate key, and the last case holds that apart from
-// the fix: quoted, "+.inf" is text and not an infinity.
+// Quoted, "+.inf" is text and not an infinity, so it is a key of its own.
 func TestFixedAPositiveInfinityIsOneKeyHoweverItIsSpelled(t *testing.T) {
 	assert.Contains(t, refuses(t, "+.inf: a\n.inf: b\n"), "already defined")
 

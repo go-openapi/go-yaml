@@ -293,9 +293,9 @@ func (n *SequenceNode) Clone() *SequenceNode {
 	for i, comment := range n.ValueHeadComments {
 		cloned.ValueHeadComments[i] = comment.Clone()
 	}
-	// Entries is read by index with Values, and a parsed entry holds the same node as Values does: the copy shares
-	// the cloned value, as the original shares it. Cloned twice, each nested sequence doubled the work, so a clone
-	// cost 2^depth, and the copy's Values and Entries held two different nodes.
+	// A parsed entry holds the same node as Values does at its index, so the copy shares the cloned value too.
+	// Do not clone the value twice: nested sequences would take 2^depth clones,
+	// and Values and Entries would hold two different nodes.
 	cloned.Entries = make([]*SequenceEntryNode, len(n.Entries))
 	for i, entry := range n.Entries {
 		if entry != nil && i < len(n.Values) && entry.Value == n.Values[i] {

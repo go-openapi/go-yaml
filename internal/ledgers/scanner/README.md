@@ -22,16 +22,16 @@ when the scanner moves, so explain any change in the entry. Both are empty.
 `extentLedger` and `stateLedger` also read `internal/fuzzseeds`, which reads the corpus at
 `internal/testintegration/yamlcorpus/testdata/yaml-compact.jsonl.gz`. That file copies the corpus of
 `github.com/go-openapi/conformance-suites/yaml/corpus`, rewritten whenever that requirement moves. **A count can move when
-the scanner has not changed.** On 2026-09-08 the corpus went from 621 KB to 992 KB, and the three entries that
-`stateLedger` then held all moved with no change to the scanner.
+the scanner has not changed.** A larger corpus runs each check more often, and raises the count of
+any disagreement that is not at 0.
 
 `stateLedger` compares the number of disagreements only. Its log line for each check reads `n of N (x%)`, and opens
 with the seed corpus's fingerprint, so two runs show whether they read the same corpus.
 
 Before changing a disagreement count:
 
-1. **Read the ratio, not the count.** `lastIndentLevel==indentLevel`, retired 2026-11-20, went 2,729 -> 4,213 while
-   its ratio went 3.26% -> 3.25%. The count followed the corpus, and the scanner had not changed.
+1. **Read the ratio, not the count.** A count that goes from 2,729 to 4,213 while its ratio goes
+   from 3.26% to 3.25% followed the corpus, and the scanner did not change.
 2. **Separate the corpus from the scanner.** Put the corpus back as it was when the number was last written down and
    run again:
 

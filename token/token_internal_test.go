@@ -10,9 +10,8 @@ import (
 	"github.com/go-openapi/testify/v2/require"
 )
 
-// The four helpers MeasureOrigin replaced. Every Make call ran all of them, so
-// each walked the origin over again -- three times over the leading blanks
-// alone. They are kept here as the reference the fused version is held to.
+// These four helpers each compute one of the measures that MeasureOrigin takes in a single pass.
+// The tests compare MeasureOrigin with them.
 
 func trimBlanks[T Text](org T) T {
 	i, j := 0, len(org)

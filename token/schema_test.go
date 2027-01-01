@@ -39,10 +39,9 @@ func TestReservedGatesLetEveryKeywordThrough(t *testing.T) {
 //	       [-+]? ( .inf | .Inf | .INF )  |  .nan | .NaN | .NAN
 //	str    everything else
 //
-// want11 says what the same text resolves to under [Schema11], where the two
-// differ; where it is left out the schemas agree. Those rows are the only
-// places a "%YAML 1.1" directive, or the parser option that will stand beside
-// it, can change an answer.
+// want11 is the type of the same text under [Schema11], where the two schemas differ.
+// Where it is left out, they agree.
+// Only those rows change under a "%YAML 1.1" directive or the parser option WithYAMLVersion.
 func TestScalarTypeReadsTheCoreSchema(t *testing.T) {
 	for _, tc := range []struct {
 		value  string

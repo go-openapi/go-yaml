@@ -9,12 +9,11 @@ import (
 	"github.com/go-openapi/testify/v2/require"
 )
 
-// TestStageIndicesMatchTheChain pins alwaysLooking to the stages it names.
+// TestStageIndicesMatchTheChain checks that alwaysLooking is the index of the stage it names.
 //
-// It is an index into a slice built in init, so inserting a stage before
-// stageExplicitKeys moves it silently, and the short way then skips a stage
-// that has to count the brackets around it. That is how "? a: b" inside a flow
-// mapping was read wrongly for the length of one commit.
+// alwaysLooking is an index into a slice built in init.
+// Inserting a stage before stageExplicitKeys moves that stage,
+// and the short way would then skip a stage that has to count the brackets around it.
 func TestStageIndicesMatchTheChain(t *testing.T) {
 	require.Equal(t, "stageExplicitKeys", stageNameAt(alwaysLooking),
 		"alwaysLooking names the first stage that has to see every token",

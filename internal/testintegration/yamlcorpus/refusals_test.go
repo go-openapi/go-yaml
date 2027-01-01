@@ -48,17 +48,13 @@ func TestEveryRefusalSaysWhy(t *testing.T) {
 // parser says while refusing a document in the stored corpus, and how many
 // documents draw each one.
 //
-// Asserted complaint by complaint, and the difference is not academic.
-// Replacing `'@' is a reserved character` with `found text the scanner could not read as a token` in
-// scanner.go -- the regression this exists for, reproduced to check the test
-// catches it -- left the number of complaints at 54, because one went and one
-// arrived. Comparing them by name reports `gone: [_ is a reserved character]`.
+// The test compares the complaints by name, because their number hides a change.
+// Rewording `'@' is a reserved character` in scanner.go removes one complaint and adds another,
+// so the number stays the same.
+// By name, the test reports `gone: [_ is a reserved character]`.
 //
-// The count per complaint catches what the names alone miss: documents moving
-// from one complaint to another that both stay drawn. Making a flow mapping cut
-// off after a ',' report that it is not closed moved 10 documents from "a flow
-// mapping entry must be followed by _ _ or _" to "a flow mapping is not closed
-// by _", and the list of names stayed the same.
+// The count per complaint catches documents that move from one complaint to another when both stay drawn.
+// The list of names is then the same.
 //
 // Every direction is worth failing on. A complaint that leaves means either
 // the parser stopped making it or the generator stopped reaching it. One that
@@ -201,81 +197,8 @@ func TestARefusalSignatureKeepsTheParserAndDropsTheDocument(t *testing.T) {
 // refusal, and read the diff: a line that leaves is a complaint nothing provokes
 // any more, and a count that moves is documents refused for another reason.
 //
-// "found an invalid key for this map" left on 2026-09-09, when the explicit
-// key's ':' was held to the '?'s own column. One document in the corpus drew
-// it, and that document is valid -- the grammar accepts it -- so it now parses.
-// The complaint is still live: the enumerated shape "]: 1" in refusals.go draws
-// it, and TestTheParserVocabularyGapIsMeasured does not count it unreached.
-//
-// It came back on 2026-09-10, and nothing about the parser changed: narrowing
-// the "!!omap" draw to the shape the tag names reshuffled every seed, and the
-// reshuffled corpus draws the complaint again. One added, none gone.
-//
-// "a node takes at most one tag" arrived on 2026-09-11, when the parser began
-// refusing a second tag on one node. 8 documents of the corpus draw it, and the
-// grammar refuses all 8. 4 of them were read before, and the other 4 were
-// refused with "a document holds one root node, and this stands past it".
-//
-// "an implicit key must stand on one line" arrived on 2026-11-18,
-// when a pair inside a flow sequence began to be refused for a key that starts
-// on a line above its ':', as in "[a" over " b: c]". The check read only the
-// line the key ends on, so such a key was read as "a b".
-//
-// "a directive must be named right after its _" arrived on 2026-11-18, when the
-// scanner began refusing a "%" with nothing but a blank, a break or the end of
-// the stream after it, and "a directive must be named right after its '%'" left with it: the
-// grouping still refuses a "%" that never got a name, and no document reaches it
-// now that the scanner refuses the same "%" first.
-//
-// "found a byte order mark inside a comment" arrived the same day, when a
-// comment holding U+FEFF began to be refused: c-nb-comment-text is '#'
-// nb-char*, and nb-char leaves the mark out.
-//
-// "a block mapping cannot start on the line of its tag" and its anchor
-// twin arrived the same day, when a node property standing before a "?" on its
-// line began to be refused as one before a "-" was: "!!null ?" was read as a
-// tagged mapping, and "k: &m ? a" as {k: {a: null}}.
-//
-// Three arrived on 2026-11-23, when conformance-suites' generator began drawing
-// properties on the "<<", "!!omap" families and tagged keys, and nothing about
-// the parser changed. "a !!merge tag must stand on '<<'" is drawn by mutants alone,
-// each "!!merge" left standing on something that is not a "<<"; the same draws
-// found "? !!merge <<" refused with it, which is now fixed.
-// "a flow sequence entry is missing before _" and "a leading empty line of a block
-// scalar holds more spaces than its first content line" come from the
-// reshuffled seeds.
-//
-// Re-baselined on 2026-11-26 when the parser and scanner messages were reworded
-// to the spec's nouns. The corpus refuses the same 9,414 cases; 79 signatures
-// became 76, mostly because the length and the digit escapes merged. The same
-// day "an alias cannot carry an anchor or a tag" split from "found _ where a
-// scalar is expected", and the two mismatched-closer messages from the scanner's
-// new check, which refuses "[{]}" at the ']'.
-//
-// "_ is not a scalar, and an explicit key needs a space after it" arrived the
-// same evening, when a '?' a flow indicator follows began to be refused: the
-// corpus holds one "{?}".
-//
-// The counts arrived on 2026-11-28, taken at 118ebbfa: 9,416 of 28,279 cases
-// refused, 80 complaints.
-//
-// Re-baselined the same day when a tag or an anchor on a later line, at or
-// before the column of a '-', began to end the entry instead of being refused
-// there. The 7 documents that drew "anchor is not indented past its _" and "tag
-// is not indented past its _" are still refused, by the collection around the
-// entry: 6 as "a document holds one root node, and this stands past it" and 1 as
-// "a line at the column of a mapping must open an entry". 78 complaints.
-//
-// Re-baselined on 2026-12-03 for conformance-suites v0.0.5, which appends 10
-// cases: 9,421 of 28,289 refused. Four of the new ones draw "a flow collection
-// continues on a line that is not indented past the one it started on" and one
-// "a tag cannot hold _".
-//
-// Re-baselined on 2026-12-28 when "a _ line must end the document above a directive" arrived. It takes 5 of the cases
-// that "a directive must be followed by a _ line" held. The same cases are refused.
-//
-// Re-baselined the same day for conformance-suites v0.0.10: 9,427 of 28,385 refused. The curated cases on directives
-// draw 6 more of "a _ line must end the document above a directive".
+// The counts are taken over conformance-suites v0.0.10, where the parser rejects 9,427 of 28,385 cases.
+// Regenerating the corpus reshuffles every seed, so a count can move with no change to the parser.
 var parserComplaints = map[string]int{
 	"\\U takes eight hexadecimal digits":                                                     183,
 	"\\u takes four hexadecimal digits":                                                      169,

@@ -17,9 +17,8 @@ import (
 // TestFixedABlockScalarEndingOnALineOfSpacesHasNoBlankLineBelow checks the entry after a block scalar whose last line
 // of content holds only spaces.
 //
-// "|2-" over "  x" over "   " has the value "x\n ": the third line is content. The scalar's token ended on the line
-// above it, because its trailing run of blanks took that line in, and the Lookback counted the line as a gap the
-// author left. The next entry got a blank line above it on every render.
+// "|2-" over "  x" over "   " has the value "x\n ": the third line is content, and not a gap the author left.
+// The next entry gets no blank line above it.
 func TestFixedABlockScalarEndingOnALineOfSpacesHasNoBlankLineBelow(t *testing.T) {
 	for name, src := range map[string]string{
 		"literal":                    "a: |2-\n  x\n   \nb: 1\n",
@@ -52,9 +51,9 @@ func TestFixedABlockScalarEndingOnALineOfSpacesHasNoBlankLineBelow(t *testing.T)
 
 // TestFixedNoBlankLineOpensARender checks a render whose first node has a blank line above it in the source.
 //
-// "# c" over a blank over "a: 1", read without comments, has a blank line above "a" and nothing written above it. The
-// renderer wrote the blank line anyway, as "\na: 1", and that read back with nothing above "a" and rendered "a: 1".
-// File, String and Render all start on the node now. A blank line after a "---" is kept.
+// "# c" over a blank over "a: 1", read without comments, has a blank line above "a" and nothing written above it.
+// File, String and Render all start on the node and skip that blank line.
+// A blank line after a "---" is kept.
 func TestFixedNoBlankLineOpensARender(t *testing.T) {
 	for name, tc := range map[string]struct{ src, want, body string }{
 		"a mapping":                  {"# c\n\na: 1\n", "a: 1\n", "a: 1"},
@@ -77,9 +76,9 @@ func TestFixedNoBlankLineOpensARender(t *testing.T) {
 	}
 }
 
-// TestFixedABlankLineUnderAHeadCommentIsKept pins correctness defect 237 in the renderer: a blank line inside a head
-// comment, or between a head comment and its key or '-', was dropped. Only a blank above the whole comment was
-// written, so "# c" over a blank over "b: 2" rendered as "# c" over "b: 2", and the comment read back as b's.
+// TestFixedABlankLineUnderAHeadCommentIsKept renders documents with a blank line inside a head comment,
+// or between a head comment and its key or '-'.
+// Without that blank line, a comment that stands apart would read back as the comment of the entry below it.
 func TestFixedABlankLineUnderAHeadCommentIsKept(t *testing.T) {
 	t.Parallel()
 

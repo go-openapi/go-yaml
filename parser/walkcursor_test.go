@@ -54,12 +54,12 @@ func (s *cursorSpy) read(node ast.Node, at parser.Cursor) string {
 		node.Type(), at.Depth(), at.In(), at.IsKey(), at.IsRoot(), at.Document())
 }
 
-// TestTheCursorAnswersTheSameAtLeave checks the contract a consumer folds a document on.
+// TestTheCursorAnswersTheSameAtLeave checks that the cursor gives the same values for a node at Enter and at Leave.
 //
-// A consumer builds what a collection holds between Enter and Leave and delivers it on the way out, so it
-// needs the same answers at both. Step was a copy taken at each call and the two agreed by construction;
-// the cursor reads the walk's own stacks, and leave pops them before it calls the visitor, which is what
-// makes the answers match.
+// A consumer builds what a collection holds between Enter and Leave and delivers it at Leave,
+// so it needs the same values at both.
+// The cursor reads the walk's own stacks,
+// and leave pops them before it calls the visitor, which makes the values match.
 func TestTheCursorAnswersTheSameAtLeave(t *testing.T) {
 	t.Parallel()
 
@@ -102,12 +102,11 @@ func (s *keySpy) Enter(node ast.Node, at parser.Cursor) error {
 
 func (s *keySpy) Leave(ast.Node, parser.Closing) error { return nil }
 
-// TestAnExplicitMergeKeyIsHandedOverAsItsQuestionMark walks every spelling of an explicit "?" merge key, and asks
-// for the key the tree holds: the "?" node, with the merge key inside it.
+// TestAnExplicitMergeKeyIsHandedOverAsItsQuestionMark walks an explicit "?" merge key, with and without properties.
+// The visitor must receive the key that the tree holds: the "?" node, with the merge key inside it.
 //
-// "? !!merge <<" and "? &k !!merge <<" handed the tag over as the key and nothing for the "?", while "? <<" and
-// "{? <<: *a}" handed the "?". A reader comparing keys by their token, as a path ".name" step does, found a
-// different first key on the walk and on the tree.
+// A reader that compares keys by their token, as a path ".name" step does,
+// then finds the same first key on the walk and on the tree.
 func TestAnExplicitMergeKeyIsHandedOverAsItsQuestionMark(t *testing.T) {
 	t.Parallel()
 
@@ -134,8 +133,8 @@ func TestAnExplicitMergeKeyIsHandedOverAsItsQuestionMark(t *testing.T) {
 // TestAFlowKeyAloneIsHandedOverAsAKeyWithAValue walks a flow mapping key written without ':' beside the same key
 // written with a null value, and expects the same handovers from both.
 //
-// The key alone is built quietly and handed over once built. "{&a x}" handed over the anchor without the "x",
-// and "{!!str &a1 x}" the tag without the anchor inside it, so a visitor reading anchors on Enter missed "&a1".
+// The parser builds the key alone first, and then passes it to the visitor with everything it holds:
+// the "x" under the anchor in "{&a x}", and the anchor inside the tag in "{!!str &a1 x}".
 func TestAFlowKeyAloneIsHandedOverAsAKeyWithAValue(t *testing.T) {
 	t.Parallel()
 

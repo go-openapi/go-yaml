@@ -12,17 +12,12 @@ import (
 	"github.com/go-openapi/go-yaml/ast"
 )
 
-// TestAStringNodeWithNoTokenRenders covers a node a caller built rather than
-// the parser.
+// TestAStringNodeWithNoTokenRenders renders string nodes that hold no token.
 //
-// StringNode.Token is exported and may be nil, and the decoder does build such
-// nodes: it hands a `,inline` field the mapping it stands in, and that mapping
-// is assembled from the document's values under fresh keys. Reading the token's
-// type to decide whether the scalar was quoted then dereferenced nil, so
-// rendering that mapping panicked.
+// StringNode.Token is exported and may be nil, and the decoder builds such nodes:
+// for a `,inline` field it assembles a mapping from the document's values, under fresh keys.
 //
-// With no token there is nothing to say the scalar was quoted or where it
-// stood, so it comes out as its plain value.
+// Without a token, the renderer knows neither the quotes nor the position, and writes the plain value.
 func TestAStringNodeWithNoTokenRenders(t *testing.T) {
 	t.Run("on its own", func(t *testing.T) {
 		n := &ast.StringNode{Value: "plain"}

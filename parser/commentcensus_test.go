@@ -31,8 +31,9 @@ import (
 //
 // A comment left in the index also keeps the token it points at, and that token's tape chunk, until the parse ends.
 
-// commentedDocuments is how many seeds holding a comment the parse accepts, over which no comment may be dropped or
-// written over. It may not fall. 6691 -> 9656 on 2026-11-23 with yamlcorpus/48.
+// commentedDocuments is how many seeds holding a comment the parse accepts.
+// The parse may drop or write over no comment in them.
+// It may not fall.
 const commentedDocuments = 9656
 
 // TestNoCommentIsReadAndThenDropped counts, over every accepted document that holds a comment,

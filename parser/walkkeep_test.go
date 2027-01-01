@@ -75,8 +75,8 @@ func cursorOf(at parser.Cursor) string {
 
 // TestKeepNodeHandsTheNodeOverWhole checks what a visitor answering ErrKeepNode receives.
 //
-// A walk keeps none of a collection's entries, so a mapping reached Leave empty and a visitor had no way to
-// hold a matched subtree as an AST.
+// A walk keeps none of a collection's entries, so a mapping reaches Leave empty.
+// With ErrKeepNode, the visitor receives the matched subtree as an AST.
 func TestKeepNodeHandsTheNodeOverWhole(t *testing.T) {
 	t.Parallel()
 
@@ -329,12 +329,13 @@ func (r *keyRecorder) Enter(node ast.Node, at parser.Cursor) error {
 
 func (r *keyRecorder) Leave(ast.Node, parser.Closing) error { return nil }
 
-// TestASkippedNodeLeavesTheNextNodeItsKeyFlag holds a walk that keeps or skips the nodes at one depth to the
-// key flag a plain walk gives every node it still hands over.
+// TestASkippedNodeLeavesTheNextNodeItsKeyFlag checks that a walk that keeps
+// or skips the nodes at one depth gives every other node the same key flag as a plain walk.
 //
-// The keys inside a skipped or kept node set the flag that marks the next node as a key, and nothing
-// inside the node is handed over to clear it. In a mapping the next key sets it anyway; in a sequence the
-// next entry came over as a mapping key: "[!!map {s: one}, {s: two}]" read "{s: two}" as a key.
+// The keys inside a skipped or kept node set the flag that marks the next node as a key,
+// and the visitor receives nothing inside that node to clear it.
+// In a mapping the next node is a key anyway.
+// In a sequence it is not: in "[!!map {s: one}, {s: two}]", "{s: two}" is an entry.
 func TestASkippedNodeLeavesTheNextNodeItsKeyFlag(t *testing.T) {
 	t.Parallel()
 

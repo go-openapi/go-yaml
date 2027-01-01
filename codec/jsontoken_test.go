@@ -269,18 +269,11 @@ func TestJSONTokensFoldAMerge(t *testing.T) {
 	assert.Equal(t, `{"base":{"k":1,"z":9},"use":{"k":2,"z":9}}`, string(want))
 }
 
-// TestJSONTokensSpellAKeyAsToJSONDoes pins how each shape of key is named.
+// TestJSONTokensSpellAKeyAsToJSONDoes checks the name of each shape of key, in the tokens and in ToJSON.
 //
-// ⚠️ The corpus does not reach these: no document in it stands an alias or an
-// anchor as a mapping key over a float whose two spellings differ, so
-// TestJSONTokensRebuildWhatToJSONWrites agreed while the two converters named
-// an alias key differently. That is how the rows came to be written out, and
-// they stay: ToJSON writes the tokens now, so they pin the one name both hand
-// a caller.
-//
-// The last two rows are a defect -- a property in front of a key should not
-// change the key's name -- and are pinned as they stand so that a fix reports
-// itself here.
+// A tag, an anchor, an alias or a "?" does not change the name.
+// The corpus has no alias or anchor as a key over a float whose canonical form differs from its text,
+// so these cases list them.
 func TestJSONTokensSpellAKeyAsToJSONDoes(t *testing.T) {
 	for tc := range jsonTokensSpellAKeyAsToJSONDoesCases() {
 		t.Run(tc.name, func(t *testing.T) {
@@ -473,13 +466,7 @@ func TestJSONTokensAlwaysCarryAPosition(t *testing.T) {
 // TestJSONTokensPointAKeyAtItsScalar holds that a key written behind a property
 // points at the name it carries, not at the property.
 //
-// The offset is what a caller slices the source with, so that is what is
-// checked: src[Offset()] must be the first byte of the key's text.
-//
-// ⚠️ The column is not checked here. A scalar behind a tag reports one column
-// short of its own offset -- "!!str k" gives offset 6, which is right, and
-// column 6, where k is the seventh character -- which is defect 76 in go-yaml
-// and not this converter's doing.
+// A caller slices the source with the offset, so src[Offset()] must be the first byte of the key's text.
 func TestJSONTokensPointAKeyAtItsScalar(t *testing.T) {
 	for tc := range jsonTokensPointAKeyAtItsScalarCases() {
 		t.Run(tc.name, func(t *testing.T) {
@@ -522,11 +509,13 @@ func jsonTokensPointAKeyAtItsScalarCases() iter.Seq[jsonTokensPointAKeyAtItsScal
 // merge beats a later one. ToJSON answers the first from the parse's key ledger, through
 // parser.Closing.HoldsKey, and keeps its own record only of the names earlier merges brought in.
 //
-// ⚠️ The two questions are not the same one. The ledger compares a key by the name and the node it resolves
-// to, since 3.2.1.1 makes "7" and "007" one key and "1" and "1.0" two. HoldsKey compares the name alone,
-// and a JSON member is named by the name alone: "1: a" and "\"1\": b" are two YAML keys writing one member.
-// The merge does not override such a key, and ToJSON rejects the pair with ErrNotJSON, as it does when one
-// mapping writes both. The cases below tell the readings apart, so a swap back to comparing nodes fails here.
+// The two rules compare keys differently.
+// The ledger compares a key by its name and the node it resolves to:
+// section 3.2.1.1 makes "7" and "007" one key, and "1" and "1.0" two.
+// HoldsKey compares the name alone, because a JSON member has only a name:
+// "1: a" and "\"1\": b" are two YAML keys writing one member.
+// The merge does not override such a key, and ToJSON rejects the pair with ErrNotJSON,
+// as it does when one mapping writes both.
 func TestAMergedKeyLosesToTheMappingsOwn(t *testing.T) {
 	t.Parallel()
 

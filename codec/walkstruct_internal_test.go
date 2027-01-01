@@ -254,9 +254,7 @@ func TestWalkPreservesDefaults(t *testing.T) {
 // TestAnAnchorKeepsTheWalk reads documents whose values carry an anchor, and
 // requires the value the tree gives without the decode building one.
 //
-// The walk handed every anchor to the tree, which parses the whole source again:
-// citm_catalog into its Go types peaked at 0.69 MiB, and at 19.5 MiB with one
-// anchor written anywhere in it.
+// The tree decoder parses the whole source again, so one anchor read there costs the memory of the whole tree.
 func TestAnAnchorKeepsTheWalk(t *testing.T) {
 	for tc := range anAnchorKeepsTheWalkCases() {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1377,7 +1375,7 @@ func aTagTheWalkCannotReadGoesToTheTreeCases() iter.Seq[aTagTheWalkCannotReadGoe
 	})
 }
 
-// TestAStrictDecodeWalks checks that DisallowUnknownField no longer sends a struct decode to the tree.
+// TestAStrictDecodeWalks checks that a struct decode walks under DisallowUnknownField.
 func TestAStrictDecodeWalks(t *testing.T) {
 	type strict struct {
 		A int `yaml:"a"`
@@ -1389,7 +1387,7 @@ func TestAStrictDecodeWalks(t *testing.T) {
 	require.True(t, dec.onWalk(), "the struct was not walked")
 }
 
-// TestADuplicateKeyDecodeWalks checks that AllowDuplicateMapKey no longer sends a struct decode to the tree.
+// TestADuplicateKeyDecodeWalks checks that a struct decode walks under AllowDuplicateMapKey.
 func TestADuplicateKeyDecodeWalks(t *testing.T) {
 	type repeated struct {
 		A int `yaml:"a"`
@@ -1401,9 +1399,8 @@ func TestADuplicateKeyDecodeWalks(t *testing.T) {
 	require.True(t, dec.onWalk(), "the struct was not walked")
 }
 
-// TestARootOtherThanAStructWalks checks that a slice, a string map, a scalar and a pointer at the root take the walk.
-// TestAStructHoldingAFieldTheTreeReadsWalks checks a struct holding a time.Time, a MapSlice or a hook type walks:
-// the walk keeps that field's node, and the tree decoder reads it alone.
+// TestAStructHoldingAFieldTheTreeReadsWalks checks that a struct holding a time.Time, a MapSlice or a hook type walks.
+// The walk keeps the node of that field, and the tree decoder reads it alone.
 func TestAStructHoldingAFieldTheTreeReadsWalks(t *testing.T) {
 	type holder struct {
 		When  time.Time     `yaml:"when"`
@@ -1419,6 +1416,7 @@ func TestAStructHoldingAFieldTheTreeReadsWalks(t *testing.T) {
 	assert.Equal(t, "x", v.Text.text)
 }
 
+// TestARootOtherThanAStructWalks checks that a slice, a string map, a scalar and a pointer at the root take the walk.
 func TestARootOtherThanAStructWalks(t *testing.T) {
 	var p *int
 	for _, dst := range []any{new([]int), new(map[string]int), new(int), &p} {

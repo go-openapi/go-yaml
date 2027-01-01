@@ -17,10 +17,9 @@ import (
 // TestATabInADoubleQuotedScalarLeavesTheNextLineWhereItIs covers a tab inside a double-quoted scalar with something
 // written after it.
 //
-// scanDoubleQuote moved the column over such a tab twice, and the second step moved the cursor too: it ran a byte
-// ahead, and after the closing quote it stepped over the line break without counting the line. Every token after the
-// scalar stood on its line, one column on, so "foo: \"a\tb\"" over "x: 1" put x at 1:12 and the entry was refused.
-// A tab right before the closing quote took no second step, which is why "\"a\t\"" read.
+// The tab must move the cursor and the column once.
+// A second step would carry the scan over the line break without counting the line,
+// and put the x of "foo: \"a\tb\"" over "x: 1" on line 1.
 func TestATabInADoubleQuotedScalarLeavesTheNextLineWhereItIs(t *testing.T) {
 	t.Parallel()
 
@@ -56,11 +55,12 @@ func TestATabInADoubleQuotedScalarLeavesTheNextLineWhereItIs(t *testing.T) {
 // TestATabAfterAFlowContinuationsIndentationSeparates covers a quoted scalar inside a flow collection that runs onto a
 // line opening with a tab.
 //
-// s-flow-line-prefix(n) is the enclosing block's indentation and then any white space, so a tab past that indentation
-// separates. The tab check in scanSingleQuote and scanDoubleQuote compared the tab's column with lastDelimColumn,
-// which in a flow collection is the column of its last '{' or ':', and refused "{k: \"a\" over \"\tb\"}" for a tab in
-// the indentation. checkContinuationIndent still holds the line to the block's indentation, so "k: {j: \"a\" over
-// \"\tb\"}" stays refused. yaml/yaml-reference-parser and libfyaml read and refuse the same documents.
+// s-flow-line-prefix(n) is the enclosing block's indentation and then any white space,
+// so a tab past that indentation separates.
+// Inside a flow collection, the column of the last '{' or ':' sets no indentation,
+// so "{k: \"a\" over \"\tb\"}" is valid.
+// checkContinuationIndent holds the line to the block's indentation, so it rejects "k: {j: \"a\" over \"\tb\"}".
+// yaml/yaml-reference-parser and libfyaml agree on every document here.
 func TestATabAfterAFlowContinuationsIndentationSeparates(t *testing.T) {
 	t.Parallel()
 

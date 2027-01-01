@@ -18,8 +18,7 @@ import (
 )
 
 // TestEveryRootAgreesOnBothPathsOverTheSeeds decodes every fuzz seed into each root kind on the walk and on the tree,
-// and requires both to fail or both to give the same value. It found two faults the hand-written cases missed: a
-// node the parse left unfinished crashed the tree decoder, and the tree read "!!null null" into a pointer as a value.
+// and requires both to fail or both to give the same value.
 func TestEveryRootAgreesOnBothPathsOverTheSeeds(t *testing.T) {
 	if testing.Short() {
 		t.Skip("decodes every seed into each root, twice")

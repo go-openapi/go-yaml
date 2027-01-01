@@ -19,10 +19,9 @@ import (
 
 // TestRenderAllocatesInProportionToTheSource bounds what Renderer.Render allocates on a deeply nested document.
 //
-// Renderer.String once built each child's text in full and indented it line by line, so every byte was copied once
-// per level above it: a document nested 1280 deep, 1.6 MB of YAML, rendered in 0.98 s and allocated 2.9 GB (1757x its
-// size). It renders in about 6 ms and allocates about 1.7x its size since afcd8843. The ceiling of 8x leaves room for
-// noise and fails long before the quadratic shape comes back.
+// The document is 1.6 MB of YAML nested 1280 deep, and the renderer allocates about 1.7x its size.
+// A renderer that builds each child's text and indents it again at every level allocates 1757x the size.
+// The ceiling of 8x leaves room for noise, and fails long before that.
 func TestRenderAllocatesInProportionToTheSource(t *testing.T) {
 	const (
 		depth   = 1280
@@ -61,10 +60,11 @@ func TestRenderAllocatesInProportionToTheSource(t *testing.T) {
 		"rendering %d bytes nested %d deep allocated %d bytes, %.1fx its size", len(src), depth, allocated, ratio)
 }
 
-// TestRenderVisitsNestedNodesOnce bounds what Renderer.String allocates for the shapes that once rendered a child
-// twice, first to look at it and then to write it. Each level of nesting doubled the cost.
+// TestRenderVisitsNestedNodesOnce bounds what Renderer.String allocates for shapes
+// where the renderer looks at a child before it writes it.
+// Rendering the child once for each purpose would double the cost at each level of nesting.
 //
-// The depth is low enough for the old cost to fail the test instead of blocking it.
+// The depth is low enough that a doubling cost fails the test instead of blocking it.
 func TestRenderVisitsNestedNodesOnce(t *testing.T) {
 	const (
 		depth    = 14

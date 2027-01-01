@@ -30,16 +30,11 @@ import (
 // # One thing they do assert
 //
 // Every tally feeds a package-wide total that TestMain checks after the run.
-// An entry drawn many times and never diverging is either fixed or matching a
-// family it is not in, and both cost the same thing: every document it matches
-// is excused from the property and never compared.
-//
-// Both were live on 2026-09-13 and both had been logging their zero for days.
-// decode/one-non-string-key-zeroes-a-whole-struct was fixed by 114e426 on
-// 2026-09-07 and its entry stayed, excusing 1,256 documents a run;
-// decode/a-key-after-a-long-tag-on-an-empty-value-is-not-resolved matched any
-// tagged null anywhere in a tree and excused 1,077, where the defect needs a
-// resolving key on the line below. Narrowing it took the draws to 24.
+// An entry drawn many times and never diverging is either fixed or matching a family it is not in.
+// Both cost the same: every document it matches is excused from the property and never compared,
+// which can be over 1,000 documents a run.
+// A predicate that matches any tagged null,
+// for a defect that needs a resolving key on the line below, is such an entry.
 type tally struct {
 	mx     sync.Mutex
 	drawn  map[string]int
@@ -90,31 +85,19 @@ func (c *tally) report(t *testing.T, p yamlgen.Property) {
 // suspectAfter is how many draws an entry has to reach before never diverging
 // counts against it.
 //
-// It was 200, chosen from the gap between the entries that were suppressing
-// coverage (drawn 1,256 and 1,077) and the live ones that diverge least often
-// (102 and 141). That ignored the rate. render/a-blank-line-before-a-comment
-// diverges 3 times in 805 draws, and at 329 draws a rate that low shows zero
-// about three runs in ten -- so the check failed a green tree on 2026-09-13,
-// and its own pin said the defect was still there.
+// The number depends on the lowest rate at which a live entry diverges: 3 times in 805 draws, or 0.373%.
+// At that rate, 329 draws show zero divergence about three runs in ten,
+// so a threshold of 200 would fail a correct tree.
 //
-// 1,500 is the number that makes a false alarm rare at the lowest rate any
-// entry has shown: 0.99627^1500 is under half a percent.
+// 1,500 makes a false alarm rare: 0.99627^1500 is under half a percent.
 //
-// Re-measured on 2026-09-07, after the axes added that day and the parser fixes
-// merged the same day: the same entry is drawn 366 times and diverges twice per
-// 20,000 rapid checks, a rate of 0.55%. That is better than the 0.373% this
-// threshold was sized for, so 1,500 is if anything conservative now. The number
-// is written down because the check was seen firing intermittently on a branch
-// before those fixes merged -- two runs in four -- and nobody found the cause.
-// It does not reproduce here over six runs. If it returns, compare the rate
-// against these two figures first: a threshold problem and a predicate that has
-// stopped reaching its defect look identical from the failure message. What it gives up is
-// catching a stale entry early, and that costs nothing, because a stale entry
-// is caught by its own pin failing on a plain `go test` -- see
-// [yamlgen.Divergence.Pin]. What is left for this check is the case the pin
-// cannot see: an entry whose defect is live and whose predicate has drifted so
-// wide it never lands on it, over a sweep big enough for the distinction to
-// mean something.
+// If the check fires intermittently, compare the entry's rate against 0.373% first.
+// A threshold problem and a predicate that misses its defect give the same failure message.
+//
+// A high threshold catches a stale entry late, which costs nothing:
+// the entry's own pin fails on a plain "go test", see [yamlgen.Divergence.Pin].
+// This check catches the case the pin cannot:
+// an entry whose defect is live and whose predicate is so wide that it never lands on it.
 const suspectAfter = 1500
 
 // totals accumulates every tally in the package, since each property test has

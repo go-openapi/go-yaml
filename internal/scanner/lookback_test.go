@@ -175,14 +175,14 @@ func TestTokensResumesAfterBreak(t *testing.T) {
 // TestBlankLineAboveDoesNotCountAFoldedScalarShort checks that the token after
 // a block scalar records a gap only where the author left one.
 //
-// token.Lookback.blankLineAbove subtracts the lines a scalar occupies from the
-// gap to the next token, and linesSpannedBy measured a block scalar by the
-// breaks in its value. That measures the source only for a literal block:
-// folding drops a break for every line it joins, so a folded scalar came out
-// one line short for each fold and the leftover was read as a blank line.
+// token.Lookback.blankLineAbove subtracts the lines a scalar occupies from the gap to the next token,
+// so linesSpannedBy has to count the lines of the source.
+// The breaks in the value are not enough:
+// folding drops a break for every line it joins, and each one would be read as a blank line.
 //
-// "- >+\n  x\n\n  y\n- 1\n" then rendered with a blank line before "- 1", which
-// ">+" keeps as content, so the value gained a trailing break on every render.
+// "- >+\n  x\n\n  y\n- 1\n" shows the cost of a miscount.
+// Rendering it would add a blank line before "- 1", which ">+" keeps as content,
+// so the value would gain a trailing break on every render.
 //
 // Only the last two cases record a gap: "\n\n" before the entry is content
 // under ">+" and "|+", and a gap under ">" and ">-", which discard it.
@@ -234,13 +234,12 @@ func blankAboveTestCases() iter.Seq[blankAboveTestCase] {
 // TestFixedAnEmptyEntryDoesNotHandOnItsGap checks which token carries the blank
 // line an author left around a sequence entry's "-".
 //
-// token.Lookback.blankLineAbove steps back past a "-" so that the entry's own
-// content reports the gap written above the dash -- Renderer.sequence reads it
-// off the entry's first token, not off the dash. It stepped back for the token
-// after any dash, and an empty entry is followed by a token belonging to
-// whatever encloses it: ": &1" over a blank over "-" over "? \"\"" gave the "?"
-// a blank line it does not have, and the second "-" of "-" over a blank over
-// "- a" lost the one it does.
+// token.Lookback.blankLineAbove steps back past a "-"
+// so that the entry's own content reports the gap written above the dash -- Renderer.sequence reads it off the entry's
+// first token, not off the dash.
+// It must not step back from a token outside the entry, which is what follows the dash of an empty entry.
+// In ": &1" over a blank over "-" over "? \"\"", the "?" has no blank line above it.
+// In "-" over a blank over "- a", the second "-" has one.
 //
 // standsInsideEntry asks whether the token shares the dash's line or is
 // indented past it.

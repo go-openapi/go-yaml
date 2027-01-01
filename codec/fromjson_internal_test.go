@@ -17,10 +17,11 @@ import (
 	yamlerrors "github.com/go-openapi/go-yaml/errors"
 )
 
-// TestTheLexerAndTheParserAgreeOnTheJSONTestSuite reads every file of the JSONTestSuite that
-// github.com/go-openapi/core/json ships twice: with FromJSON, which reads it with core's lexer, and with the YAML
-// parser's walk under WithJSONSyntax, which FromJSON used before. Both must accept the same files and write the same
-// YAML for them, and FromJSON must reject the others with ErrNotJSONSyntax or ErrDuplicateKey.
+// TestTheLexerAndTheParserAgreeOnTheJSONTestSuite reads every file of the JSONTestSuite
+// that github.com/go-openapi/core/json ships twice:
+// with FromJSON, which reads it with core's lexer, and with the YAML parser's walk under WithJSONSyntax.
+// Both must accept the same files and write the same YAML for them,
+// and FromJSON must reject the others with ErrNotJSONSyntax or ErrDuplicateKey.
 func TestTheLexerAndTheParserAgreeOnTheJSONTestSuite(t *testing.T) {
 	t.Parallel()
 

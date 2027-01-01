@@ -13,15 +13,11 @@ import (
 	"github.com/go-openapi/go-yaml/parser"
 )
 
-// TestRenderResolvesAnAliasFromTheTree covers an alias the caller's table does
-// not hold.
+// TestRenderResolvesAnAliasFromTheTree renders an alias that is missing from the map given to WithAliasTargets.
 //
-// The renderer took every target from the map it was given. The decoder builds
-// that map from a whole file and then renders one node out of it, so an alias
-// whose anchor stood elsewhere rendered as "*x" -- the reference a custom
-// UnmarshalYAML has no way to look up, which is the thing the option exists to
-// avoid. The parser fills AliasNode.Target where the alias stands, so the node
-// carries the answer.
+// A caller that holds one node may not have the anchors of the whole file.
+// The renderer then reads AliasNode.Target, which the parser fills.
+// Without it, the alias would render as "*x", a reference that a custom UnmarshalYAML cannot look up.
 func TestRenderResolvesAnAliasFromTheTree(t *testing.T) {
 	f, err := parser.ParseBytes([]byte("anchored: &x\n  a: 1\nelsewhere: *x\n"))
 	require.NoError(t, err)
@@ -38,14 +34,11 @@ func TestRenderResolvesAnAliasFromTheTree(t *testing.T) {
 	assert.Equal(t, "*x", ast.NewRenderer().String(body.Values[1].Value))
 }
 
-// TestRenderStopsOnACycle covers a target that reaches back to the node holding
-// it, which the parser now builds.
+// TestRenderStopsOnACycle renders an alias whose target holds that alias.
 //
-// Resolution expands the alias once and then falls back to the reference,
-// because the name is already being rendered. So "&x [ *x ]" comes out as
-// "&x [[*x]]" and not as an exhausted stack. It is not the document that went
-// in: resolving an alias never round-trips, since the alias is written as the
-// value it stands for.
+// The renderer expands the alias once and then writes the reference, because it is already rendering that name:
+// "&x [ *x ]" gives "&x [[*x]]".
+// The output differs from the source, as it does for any resolved alias.
 func TestRenderStopsOnACycle(t *testing.T) {
 	f, err := parser.ParseBytes([]byte("a: &x [ *x ]\n"))
 	require.NoError(t, err)
@@ -55,6 +48,6 @@ func TestRenderStopsOnACycle(t *testing.T) {
 	renderer := ast.NewRenderer(ast.WithAliasTargets(map[string]ast.Node{}))
 	assert.Equal(t, "&x [[*x]]", renderer.String(anchored))
 
-	// Left alone it is the document that went in.
+	// Without the option, the alias stays an alias.
 	assert.Equal(t, "&x [*x]", ast.NewRenderer().String(anchored))
 }

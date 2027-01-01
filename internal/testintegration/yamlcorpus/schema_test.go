@@ -21,29 +21,24 @@ import (
 // position visible and hold it still, and a table nobody re-measures does
 // neither.
 //
-// Read down the column and the position is the YAML 1.2 core schema, whole.
-// It was a hybrid until 2026-09-04 -- 1.2 for booleans, sexagesimals and
-// timestamps, 1.1 for a leading zero, for underscores and for binary, and
-// stricter than either for "1e3" -- because it fell out of a
-// normalize-then-strconv routine rather than out of a reading of any schema.
+// The column is the YAML 1.2 core schema, whole.
 //
-// YAML 1.1 is not gone: a document says "%YAML 1.1" or a caller passes
-// parser.WithYAMLVersion, and resolved11 below records what that gives.
+// A document selects YAML 1.1 with "%YAML 1.1", and a caller with parser.WithYAMLVersion.
+// resolved11 below records the result.
 var resolved = map[string]string{
-	// 1.2, and not 1.1: these are strings here, where YAML 1.1 read booleans.
+	// 1.2, and not 1.1: these are strings here, where YAML 1.1 reads booleans.
 	"yes": "string", "no": "string", "on": "string", "off": "string",
 	"y": "string", "Yes": "string",
 
-	// A leading zero opens a decimal number, where 1.1 read octal. "0777" is
-	// the load-bearing one -- see TestALeadingZeroKeepsItsQuantity.
+	// A leading zero opens a decimal number, where 1.1 reads octal.
+	// See TestALeadingZeroKeepsItsQuantity for "0777".
 	"0777": "uint64",
 
-	// The "_" separator and the "0b" prefix are 1.1's and the core schema has
-	// neither, so these are text now where they were numbers.
+	// The "_" separator and the "0b" prefix are 1.1's and the core schema has neither, so these are text.
 	"1_000":  "string",
 	"0b1010": "string",
 
-	// 1.2 again, where 1.1 read integers.
+	// 1.2 again, where 1.1 reads integers.
 	"1:30":     "string",
 	"12:34:56": "string",
 
@@ -51,15 +46,13 @@ var resolved = map[string]string{
 	"0x1A": "uint64",
 	"0o17": "uint64",
 
-	// Core: an exponent needs no fraction in front of it. This was a string
-	// until the grammar was written down, which is the one place the old
-	// position was stricter than every schema rather than looser.
+	// Core: an exponent needs no fraction in front of it.
 	"1e3": "float64",
 
 	// Core.
 	".inf": "float64", "-.Inf": "float64", ".nan": "float64",
 
-	// 1.2, where 1.1 had a timestamp type.
+	// 1.2, where 1.1 has a timestamp type.
 	"2001-12-14": "string",
 }
 
@@ -118,11 +111,8 @@ var resolved11 = map[string]struct{ typ, value string }{
 	// The same in both.
 	".inf": {"float64", "+Inf"}, "-.Inf": {"float64", "-Inf"}, ".nan": {"float64", "NaN"},
 
-	// 1.1 carries a !!timestamp type and 1.2's core schema does not, so a plain
-	// date is a time under 1.1 and the string it looks like under 1.2. This
-	// entry recorded the gap while the library read it as text under both; the
-	// parse resolves it under the version the document declares since
-	// 2026-09-08, so the two positions differ here as they should.
+	// 1.1 carries a !!timestamp type and 1.2's core schema does not,
+	// so a plain date is a time under 1.1 and the string it looks like under 1.2.
 	"2001-12-14": {"time.Time", "2001-12-14 00:00:00 +0000 UTC"},
 }
 
@@ -159,9 +149,8 @@ func TestTheSchemaPositionUnderYAML11(t *testing.T) {
 
 // TestALeadingZeroIsOctalUnderYAML11 is the companion to the test below it.
 //
-// The core schema keeps 0777's quantity and loses its spelling. A reader who
-// meant octal 511 asks for YAML 1.1, which is the schema that reads it, and
-// this is that claim made good rather than asserted.
+// The core schema keeps 0777's quantity and loses its spelling.
+// A document that means octal 511 has to declare YAML 1.1.
 func TestALeadingZeroIsOctalUnderYAML11(t *testing.T) {
 	var v any
 	if err := yaml.Unmarshal([]byte("%YAML 1.1\n---\nmode: 0777\n"), &v); err != nil {
@@ -173,18 +162,14 @@ func TestALeadingZeroIsOctalUnderYAML11(t *testing.T) {
 	}
 }
 
-// TestALeadingZeroKeepsItsQuantity is the one entry worth its own test.
+// TestALeadingZeroKeepsItsQuantity checks that 0777 reads as 777 and is written back as 777.
 //
-// Every other entry above records a type. This one used to record a changed
-// *quantity*, written back changed: 0777 in, 511 out, because a leading zero
-// opened an octal number as it does in YAML 1.1. A file mode written the way
-// file modes are written did not survive a round trip, and neither a grammar
-// nor a verdict corpus could see it happen.
+// The entries above record a type, and a type does not show a changed quantity.
+// Under YAML 1.1 a leading zero opens an octal number, so 0777, written as file modes are, reads as 511.
 //
-// The core schema reads "[-+]? [0-9]+", so the quantity now survives. The
-// spelling does not: 0777 comes back as 777, which is the same number said
-// plainly. A reader who meant octal 511 asks for YAML 1.1 -- see
-// TestALeadingZeroIsOctalUnderYAML11, which is that claim made good.
+// The core schema reads "[-+]? [0-9]+", so the quantity survives.
+// The spelling does not.
+// A document that means octal 511 has to declare YAML 1.1: see TestALeadingZeroIsOctalUnderYAML11.
 func TestALeadingZeroKeepsItsQuantity(t *testing.T) {
 	var v any
 	if err := yaml.Unmarshal([]byte("mode: 0777\n"), &v); err != nil {
