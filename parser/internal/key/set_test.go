@@ -383,3 +383,36 @@ func TestSetHoldsAnswersByNameAndNotByNode(t *testing.T) {
 		assert.True(t, s.Holds(outer, "a"), "and the outer one still holds its own")
 	})
 }
+
+// TestSetHoldsEveryNameAtTheSpill checks Holds on mappings around 64 keys, once a larger mapping has built the index.
+//
+// The set copies the keys of a mapping into the index when it records the 65th.
+// A mapping of exactly 64 keys is not in the index, and Holds must scan it.
+func TestSetHoldsEveryNameAtTheSpill(t *testing.T) {
+	t.Parallel()
+
+	for size := 62; size <= 66; size++ {
+		t.Run(fmt.Sprintf("%d keys", size), func(t *testing.T) {
+			t.Parallel()
+
+			var s key.Set
+			s.UseJSONNames(true)
+
+			larger := s.Base()
+			for i := range int32(70) {
+				record(&s, larger, fmt.Sprintf("larger%d", i), token.KeyString, i+1)
+			}
+			s.Close(larger)
+
+			base := s.Base()
+			for i := range int32(size) {
+				record(&s, base, fmt.Sprintf("k%d", i), token.KeyString, i+1)
+			}
+
+			for i := range size {
+				assert.Truef(t, s.Holds(base, fmt.Sprintf("k%d", i)), "k%d", i)
+			}
+			assert.False(t, s.Holds(base, "larger0"), "a key of the closed mapping")
+		})
+	}
+}

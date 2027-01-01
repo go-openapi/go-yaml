@@ -761,3 +761,38 @@ func TestJSONTokensDrawTheSourceOfTheirOwnErrors(t *testing.T) {
 		})
 	}
 }
+
+// TestAMergedKeyLosesInAMappingOf64Keys checks that a merged key is left out when the mapping writes that key itself,
+// for mappings of 62 to 66 keys after a larger mapping.
+//
+// The parser indexes the keys of a mapping from the 65th, and only a larger mapping earlier in the document
+// makes it look in that index for a mapping of 64 keys.
+func TestAMergedKeyLosesInAMappingOf64Keys(t *testing.T) {
+	t.Parallel()
+
+	// own is the number of keys besides "<<".
+	for own := 61; own <= 65; own++ {
+		t.Run(fmt.Sprintf("%d keys", own+1), func(t *testing.T) {
+			t.Parallel()
+
+			var src strings.Builder
+			src.WriteString("%YAML 1.1\n---\nbase: &b {k3: merged}\nlarger:\n")
+			for i := range 70 {
+				fmt.Fprintf(&src, "  l%d: 1\n", i)
+			}
+			src.WriteString("m:\n")
+			for i := range own {
+				fmt.Fprintf(&src, "  k%d: own\n", i)
+			}
+			src.WriteString("  <<: *b\n")
+
+			out, err := codec.ToJSON([]byte(src.String()))
+			require.NoError(t, err)
+
+			_, m, found := strings.Cut(string(out), `"m":`)
+			require.True(t, found)
+			assert.Equal(t, 1, strings.Count(m, `"k3":`))
+			assert.NotContains(t, m, "merged")
+		})
+	}
+}
