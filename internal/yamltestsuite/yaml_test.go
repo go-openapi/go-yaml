@@ -13,8 +13,7 @@ import (
 // TestSuitesInAMissingDirectoryReturnsTheError covers the walk callback, which
 // filepath.Walk calls with a nil info when it cannot read a path.
 //
-// The callback asked info.IsDir() before it looked at the error, so a missing
-// directory panicked instead of returning the error.
+// The callback has to look at the error before it calls info.IsDir().
 func TestSuitesInAMissingDirectoryReturnsTheError(t *testing.T) {
 	t.Parallel()
 
@@ -25,8 +24,7 @@ func TestSuitesInAMissingDirectoryReturnsTheError(t *testing.T) {
 
 // TestASuiteIsNamedWithForwardSlashes covers the name a fixture's suite takes, which golden files and digests record.
 //
-// The path is built with filepath.Join, so on Windows it holds "\\" and this is the case that broke there: the
-// suite was named after the fixture's whole path.
+// The path is built with filepath.Join, so on Windows it holds "\\", and the name still takes "/".
 func TestASuiteIsNamedWithForwardSlashes(t *testing.T) {
 	t.Parallel()
 

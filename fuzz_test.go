@@ -51,9 +51,7 @@ verified: true
 		f.Add([]byte(strings.Repeat(s, 3)))
 	}
 
-	// The shared corpus as well: the YAML Test Suite and the generated
-	// documents reach shapes this list does not, and the decoder is where the
-	// suite still disagrees with us.
+	// The shared corpus as well: the YAML Test Suite and the generated documents reach shapes that this list does not.
 	seeds, err := fuzzseeds.All()
 	if err != nil {
 		f.Fatal(err)

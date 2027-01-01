@@ -70,14 +70,12 @@ func tokenAt(node ast.Node) string {
 	return fmt.Sprintf("%q at %d:%d", tk.Value, tk.Position.Line, tk.Position.Column)
 }
 
-// TestAWalkLeavesAFlowCollectionOnItsOwnToken holds the token a flow collection or a tag hands to the visitor's Leave:
-// the '{' or '[' it opened on, or the tag, as at Enter.
+// TestAWalkLeavesAFlowCollectionOnItsOwnToken checks the token that Leave receives for a flow collection or a tag:
+// the '{' or '[' that opens it, or the tag, as at Enter.
 //
-// A walk moves the tape's tail past the tokens of each entry it hands over, and the chunks behind the tail are
-// refilled. A block mapping and a block sequence keep the chunk their run opened in, through holdRun, and a flow
-// collection and a tag kept nothing: on a node long enough to refill the chunk its first token stood in, Leave read
-// whatever token had taken its place. "{k0: 0, ..., k199: 199}" was left on a ',' at column 1122, and a fresh parser
-// and a reset one, whose chunks were already grown, read two different tokens there.
+// A walk moves the tape's tail past the tokens of each entry, and refills the chunks behind the tail.
+// It must keep the chunk that holds the first token of an open node until Leave.
+// Otherwise, on a node long enough to refill that chunk, Leave would read another token in its place.
 func TestAWalkLeavesAFlowCollectionOnItsOwnToken(t *testing.T) {
 	flowMap := func(n int) string {
 		entries := make([]string, n)

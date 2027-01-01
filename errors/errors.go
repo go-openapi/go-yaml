@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 go-swagger maintainers
 // SPDX-License-Identifier: Apache-2.0
 
-// Package errors reports what went wrong reading or writing a YAML document,
-// with the position it happened at and the lines of source around it.
+// Package errors defines the errors of reading and writing a YAML document.
+// Each carries the position of the failure and the lines of source around it.
 //
 // Every failure raised by the scanner, the parser and the codec is an [Error],
 // except the few the codec returns without a position, listed apart below.
@@ -60,41 +60,31 @@ var (
 	// ErrUnexpectedNodeType reports a node of the wrong shape, such as a
 	// sequence where a mapping is required.
 	ErrUnexpectedNodeType = stderrors.New("unexpected node type")
-	// ErrUnhashableKey reports a mapping key Go cannot use as a map key -- a
-	// sequence or a mapping, decoded into a map whose key type admits one,
-	// such as a map[any]any. A map key must be comparable, and setting one
-	// that is not panicked with "hash of unhashable type" until it was
-	// reported here. A Go slice, map or function handed to a
-	// [github.com/go-openapi/go-yaml/codec.MapSlice] as a key is refused with
-	// it too, without a position.
+	// ErrUnhashableKey reports a mapping key Go cannot use as a map key:
+	// a sequence or a mapping, decoded into a map whose key type admits one, such as a map[any]any.
+	// [github.com/go-openapi/go-yaml/codec.MapSlice] also returns it, without a position,
+	// for a key that is a Go slice, map or function.
 	ErrUnhashableKey = stderrors.New("unhashable map key")
-	// ErrNotJSON reports a well-formed YAML document that JSON has no spelling
-	// for, found with
-	// [github.com/go-openapi/go-yaml/parser.WithJSONCompatible] on. It is not a
-	// syntax error: the document is valid YAML and only the conversion is
-	// impossible.
+	// ErrNotJSON reports a well-formed YAML document that JSON cannot represent,
+	// found with [github.com/go-openapi/go-yaml/parser.WithJSONCompatible] on.
+	// It is not a syntax error: the document is valid YAML and only the conversion is impossible.
 	ErrNotJSON = stderrors.New("not convertible to JSON")
 	// ErrNotJSONSyntax reports a document not written as JSON, found with
 	// [github.com/go-openapi/go-yaml/parser.WithJSONSyntax] on. The document
 	// may be valid YAML: "a: b" is, and is not JSON. Under that option every
 	// syntax error carries this kind, not [ErrSyntax].
 	ErrNotJSONSyntax = stderrors.New("not JSON")
-	// ErrUnknownAnchor reports an alias naming an anchor the document does not
-	// declare before it. An anchor belongs to the document it was written in
-	// and an alias names the most recent one of that name, so an anchor
-	// declared later, or in another document, is not one this alias can name.
+	// ErrUnknownAnchor reports an alias naming an anchor the document does not declare before it.
+	// An alias names the last anchor of that name declared before it in the same document.
+	// It cannot name an anchor declared later, or in another document.
 	ErrUnknownAnchor = stderrors.New("unknown anchor")
-	// ErrRecursiveAlias reports an alias standing inside the node its own
-	// anchor names, directly or through another anchor. The parser accepts
-	// the document and its tree holds the cycle, but a Go value is built by
-	// walking and has nowhere to put one.
+	// ErrRecursiveAlias reports an alias inside the node its own anchor names, directly or through another anchor.
+	// The parser accepts the document and its tree holds the cycle, but the decoder cannot build a Go value from it.
 	ErrRecursiveAlias = stderrors.New("recursive alias")
-	// ErrExcessiveAliasing reports a document whose aliases build far more than
-	// the document could hold written out. An alias names a node and the value
-	// it stands for is built again wherever the alias appears, so a chain of
-	// them multiplies: 259 bytes of YAML can name 100,000 values and 423 bytes
-	// 387 million. A chain of "<<" merges multiplies the entries read in the
-	// same way, and returns the same error.
+	// ErrExcessiveAliasing reports a document whose aliases build far more than the document could hold written out.
+	// The decoder builds the anchored value again for each alias, so a chain of aliases multiplies:
+	// 259 bytes of YAML can name 100,000 values and 423 bytes 387 million.
+	// A chain of "<<" merges multiplies the entries read in the same way, and returns the same error.
 	ErrExcessiveAliasing = stderrors.New("excessive aliasing")
 	// ErrExceededMaxDepth reports a document holding more collections, anchors,
 	// tags and "?" keys inside one another than the parser reads: 10,000.
@@ -123,16 +113,13 @@ var (
 	// ErrDecodeRequiredPointerType reports a decode into a value the decoder
 	// cannot write through.
 	ErrDecodeRequiredPointerType = stderrors.New("decode target is not a pointer")
-	// ErrNotAJSONObject reports JSON that is not an object handed to a type
-	// that holds one, such as a
-	// [github.com/go-openapi/go-yaml/codec.MapSlice].
+	// ErrNotAJSONObject reports JSON that is not an object, passed to a type that holds one,
+	// such as a [github.com/go-openapi/go-yaml/codec.MapSlice].
 	ErrNotAJSONObject = stderrors.New("not a JSON object")
 	// ErrUnknownCommentPositionType reports a comment whose position is none
 	// of head, line or foot.
 	ErrUnknownCommentPositionType = stderrors.New("unknown comment position type")
-	// ErrInvalidCommentMapValue reports a nil comment map handed to
-	// [github.com/go-openapi/go-yaml/codec.CommentToMap], which has nowhere to
-	// put what it collects.
+	// ErrInvalidCommentMapValue reports a nil comment map passed to [github.com/go-openapi/go-yaml/codec.CommentToMap].
 	ErrInvalidCommentMapValue = stderrors.New("nil comment map")
 )
 
@@ -141,12 +128,10 @@ const (
 	defaultIncludeSource = true
 )
 
-// Source is the text an error was found in, and the number of its first line.
+// Source holds the text that an error was found in, and the number of its first line.
 //
-// A parse holds the whole document, so the text costs nothing to keep: a Go
-// string shares the bytes it is taken from. A scanner fed from a reader would
-// keep a window around the failure instead, and FirstLine says which line that
-// window starts at.
+// Keeping the text costs nothing after a parse, because a Go string shares its bytes.
+// FirstLine is above 1 when Text is a part of a longer stream.
 type Source struct {
 	Text      string
 	FirstLine int
@@ -154,10 +139,9 @@ type Source struct {
 
 // Error is a failure raised while reading or writing a YAML document.
 //
-// The kind it carries says what went wrong; [errors.Is] matches against
-// [ErrSyntax] and its siblings. GetToken gives the position, and Error draws
-// the lines of source around it once the document has been recorded with
-// [WithSource].
+// It carries the kind of the failure, such as [ErrSyntax], which [errors.Is] matches.
+// GetToken gives the position,
+// and Error draws the lines of source around it once the document has been recorded with [WithSource].
 type Error struct {
 	kind error
 
@@ -191,13 +175,9 @@ func NewUnhashableKey(src reflect.Type, tk *token.Token) *Error {
 
 // NewUnnamedKey reports a non-scalar key, at tk.
 //
-// A Go map keyed by a string needs a key with a spelling, and a collection has
-// none: [github.com/go-openapi/go-yaml/token.KeyName] writes the canonical text
-// of every scalar type and nothing for a sequence or a mapping. A Go map keyed
-// by any refuses one for a second reason -- Go hashes no slice or map.
-//
-// Go's own printing stood in before, naming the key after the value the decoder
-// built rather than after the document.
+// A Go map keyed by a string needs a name for each key,
+// and [github.com/go-openapi/go-yaml/token.KeyName] has none for a sequence or a mapping.
+// A Go map keyed by any cannot hold one either, because Go hashes no slice or map.
 func NewUnnamedKey(kind string, tk *token.Token) *Error {
 	return &Error{
 		kind:  ErrUnhashableKey,
@@ -274,8 +254,7 @@ func NewExceededMaxDepth(limit int, tk *token.Token) *Error {
 	}
 }
 
-// NewRecursiveAlias reports the alias name as standing inside the node its own
-// anchor names, at tk.
+// NewRecursiveAlias reports the alias name as being inside the node its own anchor names, at tk.
 //
 // The alias is resolved: the message names a cycle, not a missing anchor. See
 // [NewUnknownAnchor] for that.
@@ -360,9 +339,8 @@ func NewUnexpectedNodeType(actual, expected ast.NodeType, tk *token.Token) *Erro
 // against [ErrSyntax] and its siblings.
 func (e *Error) Unwrap() error { return e.kind }
 
-// Is lets [errors.Is] match the error a validation or an unmarshaler error wraps,
-// as well as its kind. [Error.Unwrap] returns the kind, so this is the way to the validator's
-// own error.
+// Is lets [errors.Is] match the error a validation or an unmarshaler error wraps, as well as its kind.
+// [Error.Unwrap] returns only the kind.
 func (e *Error) Is(target error) bool {
 	return e.cause != nil && stderrors.Is(e.cause, target)
 }
@@ -421,14 +399,13 @@ func (e *Error) message() string {
 	}
 }
 
-// sourced is an error that can be told the text it was found in.
+// sourced is implemented by an error that can record the source text it was found in.
 type sourced interface {
 	setSource(src Source)
 }
 
-// WithSource tells err, and every error wrapped inside it, the text it was
-// found in. An error that never learns keeps its position and prints no
-// document around it.
+// WithSource records the source text on err and on every error wrapped inside it.
+// Without it, an error prints its position and no source.
 func WithSource(err error, src Source) error {
 	for e := err; e != nil; e = stderrors.Unwrap(e) {
 		if s, ok := e.(sourced); ok {
@@ -439,9 +416,8 @@ func WithSource(err error, src Source) error {
 	return err
 }
 
-// FormatError renders err, drawing the source around it where err carries one
-// and inclSource asks for it. An error this package did not raise prints as
-// its own Error method returns it.
+// FormatError renders err, with the source around it when err carries one and inclSource is true.
+// An error this package did not raise prints as its own Error method returns it.
 func FormatError(err error, colored, inclSource bool) string {
 	if yerr, ok := stderrors.AsType[*Error](err); ok {
 		return yerr.FormatError(colored, inclSource)
@@ -453,10 +429,8 @@ func FormatError(err error, colored, inclSource bool) string {
 // FormatErrorAtToken renders msg as a failure reported at tk, drawing the
 // lines of source around it.
 //
-// source is the document tk was read from. Drawing a document requires being
-// given one: an [Error] renders its own context from the text it was found in,
-// and this helper needs the same. Pass nil to print the position and the
-// message alone.
+// source is the document that holds tk.
+// Pass nil to print only the position and the message.
 func FormatErrorAtToken(msg string, tk *token.Token, source []byte, colored, inclSource bool) string {
 	var src Source
 	if len(source) > 0 {

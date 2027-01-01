@@ -78,14 +78,11 @@ func TestCloneLetsANodeBePutSomewhereElse(t *testing.T) {
 	}
 }
 
-// TestTheSameNodeInTwoPlacesIsRefused records the constraint Clone exists to
-// work around, so that it fails here if it ever changes.
+// TestTheSameNodeInTwoPlacesIsRefused checks that VerbatimFile returns ErrMove for a node held in two places.
+// Use Clone to put a copy of the node in the second place.
 //
-// Putting the node itself rather than a copy of it in a second place leaves
-// nothing to write there: the bytes the node names stand where the document put
-// them, and the copy has already gone past. VerbatimFile returns ErrMove. It
-// returned the document unchanged with a nil error while it copied a removed
-// node's text back, which here was the "2" the assignment took out.
+// The verbatim copy goes through the source once, forward.
+// When it reaches the second place, it has already passed the bytes of the node.
 func TestTheSameNodeInTwoPlacesIsRefused(t *testing.T) {
 	t.Parallel()
 
@@ -190,16 +187,13 @@ func claimsSource(n ast.Node) bool {
 // TestCloneCopiesEveryFieldThatPointsSomewhere walks a clone against what it
 // copied with reflection and fails on any field the two still share.
 //
-// Clone is written out by hand, one method per node type, so a type that grows a
-// field loses it silently: the struct copy carries the new pointer across and
-// the clone shares it. That happened the day after Clone landed --
-// BaseNode.HeadComment was added and cloneBase went on copying Comment alone,
-// and 17 of the corpus's nodes rendered differently from what they copied. The
-// render census found it; this finds it at the field, which is where the fix is.
+// Clone is written by hand, one method per node type.
+// When a type gains a field that Clone does not copy,
+// the struct copy carries the pointer across and the clone shares it.
+// This test names that field.
 //
-// Three fields are shared on purpose, being references to nodes a clone does not
-// own. They are named here so that adding a fourth is a decision and not an
-// omission.
+// The fields named in shared are references to nodes that a clone does not own, so the clone shares them.
+// Give a reason when you add one.
 func TestCloneCopiesEveryFieldThatPointsSomewhere(t *testing.T) {
 	t.Parallel()
 
@@ -284,12 +278,13 @@ func assertFieldUnshared(t *testing.T, doc, owner, field string, original, copie
 
 // TestFixedACloneKeepsItsCommentsInAVerbatimRender puts a clone carrying comments into a parsed tree.
 //
-// A clone's comments carry no token cut from the source, so the verbatim renderer booked them as comments a caller
-// added, for the descent to write. A node the source does not reach is written whole by the depth renderer, comments
-// included, and the descent never reaches it: the rendering came out right and failed with "# far was added to a node
-// this rendering does not reach". ErrMove's message names Clone as the remedy for a moved node.
+// A clone's comments carry no token cut from the source, and the source does not reach the clone.
+// The depth renderer writes the whole node, comments included,
+// so VerbatimFile must not report those comments as added to a node that the rendering does not reach.
+// The message of ErrMove tells the caller to use Clone for a moved node.
 //
-// Inside a flow collection the error stays: "[a, c # cc, b]" would end the line on the rest of the collection.
+// Inside a flow collection VerbatimFile returns an error:
+// the comment in "[a, c # cc, b]" would take the rest of the collection.
 func TestFixedACloneKeepsItsCommentsInAVerbatimRender(t *testing.T) {
 	body := func(t *testing.T, src string) (*ast.File, ast.Node) {
 		t.Helper()

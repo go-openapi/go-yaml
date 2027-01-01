@@ -50,7 +50,8 @@ func (p *Position) SetOffset(offset int) {
 // At returns the position at line, column, offset and indentNum. A composite literal cannot set Offset and
 // IndentNum, which share a packed field.
 //
-// Line and Column narrow to int32. The scanner refuses a source with more lines than that holds.
+// Line and Column narrow to int32.
+// The scanner returns an error for a source with more lines than an int32 counts.
 func At(line, column, offset, indentNum int) Position {
 	return Position{
 		Line:   int32(line),

@@ -9,27 +9,23 @@ import (
 	"github.com/go-openapi/go-yaml/token"
 )
 
-// KeyIdentity writes what a mapping key resolves to, so that two keys the
-// document spelled differently come out the same where 3.2.1.1 makes them one
-// key.
+// KeyIdentity returns a string that is the same for two mapping keys that YAML holds equal,
+// however the document spelled them.
+// YAML 1.2.2 section 3.2.1.1 defines when two keys are equal.
 //
-// The text a document wrote is not the identity. "[a]", "[ a ]", "[a,]" and
-// '["a"]' are four spellings of one sequence holding one string, and naming a
-// key by its own characters reads them as four keys. Naming it by its first
-// token is worse: every sequence key becomes "[", every block scalar key "|-",
-// and each collides with every other.
+// The text of a key does not identify it:
+// "[a]", "[ a ]", "[a,]" and '["a"]' are four spellings of one sequence holding one string.
+// The first token of a key does not either:
+// every flow sequence starts with "[", and every block scalar key of one style with the same header.
 //
-// A scalar's identity is its type and that type's canonical spelling, which is
-// [token.KeyName]'s rule -- "7" and "007" are one integer and so one key, where
-// "1" and "1.0" are an integer and a float and so two. A collection's is its
-// kind and the identities of what it holds, in order.
+// A scalar's identity is its type and the name [token.KeyName] gives it:
+// "7" and "007" are one integer and one key, while "1" and "1.0" are an integer and a float, and two keys.
+// A collection's identity is its kind and the identities of its content, in order.
 //
-// It reads the built node, so it can only be asked once the node is built: a
-// key is a run of tokens more often than not, and the parser has none of its
-// children while it is still cutting them.
+// KeyIdentity needs the built node, so the parser cannot call it while it is still grouping the tokens of the key.
 //
-// The empty string is no identity at all, which [Unnamed] reports. An alias
-// whose anchor the parse could not fill is the case that reaches it.
+// It returns "" when it cannot identify the key, as for an alias whose anchor the parse could not fill.
+// Test for that with [Unnamed].
 func KeyIdentity(n Node) string {
 	return KeyIdentityWithAnchors(n, nil)
 }
@@ -37,24 +33,20 @@ func KeyIdentity(n Node) string {
 // AnchorIdentity returns the identity of the node an anchor names, looked up by
 // the anchor's name, and reports whether it holds one.
 //
-// It names an alias without reading [AliasNode.Target]. A caller that holds the
-// anchors -- the parser does, and records each identity as the anchor closes --
-// returns the identity in constant time, from a string it already holds.
+// Use it to identify an alias without reading [AliasNode.Target].
+// The parser records each identity as the anchor closes, so its lookup takes constant time.
 type AnchorIdentity func(name string) (string, bool)
 
-// KeyIdentityWithAnchors is [KeyIdentity] with an alias named from anchors
-// instead of left unnamed.
+// KeyIdentityWithAnchors returns the identity of a key as [KeyIdentity] does, and looks up each alias with anchors.
 //
-// ⚠️ It never reads [AliasNode.Target], and neither does KeyIdentity. Following
-// it expands the alias graph into the identity string, and an alias graph is
-// exponential in the document's length: nine anchors each naming the one before
-// it nine times is 200 bytes of YAML and 9^9 expansions, which built a **3.7 GB
-// string in 9.7 seconds** before this took the target out. maxIdentityDepth is
-// no guard, since the depth there is 9 and the width does the damage.
+// Neither function follows [AliasNode.Target],
+// because the expansion of an alias graph grows exponentially with the document's length.
+// Nine anchors that each name the one before nine times take 200 bytes of YAML and expand 9^9 times:
+// following Target built a 3.7 GB string in 9.7 seconds.
+// maxIdentityDepth does not bound this, since the depth is only 9.
 //
-// So an alias costs one map lookup whatever it names. anchors may be nil, and
-// then an alias contributes nothing and the key goes unnamed, which a caller
-// reads with [Unnamed].
+// An alias costs one lookup, whatever it names.
+// With nil anchors, a key that holds an alias has no identity, and [Unnamed] returns true for it.
 func KeyIdentityWithAnchors(n Node, anchors AnchorIdentity) string {
 	if anchors == nil {
 		return keyIdentity(n, nil)
@@ -63,10 +55,10 @@ func KeyIdentityWithAnchors(n Node, anchors AnchorIdentity) string {
 	return keyIdentity(n, func(alias *AliasNode) (string, bool) { return anchors(anchorName(alias)) })
 }
 
-// aliasIdentity returns the identity of the node an alias stands for, and false when the alias goes unnamed.
+// aliasIdentity returns the identity of the node an alias refers to, and false when the node has no identity.
 type aliasIdentity func(*AliasNode) (string, bool)
 
-// keyIdentity returns the identity of n, or the empty string when n or an alias under it goes unnamed.
+// keyIdentity returns the identity of n, or "" when n or an alias under it has none.
 func keyIdentity(n Node, aliases aliasIdentity) string {
 	var b strings.Builder
 	if !writeKeyIdentity(&b, n, 0, aliases) {
@@ -76,7 +68,7 @@ func keyIdentity(n Node, aliases aliasIdentity) string {
 	return b.String()
 }
 
-// Unnamed reports whether KeyIdentity gave up on a node.
+// Unnamed reports whether identity, as [KeyIdentity] returned it, identifies no key.
 func Unnamed(identity string) bool { return identity == "" }
 
 // writeKeyIdentity appends n's identity to b, and reports whether it had one.
@@ -95,10 +87,9 @@ func writeKeyIdentity(b *strings.Builder, n Node, depth int, aliases aliasIdenti
 		// The anchor names the node; it does not change what the node is.
 		return writeKeyIdentity(b, nn.Value, depth, aliases)
 	case *AliasNode:
-		// The anchor's own identity, taken when the anchor closed. Reading
-		// Target instead walks the anchored subtree again, once per alias
-		// naming it, which is the amplification KeyIdentityWithAnchors
-		// describes.
+		// Use the identity recorded when the anchor closed.
+		// Reading Target would walk the anchored subtree once per alias that names it,
+		// which expands as KeyIdentityWithAnchors describes.
 		if aliases == nil {
 			return false
 		}
@@ -132,14 +123,13 @@ func writeKeyIdentity(b *strings.Builder, n Node, depth int, aliases aliasIdenti
 	case *MappingNode:
 		return writeEntriesIdentity(b, nn.Values, depth, aliases)
 	case *MappingValueNode:
-		// A mapping written as one entry, which is how "{a: 1}" arrives where
-		// the braces hold a single pair.
+		// The parser builds this node for a mapping with a single entry, such as "{a: 1}".
 		return writeEntriesIdentity(b, []*MappingValueNode{nn}, depth, aliases)
 	}
 
-	// A scalar, named by the walk every reader of a key shares. Reading the
-	// token here instead named a block scalar after its "|-" header, and a
-	// "<<" the core schema leaves a string as a key of kind other.
+	// Every reader of a key names a scalar with scalarKeyNameAt.
+	// Reading the token here would name a block scalar after its "|-" header,
+	// and would give the kind KeyOther to a "<<" that the core schema reads as a string.
 	name, kind, named := scalarKeyNameAt(n, depth, nil)
 	if !named {
 		return false
@@ -186,10 +176,9 @@ func writeTaggedIdentity(b *strings.Builder, n *TagNode, depth int, aliases alia
 	return true
 }
 
-// writeScalarIdentity writes a scalar's kind and canonical spelling.
+// writeScalarIdentity writes a scalar's kind and name.
 //
-// The kind is written too, so that the string "1" and the integer 1 do not
-// share an identity: 3.2.1.1 makes them two keys.
+// The kind keeps the string "1" and the integer 1 apart: YAML 1.2.2 section 3.2.1.1 makes them two keys.
 func writeScalarIdentity(b *strings.Builder, name string, kind token.KeyKind) {
 	b.WriteString(kind.String())
 	b.WriteByte('/')
@@ -199,19 +188,17 @@ func writeScalarIdentity(b *strings.Builder, name string, kind token.KeyKind) {
 // maxIdentityDepth bounds the descent.
 const maxIdentityDepth = 64
 
-// maxIdentityBytes caps how long an identity may grow, and a key that reaches
-// it goes unnamed.
+// maxIdentityBytes caps the length of an identity.
+// A key that reaches it has no identity.
 //
-// The depth bound alone does not hold: an alias graph is exponential in the
-// document's *width*, not its depth. Nine anchors each naming the one before it
-// nine times is 9^9 expansions from 200 bytes of YAML.
+// The depth bound is not enough, because an alias graph expands exponentially with the document's width.
+// Nine anchors that each name the one before nine times give 9^9 expansions from 200 bytes of YAML.
 //
-// A key too big to name is simply not compared, so a repeat of one goes
-// unreported. That is the quiet direction and the safe one: the loud failure
-// would be naming two different keys alike and refusing a valid document.
+// The duplicate check skips a key over the cap, so it does not report a repeat of that key.
+// Truncating the identity instead could give two different keys one identity, and reject a valid document.
 const maxIdentityBytes = 4096
 
-// anchorName is the name an alias writes.
+// anchorName returns the anchor name that an alias writes.
 func anchorName(n *AliasNode) string {
 	if n == nil || n.Value == nil {
 		return ""

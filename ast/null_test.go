@@ -16,8 +16,7 @@ import (
 // TestNullNodeTextIsWhatTheDocumentWrote reads each spelling of a null, and a value left out. Text, Bytes and
 // String give the spelling as written, and nothing for a value left out.
 //
-// The scanner gives the token of a value left out the text "null", and Text and Bytes returned it, where String
-// and the godoc of Text gave nothing.
+// The scanner gives the token of a value left out the text "null", which the node must not return.
 func TestNullNodeTextIsWhatTheDocumentWrote(t *testing.T) {
 	for src, want := range map[string]string{
 		"e:\n":       "",

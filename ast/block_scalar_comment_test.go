@@ -20,11 +20,10 @@ import (
 // TestACommentGroupOnABlockScalarGoesAboveItsEntry checks where both renderers
 // write a comment of more than one line set on a block scalar.
 //
-// The header's line takes one comment, and the line after it is content. Written
-// there, "k: |2- #c" over "#d" over "  x" ended the scalar at "#d" and did not
-// parse, and the verbatim copy wrote "k: |2- #c #d", which reads back as one
-// comment. The group goes above the line the header stands on, each comment on a
-// line of its own, and the value stays as it was.
+// The header's line takes one comment, and the line after it is content.
+// Written there, a second comment would end the scalar, as in "k: |2- #c" over "#d" over "  x".
+// On the header's line, "k: |2- #c #d" would read back as one comment.
+// The group goes above the line of the header, each comment on a line of its own, and the value is unchanged.
 func TestACommentGroupOnABlockScalarGoesAboveItsEntry(t *testing.T) {
 	for name, src := range map[string]string{
 		"a mapping value":                    "k: |2-\n  x\n",
@@ -121,11 +120,8 @@ func (fn visitEach) Visit(n ast.Node) ast.Visitor {
 // TestASequenceEntryCommentStaysOutOfItsBlockScalar checks where File.String
 // writes the comment on a sequence entry that holds a block scalar.
 //
-// The comment claims the rest of the dash's line, and the entry was written as
-// "- " and the scalar, with the comment after both -- which is after the
-// scalar's last line of content: "- # c" over "  |2-" over "   x" came back as
-// "- |2-" over "   x # c" and read " x # c". The comment stays on the dash's
-// line and the scalar opens the next one, as the document wrote it.
+// The comment stays on the dash's line, and the scalar opens the next one, as in the source.
+// Written after the scalar, the comment would become content: "- |2-" over "   x # c" reads " x # c".
 func TestASequenceEntryCommentStaysOutOfItsBlockScalar(t *testing.T) {
 	for name, src := range map[string]string{
 		"a stated width":           "- # c\n  |2-\n   x\n",

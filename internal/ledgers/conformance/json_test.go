@@ -25,8 +25,9 @@ import (
 // The decoder answers the case the same way (reasonBinaryCanonical in decode_test.go), and jsonTokenLedger carries
 // the same entry for ToJSONTokens.
 //
-// The ledger is a two-way ratchet, as the others in this package are. A case that starts departing fails as a
-// regression, and one that stops departing fails too, so a change of answer is recorded by editing its entry.
+// The ledger is a two-way ratchet, as the others in this package are.
+// A case that starts departing fails, and one that stops departing fails too,
+// so a change of answer is recorded by editing its entry.
 var jsonLedger = map[string]string{
 	"construct-binary": "!!binary resolves to the bytes it encodes, where the fixture records the text",
 }
@@ -34,17 +35,13 @@ var jsonLedger = map[string]string{
 // TestSuiteToJSON converts every case of the YAML Test Suite and compares the
 // JSON with the fixture's.
 //
-// It sits between the two harnesses either side of it. TestSuiteAcceptance asks
-// only whether a document is taken or refused, which says nothing about what it
-// was read as; the harness at the repository root reads values through the
-// decoder, so a parser defect reaches it only where the decoder exposes one.
-// codec.ToJSON runs on parser.Walk and touches no reflection, so this scores
-// what the parse made of a document with the least between the two.
+// It scores the parse with the least code in between: codec.ToJSON runs on parser.Walk and uses no reflection.
+// TestSuiteAcceptance checks only whether a document is accepted, and not the value it holds.
+// TestYAMLTestSuite reads values through the decoder, so it shows a parser defect only where the decoder exposes one.
 //
-// It is also the only thing that walks all 402 cases. The workloads the
-// performance work measures are six documents; the shapes that broke Walk this
-// far -- a tag on a collection, a "?" key, an anchor standing as a key -- are
-// here and not there.
+// It is also the only test that walks all 402 cases.
+// The workloads of the benchmarks are a few documents,
+// and they hold no tag on a collection, no "?" key and no anchor written as a key.
 //
 // ToJSON converts the first document of a stream, so a case with several is
 // scored on its first alone.

@@ -13,12 +13,13 @@ import (
 
 // orderedBuilder builds a [MapSlice] one entry at a time.
 //
-// It indexes the keys of a large mapping, where [MapSlice.Set] scans the entries at every call.
+// It indexes the keys of a large mapping.
+// [MapSlice.Set] scans the entries at every call.
 type orderedBuilder struct {
 	items []MapItem
 	index codecutils.KeyIndex
-	// floats records the name of each float64 an own key decoded to, and floatErr the first collision. See
-	// codecutils.FloatNames.
+	// floats records the name of each own key that decoded to a float64, and floatErr the first collision.
+	// See codecutils.FloatNames.
 	floats   codecutils.FloatNames
 	floatErr error
 }
@@ -51,8 +52,9 @@ func (b *orderedBuilder) set(key, value any) error {
 
 // refuseFloatCollision returns an error when an "!!omap" entry's key is a float64 the map holds already.
 //
-// The parse has refused a key written twice under one name before the entries are read, so a float64 found here
-// came from another name: "1.0" and "1.00000000000000000001". Under AllowDuplicateMapKey the last value wins.
+// A key written twice under one name is rejected before the entries are read,
+// so a float64 found here comes from another name: "1.0" and "1.00000000000000000001".
+// Under AllowDuplicateMapKey, the last value wins.
 func (b *orderedBuilder) refuseFloatCollision(key any, allowRepeats bool, at *token.Token) error {
 	if _, isFloat := key.(float64); !isFloat || allowRepeats || !b.holds(key) {
 		return nil

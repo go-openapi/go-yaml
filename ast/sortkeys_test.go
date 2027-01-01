@@ -152,8 +152,9 @@ func TestSortKeysAndVerbatim(t *testing.T) {
 	}
 }
 
-// TestFixedSortKeysKeepsTheBlankLineUnderATopComment pins correctness defect 237: the blank line under a top comment
-// moved with the entry below it, so the comment read back as the new first entry's, and a later sort carried it away.
+// TestFixedSortKeysKeepsTheBlankLineUnderATopComment checks that the blank line under a top comment stays under it.
+// If it moved with the entry below, the comment would read back as the comment of the new first entry,
+// and a later sort would move it.
 func TestFixedSortKeysKeepsTheBlankLineUnderATopComment(t *testing.T) {
 	for _, tc := range []struct{ name, doc, want string }{
 		{

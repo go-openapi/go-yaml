@@ -26,33 +26,31 @@ import (
 	"github.com/go-openapi/go-yaml/token"
 )
 
-// valueBuilder folds a document into Go values as the parse reaches each node.
-// The document is read once, instead of built into a tree and walked.
+// valueBuilder builds the Go values of a document during the parse, without building a tree.
 //
-// It runs codec.jsonTokener's walk with a different fold: the same Enter and
-// Leave over the same nodes, keeping Go values where the converter keeps JSON
-// tokens.
-// It differs in four values that a JSON writer cannot use:
+// Like jsonTokener, it implements Enter and Leave over the nodes of the walk,
+// but it builds Go values and not JSON tokens.
+// Four values differ from those of the JSON:
 //
 //   - a number too wide for a machine word stays a *big.Int or *big.Float;
 //   - a "!!timestamp" becomes a time.Time;
-//   - "!!binary" becomes []byte;
-//   - an infinity stays one, where JSON must reject it.
+//   - "!!binary" becomes a [Base64];
+//   - an infinity or a NaN stays a float64, where the JSON has null.
 type valueBuilder struct {
 	// docs holds the value of each document body, in stream order.
 	docs []any
-	// stack holds the frames being filled, innermost last: a mapping, a sequence,
-	// or a property standing around the node it names.
+	// stack holds the open frames, innermost last: a mapping, a sequence, or a property around its node.
 	stack []buildFrame
-	// named holds what each anchor of the document named, for a later alias.
-	// Enter empties it at each document, because an anchor belongs to one document.
-	// placed holds, by anchor, the type and a copy of the token of the node it names, for the error of a "<<"
-	// naming it through an alias. The tree names that node, and the walk has recycled it by then.
+	// named holds the value of each anchor of the document, for a later alias.
+	// Enter empties it for each document, because an anchor belongs to one document.
+	// placed holds, by anchor, the type of the anchored node and a copy of its token.
+	// The error of a "<<" on an alias to a node that is not a mapping uses them,
+	// because the walk has recycled the node by then.
 	named  map[string]any
 	placed map[string]nodePlace
-	// declared holds the anchors passed by parser.WithAnchors, which the walk
-	// never passes over. declaredValues holds the value built for each one the
-	// first time an alias named it. Both serve every document of the stream.
+	// declared holds the anchors of parser.WithAnchors, whose nodes the walk never passes.
+	// declaredValues holds the value of each one, built for the first alias to it.
+	// Both apply to every document of the stream.
 	declared       map[string]ast.Node
 	declaredValues map[string]any
 	// strs holds the text of every string built here, copied out of the
@@ -60,8 +58,8 @@ type valueBuilder struct {
 	strs codecutils.Arena
 	// text counts the bytes copied for an alias.
 	text *aliasText
-	// open holds the anchors whose node is being read, innermost last. An alias
-	// naming one of them stands inside its own anchor.
+	// open holds the names of the anchors whose node is being read, innermost last.
+	// An alias to one of them is inside its own anchor.
 	open []string
 	// share gives every alias of one anchor the same value. See
 	// codec.ShareAliases.
@@ -72,22 +70,25 @@ type valueBuilder struct {
 	ordered bool
 	// allowRepeats keeps the last of two float keys that decode to one float64. See codec.AllowDuplicateMapKey.
 	allowRepeats bool
-	// floatSources holds the key names of each mapping built in this document that holds a float key with more
-	// digits than its float64 keeps, by the address of the built map. A "<<" reads them back to name the keys it
-	// brings in. copyValue gives a copy the names of its original.
+	// floatSources holds, by the address of the built map,
+	// the key names of each mapping of this document with a float key that has more digits than its float64 keeps.
+	// A "<<" reads them to name the keys it brings in.
+	// copyValue gives a copy the names of its original.
 	floatSources map[unsafe.Pointer]codecutils.FloatNames
-	// built counts the values copied for an alias, and budget bounds them. A
-	// chain of aliases multiplies the copies, and a document written to exhaust
-	// memory abuses exactly that.
+	// built counts the values copied for an alias, and budget is their limit.
+	// A chain of aliases multiplies the copies, which a malicious document can use to exhaust memory.
 	built  int
 	budget int
-	// merged counts the entries read by the "<<" keys, and mergeBudget bounds them, where positive. Merging maps
-	// already built costs little here, but a typed destination and ToJSON read the sources again, and a document
-	// must decode or fail whatever its destination. typedBuilder counts for itself, and sets no bound here.
+	// merged counts the entries read by the "<<" keys, and mergeBudget is their limit when it is positive.
+	// Merging maps already built costs little here, but a typed destination and ToJSON read the sources again,
+	// and a document must decode or fail whatever its destination.
+	// typedBuilder counts for itself, and sets no limit here.
 	merged      int
 	mergeBudget int
-	// source holds the Source cost of the last value delivered. costs holds the cost of each anchor of the
-	// document, except those that cost nothing, and meter measures the declared ones. See astutils.MergeCost.
+	// source holds the Source cost of the last value delivered.
+	// costs holds the cost of each anchor of the document, except a cost of zero,
+	// and meter measures the declared anchors.
+	// See astutils.MergeCost.
 	source int
 	costs  map[string]astutils.MergeCost
 	meter  *astutils.AliasMeter
@@ -102,62 +103,61 @@ const (
 	// frameMapping and frameSequence mark collections being filled.
 	frameMapping frameKind = iota
 	frameSequence
-	// frameProperty marks an anchor, a tag or a "?" standing around one node. It
-	// takes the value built by that node and passes it on transformed.
+	// frameProperty marks an anchor, a tag or a "?" around one node.
+	// It receives the node's value, and delivers the value closeProperty returns for it.
 	frameProperty
 )
 
 type buildFrame struct {
 	kind frameKind
-	// asKey records whether the node of this frame arrived as a mapping key.
-	// Its Leave delivers the built value, and the walk has moved on by then.
+	// asKey records whether the node of this frame is a mapping key.
+	// Leave needs it to deliver the value, and the cursor no longer gives it then.
 	asKey bool
 
 	// mapping
 	//
-	// m holds a mapping whose keys are all strings, as nearly all are.
-	// anyKeyed replaces it on the first key that resolves to anything else:
-	// an integer, a float, a null, a Base64, a time.Time. The key then keeps
-	// its resolved value instead of its text, and two keys alike in text stay
-	// two entries.
+	// m holds a mapping whose keys are all strings, as in nearly every mapping.
+	// anyKeyed replaces it at the first key that resolves to another type:
+	// an integer, a float, a null, a Base64, a time.Time.
+	// Such a key keeps its resolved value, and not its text, so two keys with the same text stay two entries.
 	m        map[string]any
 	anyKeyed map[any]any
-	// ordered marks a mapping built as a MapSlice, under UseOrderedMap. own holds
-	// its own entries in document order, and brought the entries a "<<" brought in,
-	// earlier sources first. entries counts the entries written, "<<" included:
-	// the tree gives a mapping with entries a non-nil MapSlice, even an empty one.
+	// ordered marks a mapping built as a MapSlice, under UseOrderedMap.
+	// own holds its own entries in document order, and brought the entries of its "<<" keys, earlier sources first.
+	// entries counts the entries written, "<<" included:
+	// as on the tree, a mapping with entries gives a non-nil MapSlice, even an empty one.
 	ordered bool
 	own     orderedBuilder
 	brought orderedBuilder
 	entries int
-	// key holds the arena's copy of the entry's name, and keyValue the resolved
-	// value of the key. keyIsString selects which of the two a widened mapping
-	// writes.
+	// key holds the arena's copy of the entry's name, and keyValue the resolved value of the key.
+	// A widened mapping uses key when keyIsString is set, and keyValue otherwise.
 	key         string
 	keyValue    any
 	keyIsString bool
 	hasKey      bool
 	merging     bool
-	// source holds the value of the first "<<" until the mapping closes, and sources the values of the others, in
-	// document order. Few mappings hold a second one, and the first allocates nothing. See applySources.
+	// source holds the value of the first "<<" until the mapping closes,
+	// and sources the values of the others, in document order.
+	// Few mappings have a second one, and the first needs no allocation.
+	// See applySources.
 	source  heldSource
 	sources []heldSource
-	// floatKeys holds, for each float64 an own key decoded to, the name of that key. Two YAML keys may decode to
-	// one float64: "1.0" and "1.00000000000000000001". The parse records no repeat for them, so the mapping checks.
+	// floatKeys maps the float64 of each float key to the name of the key.
+	// Two YAML keys may decode to one float64: "1.0" and "1.00000000000000000001".
+	// The parse records no repeat for them, so sameFloat checks here.
 	// keyTk holds the token of the key being written, for the error.
 	floatKeys codecutils.FloatNames
 	keyTk     *token.Token
-	// keyErr holds the error for a key that this destination cannot hold, kept
-	// until the mapping closes. The parser attaches a mapping's repeated keys to
-	// it as it closes. Returning the unusable key at once would hide a repeat:
+	// keyErr holds the error for a key that this destination cannot hold, until the mapping closes.
+	// The parser records a mapping's repeated keys when it closes, and a repeat takes precedence:
 	// "{[a]: 1, [ a ]: 2}" is a repeat first and an unusable key second.
 	keyErr error
 
 	// sequence
 	seq []any
-	// mergeSource records that the sequence is the value of a "<<", so every
-	// element must be a mapping. deliver checks each one as it arrives, while
-	// its node is at hand for the error to point at.
+	// mergeSource records that the sequence is the value of a "<<", so every element must be a mapping.
+	// deliver checks each one as it is built, while its node is still available for the error.
 	mergeSource bool
 	// holdsSources records that the sequence is the value of a "<<", directly or under an anchor or a tag, so that
 	// its mappings stay unmerged. See heldMapping.
@@ -171,14 +171,16 @@ type buildFrame struct {
 	mergedAt int
 	node     ast.Node
 	received any
-	// mergeKey records that the property stands as a key on a "<<" and names no entry. See markMerge.
+	// mergeKey records that the property is on a "<<" key, and names no entry.
+	// See markMerge.
 	mergeKey bool
 	got      bool
-	// place records, for an anchor, the node under it, from that node's Enter. See valueBuilder.placed.
+	// place records, for an anchor, the type and the token of the node under it, from that node's Enter.
+	// See valueBuilder.placed.
 	place nodePlace
 }
 
-// nodePlace records the type and a copy of the token of a node, once the walk has recycled the node.
+// nodePlace records the type of a node and a copy of its token, which stay valid after the walk recycles the node.
 type nodePlace struct {
 	typ ast.NodeType
 	tk  *token.Token
@@ -195,7 +197,8 @@ func placeOf(node ast.Node) nodePlace {
 	return nodePlace{typ: node.Type(), tk: tk}
 }
 
-// Enter is called before anything a node holds.
+// Enter opens a frame for a collection or a property, and delivers the value of a scalar or an alias.
+// The walk calls it before it passes the node's content.
 func (b *valueBuilder) Enter(node ast.Node, at parser.Cursor) error {
 	if at.IsRoot() {
 		if _, isDirective := node.(*ast.DirectiveNode); isDirective {
@@ -213,13 +216,13 @@ func (b *valueBuilder) Enter(node ast.Node, at parser.Cursor) error {
 	}
 
 	if key, isKey := node.(ast.MapKeyNode); isKey && b.standsForAKey(at) && key.IsMergeKey() {
-		// "<<" names no key of its own. holdSource keeps its value for the
-		// mapping when the value below it arrives.
+		// "<<" names no entry.
+		// holdSource keeps its value for the mapping, once that value is built.
 		//
-		// Asked of a key alone. A TagNode is a MapKeyNode wherever it stands,
-		// and reports "!!merge" a merge key by its URI, so "a: !!merge" took
-		// the value for a "<<": the frame was never pushed, and the Leave that
-		// closed it emptied the stack.
+		// Check that the node is a key.
+		// A TagNode is always a MapKeyNode, and its IsMergeKey returns true for any "!!merge" tag.
+		// Without the check, the value of "a: !!merge" would be read as a "<<",
+		// with no frame pushed, and its Leave would empty the stack.
 		b.markMerge()
 
 		return parser.ErrSkipNode
@@ -234,9 +237,8 @@ func (b *valueBuilder) Enter(node ast.Node, at parser.Cursor) error {
 		}
 		b.stack = append(b.stack, buildFrame{kind: frameMapping, asKey: at.IsKey(), m: map[string]any{}})
 	case *ast.SequenceNode:
-		// An empty sequence decodes to an empty slice, not a nil one. The
-		// tree-walking decoder does the same, and a caller comparing against
-		// "[]any{}" expects it.
+		// An empty sequence decodes to an empty slice and not a nil one,
+		// as in the tree decoder, so that it compares equal to "[]any{}".
 		b.stack = append(b.stack,
 			buildFrame{
 				kind: frameSequence, asKey: at.IsKey(), seq: []any{},
@@ -265,12 +267,13 @@ func (b *valueBuilder) Enter(node ast.Node, at parser.Cursor) error {
 	return b.err
 }
 
-// Leave is called once everything a node holds has been.
+// Leave closes the frame of a collection or a property, and delivers its value.
+// The walk calls it after it passes the node's content.
 func (b *valueBuilder) Leave(node ast.Node, _ parser.Closing) error {
 	if b.err != nil {
 		// After a visitor fails, the walk passes no more nodes, but still leaves the nodes it had open.
-		// The frames below stay as they were, because nothing reads them again. After a repeat, unwind has
-		// already handed their values over.
+		// Leave the frames below as they are, because nothing reads them again.
+		// After a repeat, unwind has already delivered their values.
 		return b.err
 	}
 
@@ -281,30 +284,29 @@ func (b *valueBuilder) Leave(node ast.Node, _ parser.Closing) error {
 	}
 
 	frame := b.stack[len(b.stack)-1]
-	// The slot is cleared, so that the value built there does not live as long as the stack.
+	// Clear the slot, so that its value does not live as long as the stack.
 	b.stack[len(b.stack)-1] = buildFrame{}
 	b.stack = b.stack[:len(b.stack)-1]
 
 	switch frame.kind {
 	case frameMapping:
-		// The parser attaches the repeated keys to the mapping as it closes, so
-		// Leave reads them here and not as the mapping opens.
-		// Under UseStringKeys, keys that spell alike name one entry, as on the tree.
-		// A repeat stops the document after its mapping: the mapping stands as decoded, with the last value
-		// of the repeated key, and so does everything decoded before it. unwind hands them all over.
+		// The parser records the repeated keys on the mapping when it closes, so check them here.
+		// Under UseStringKeys, two keys of one name are one entry, as on the tree.
+		// A repeat stops the document after its mapping.
+		// unwind keeps the mapping, with the last value of the repeated key, and everything decoded before it.
 		if err := astutils.RefuseRepeats(node, b.stringKeys); err != nil {
 			b.stack = append(b.stack, frame)
 
 			return b.fail(err)
 		}
-		// A source with no "<<" of its own is delivered as any mapping is.
+		// A source with no "<<" of its own is delivered like any mapping.
 		held := frame.source.value != nil && !frame.asKey && b.standsAsSource(true)
 		if !held && frame.source.value != nil {
 			frame = b.applySources(frame)
 		}
 		if frame.keyErr != nil {
 			if errors.Is(frame.keyErr, yamlerrors.ErrDuplicateKey) {
-				b.stack = append(b.stack, frame) // stands as decoded, like a repeat the parse records
+				b.stack = append(b.stack, frame) // keep the decoded mapping, as for a repeat the parse records
 			}
 
 			return b.fail(frame.keyErr)
@@ -323,8 +325,8 @@ func (b *valueBuilder) Leave(node ast.Node, _ parser.Closing) error {
 		b.deliver(frame.seq, node, frame.asKey)
 	case frameProperty:
 		if frame.mergeKey {
-			// The property stood on a "<<", which names no entry. Nothing goes to the mapping, and its anchor
-			// names no value.
+			// The property is on a "<<", which names no entry.
+			// Deliver nothing to the mapping, and record no value for an anchor.
 			if _, anchored := frame.node.(*ast.AnchorNode); anchored && len(b.open) > 0 {
 				b.open = b.open[:len(b.open)-1]
 			}
@@ -343,10 +345,10 @@ func (b *valueBuilder) Leave(node ast.Node, _ parser.Closing) error {
 	return b.err
 }
 
-// standsForAKey reports whether the node at is a mapping key, or a node inside
-// the "?", anchor or tag written on one. The walk marks only the outermost node
-// of a key: "? &k <<" enters the anchor under the "?" with IsKey false, and the
-// "?" pushed a property frame marked asKey.
+// standsForAKey reports whether the node at the cursor is a mapping key,
+// or is inside the "?", the anchor or the tag of one.
+// The walk sets IsKey only on the outermost node of a key.
+// For "? &k <<", it enters the anchor with IsKey false, and the "?" has pushed a property frame with asKey set.
 func (b *valueBuilder) standsForAKey(at parser.Cursor) bool {
 	if at.IsKey() {
 		return true
@@ -357,7 +359,7 @@ func (b *valueBuilder) standsForAKey(at parser.Cursor) bool {
 	return n > 0 && b.stack[n-1].kind == frameProperty && b.stack[n-1].asKey
 }
 
-// placeAnchors records node on the anchors standing around it, innermost first, that have recorded no node yet.
+// placeAnchors records node on the anchors around it, innermost first, that have recorded no node yet.
 func (b *valueBuilder) placeAnchors(node ast.Node) {
 	for i := len(b.stack) - 1; i >= 0 && b.stack[i].kind == frameProperty; i-- {
 		frame := &b.stack[i]
@@ -369,9 +371,10 @@ func (b *valueBuilder) placeAnchors(node ast.Node) {
 
 // markMerge records that a "<<" opens the next entry of the mapping being built.
 //
-// The "<<" may stand under an anchor written as the key, "&a <<: *b". The walk passes the anchor before the node
-// it names, so the anchor's frame is on top when the "<<" arrives. The mapping sits in the frame below the key's
-// properties. markMerge marks those properties so that they deliver no key as they close.
+// A "<<" may have an anchor, as in "&a <<: *b".
+// The walk passes the anchor first, so the anchor's frame is on top of the stack at the "<<",
+// and the mapping is in the frame below the key's properties.
+// markMerge marks those properties, so that they deliver no key when they close.
 func (b *valueBuilder) markMerge() {
 	i := len(b.stack) - 1
 	for i >= 0 && b.stack[i].kind == frameProperty && b.stack[i].asKey {
@@ -386,16 +389,14 @@ func (b *valueBuilder) markMerge() {
 	}
 }
 
-// closeProperty applies a property to the value built by its node, and returns
-// the result.
+// closeProperty applies a property to the value of its node, and returns the result.
 func (b *valueBuilder) closeProperty(frame buildFrame) (any, error) {
 	value := frame.received
 	if !frame.got {
-		// The walk passes nothing under a tag on a scalar, because
-		// parseScalarValue builds the value without going through parseToken.
-		// closeProperty reads it from the node here, as jsonTokener.closeTag does.
-		// An anchor between a tag and its scalar has the same shape. A property
-		// standing on nothing reads as the empty node.
+		// The walk passes no node for a tagged scalar, because parseScalarValue builds it without calling parseToken.
+		// Read the scalar from the property's node, as jsonTokener.closeTag does.
+		// This also covers an anchor between a tag and its scalar.
+		// A property with no node gives the empty node.
 		v, err := b.propertyValue(frame.node)
 		if err != nil {
 			return nil, err
@@ -410,7 +411,7 @@ func (b *valueBuilder) closeProperty(frame buildFrame) (any, error) {
 			b.open = b.open[:n-1]
 		}
 		if frame.place.typ == ast.UnknownNodeType && n.Value != nil {
-			// The walk passed nothing under the anchor, and the anchor's node is still whole here.
+			// The walk passed no node under the anchor, so read it from the anchor, which is still whole here.
 			frame.place = placeOf(underProperties(n.Value))
 		}
 		if name := astutils.AnchorName(n.Name); name != "" {
@@ -432,30 +433,28 @@ func (b *valueBuilder) closeProperty(frame buildFrame) (any, error) {
 			return nil, err
 		}
 		if !frame.got && n.Value != nil {
-			// The walk passed nothing under the tag, so the anchors around it have recorded no node.
+			// The walk passed no node under the tag, so the anchors around it have recorded none.
 			b.placeAnchors(underProperties(n.Value))
 		}
 		if anchor, anchored := n.Value.(*ast.AnchorNode); anchored {
-			// The anchor closed before the tag was applied, and recorded its
-			// value untagged. 6.9 gives the node both properties, so the name
-			// stands for the tagged value: "a: !!int &a1 \"5\"" reads 5 at a,
-			// and an alias to a1 reads 5, not "5".
+			// The anchor closed before the tag was applied, and recorded the untagged value.
+			// Section 6.9 gives the node both properties, so record the tagged value:
+			// for "a: !!int &a1 \"5\"", a reads 5, and an alias to a1 reads 5 and not "5".
 			//
-			// For a flow key written alone, "{!!null &a1 null, k: *a1}", the walk
-			// passes the tag without the node under it. The anchor never opened,
-			// and only this branch records its name.
+			// For a flow key with no value, "{!!null &a1 null, k: *a1}",
+			// the walk passes the tag without the node under it,
+			// so the anchor never opened, and only this call records it.
 			b.nameTagged(astutils.AnchorName(anchor.Name), tagged, frame.got)
 		}
 
 		return tagged, nil
 	default:
-		// A "?" key stands around the node that names the entry.
+		// A "?" does not change the value of its node.
 		return value, nil
 	}
 }
 
-// propertyValue reads the node under a property, for the scalars that the parse
-// builds without passing them to the walk.
+// propertyValue returns the value of the node under a property, for a scalar that the parse does not pass to the walk.
 func (b *valueBuilder) propertyValue(n ast.Node) (any, error) {
 	var inner ast.Node
 	switch t := n.(type) {
@@ -476,8 +475,9 @@ func (b *valueBuilder) propertyValue(n ast.Node) (any, error) {
 	return b.scalarValue(inner)
 }
 
-// nameTagged records tagged as the value named by an anchor written under its tag. opened is false where the walk
-// passed the tag without the anchor under it: the name then stands for a scalar, whose merges cost nothing.
+// nameTagged records tagged as the value of an anchor written under its tag.
+// opened is false when the walk passed the tag without the anchor under it:
+// the anchored node is then a scalar, whose merges cost nothing.
 func (b *valueBuilder) nameTagged(name string, tagged any, opened bool) {
 	if name == "" {
 		return
@@ -491,7 +491,8 @@ func (b *valueBuilder) nameTagged(name string, tagged any, opened bool) {
 	}
 }
 
-// recordCost records the cost of the node anchored as name. It makes no map for a document that costs nothing.
+// recordCost records the cost of the node anchored as name.
+// It allocates no map while every cost is zero.
 func (b *valueBuilder) recordCost(name string, cost astutils.MergeCost) {
 	if cost == (astutils.MergeCost{}) {
 		delete(b.costs, name)
@@ -504,7 +505,8 @@ func (b *valueBuilder) recordCost(name string, cost astutils.MergeCost) {
 	b.costs[name] = cost
 }
 
-// countAliasMerges counts the merges under the node named by n, which a typed destination reads again for n.
+// countAliasMerges counts the merges under the anchored node of n,
+// which a typed destination reads again for each alias.
 func (b *valueBuilder) countAliasMerges(n *ast.AliasNode) {
 	b.text.follow(n.GetToken())
 	name := astutils.AnchorName(n.Value)
@@ -524,7 +526,7 @@ func (b *valueBuilder) countAliasMerges(n *ast.AliasNode) {
 	b.countMerged(cost.Held)
 }
 
-// countMerged adds read to the entries read by the "<<" keys, and records an error past the budget.
+// countMerged adds read to the count of entries read by "<<" keys, and records an error past the budget.
 //
 // The error names the last alias. A document without an alias never goes past the budget,
 // because its "<<" keys read entries written in place.
@@ -536,9 +538,8 @@ func (b *valueBuilder) countMerged(read int) {
 	}
 }
 
-// aliasValue returns the value named by an alias: the value recorded by the
-// document's anchor as it closed, or else the value of an anchor declared by
-// parser.WithAnchors.
+// aliasValue returns the value of an alias:
+// the recorded value of the document's anchor, or else that of an anchor declared by parser.WithAnchors.
 func (b *valueBuilder) aliasValue(n *ast.AliasNode) any {
 	name := astutils.AnchorName(n.Value)
 	if v, named := b.named[name]; named {
@@ -548,19 +549,17 @@ func (b *valueBuilder) aliasValue(n *ast.AliasNode) any {
 			return v
 		}
 
-		// Two aliases of one anchor give two values, so writing through one
-		// leaves the other alone. The walk has already passed the anchored
-		// nodes and cannot read them again, so aliasValue copies the built
-		// value instead of rebuilding it. See codec.ShareAliases.
+		// Two aliases of one anchor must give two values, so that writing through one does not change the other.
+		// The walk has passed the anchored nodes and cannot read them again, so copy the built value.
+		// See codec.ShareAliases.
 		return b.copyValue(v, n)
 	}
 
 	if slices.Contains(b.open, name) {
-		// The anchor is being read right now, so the alias stands inside its
-		// own anchor.
-		// The walk builds a Go value and has nowhere to put a cycle.
-		// AliasNode.Target cannot detect this during a walk:
-		// the parser fills it at the document's end, after the walk has passed the alias.
+		// The anchor is still open, so the alias is inside its own anchor.
+		// A decoded Go value cannot hold that cycle.
+		// Do not use AliasNode.Target to detect it during a walk:
+		// the parser sets it at the document's end, after the walk has passed the alias.
 		_ = b.fail(yamlerrors.NewRecursiveAlias(name, n.GetToken()))
 
 		return nil
@@ -586,19 +585,17 @@ func (b *valueBuilder) aliasValue(n *ast.AliasNode) any {
 	return nil
 }
 
-// declaredValue returns the value named by a declared anchor, built once from
-// the tree passed by the caller.
+// declaredValue returns the value of a declared anchor, built once from the caller's tree.
 //
 // The tree comes from another parse and is whole, so the tree decoder reads it.
-// Because the value is built once, every alias of the anchor gets the same value
-// under ShareAliases, as it does for an anchor of the document.
+// Under ShareAliases, every alias of the anchor then gets the same value, as for an anchor of the document.
 func (b *valueBuilder) declaredValue(name string, node ast.Node, alias *ast.AliasNode) (any, error) {
 	if v, built := b.declaredValues[name]; built {
 		return v, nil
 	}
 	if node == nil {
-		// The parser takes a nil entry as a declaration, and ToJSON rejects it
-		// the same way.
+		// The parser accepts an anchor declared with a nil node.
+		// Reject it here, as ToJSON does.
 		return nil, yamlerrors.NewUnknownAnchor(name, alias.GetToken())
 	}
 
@@ -606,7 +603,7 @@ func (b *valueBuilder) declaredValue(name string, node ast.Node, alias *ast.Alia
 	dec.shareAliases = b.share
 	dec.useStringKeys = b.stringKeys
 	dec.useOrderedMap = b.ordered
-	// The aliases inside the declared tree count against the budget of this stream.
+	// Count the aliases inside the declared tree against the budget of this stream.
 	dec.built, dec.budget, dec.text = b.built, b.budget, b.text
 	v, err := dec.nodeToValue(node)
 	b.built = dec.built
@@ -624,9 +621,9 @@ func (b *valueBuilder) declaredValue(name string, node ast.Node, alias *ast.Alia
 	return v, nil
 }
 
-// copyValue returns a copy of v that shares nothing with it. It builds a map
-// and a slice again, and copies their elements in turn. A caller cannot write
-// through any other value, so copyValue returns it as is.
+// copyValue returns a copy of v that shares no map or slice with it.
+// It copies a map or a slice, and its elements in turn.
+// It returns any other value as it is, because a caller cannot write through it.
 func (b *valueBuilder) copyValue(v any, at ast.Node) any {
 	if b.err != nil {
 		return nil
@@ -682,15 +679,16 @@ func (b *valueBuilder) copyValue(v any, at ast.Node) any {
 	case *big.Float:
 		return new(big.Float).Set(t)
 	default:
-		// A string, a number, a bool, a time.Time, nil: a caller holding two of
-		// these cannot write through one and see the other.
+		// v is a string, a number, a bool, a time.Time or nil.
+		// Writing to one copy of these does not change the other.
 		return v
 	}
 }
 
 const bitsPerByte = 8
 
-// copyItems returns a copy of m, its values copied by copyValue. A key is a scalar, and copyItems keeps it.
+// copyItems returns a copy of m.
+// It copies the values with copyValue, and keeps the keys, which are scalars.
 func (b *valueBuilder) copyItems(m MapSlice, at ast.Node) MapSlice {
 	if m.items == nil {
 		return m
@@ -703,7 +701,7 @@ func (b *valueBuilder) copyItems(m MapSlice, at ast.Node) MapSlice {
 	return out
 }
 
-// deliver puts v into the frame enclosing node, or into docs at the top level.
+// deliver adds v to the frame around node, or to docs at the top level.
 func (b *valueBuilder) deliver(v any, node ast.Node, key bool) {
 	n := len(b.stack)
 	if n == 0 {
@@ -720,10 +718,9 @@ func (b *valueBuilder) deliver(v any, node ast.Node, key bool) {
 		b.deliverToMapping(top, v, node, key)
 	case frameSequence:
 		if top.mergeSource && !isMappingValue(v) {
-			// "<<" takes a mapping or a sequence of them, and nothing else:
-			// not a null, and not a sequence inside the sequence. mergingValue
-			// sets the flag only on a sequence held by the merging mapping, so
-			// that mapping stands just below it.
+			// A "<<" takes a mapping or a sequence of them, and not a null or a sequence inside the sequence.
+			// mergeSource is set only on a sequence written as the value of the "<<",
+			// so the merging mapping is just below it on the stack.
 			b.stack[n-2].refuseMerge(b.notAMapping(node))
 
 			return
@@ -735,13 +732,12 @@ func (b *valueBuilder) deliver(v any, node ast.Node, key bool) {
 	}
 }
 
-// deliverToMapping puts v in the mapping built by top: as the key of the next
-// entry when key is set, and as the value of the current entry otherwise.
+// deliverToMapping adds v to the mapping of top:
+// as the key of the next entry when key is set, and as the value of the current entry otherwise.
 func (b *valueBuilder) deliverToMapping(top *buildFrame, v any, node ast.Node, key bool) {
 	if key {
-		// The name comes from the node and not from the value, so that the type
-		// sets its spelling: astutils.MapKeyString writes an integer in decimal and
-		// a float with a decimal point.
+		// Name the key from its node, and not from the value:
+		// astutils.MapKeyString writes an integer in decimal and a float with a decimal point.
 		name, err := astutils.MapKeyString(node, v)
 		if err != nil {
 			if top.keyErr == nil {
@@ -754,7 +750,7 @@ func (b *valueBuilder) deliverToMapping(top *buildFrame, v any, node ast.Node, k
 		name = b.strs.Clone(name)
 		top.keyTk = node.GetToken()
 		if b.stringKeys {
-			// UseStringKeys keys the entry by its name, as mapKeyNodeToValue does on the tree.
+			// Under UseStringKeys, the key is the name itself, as in mapKeyNodeToValue on the tree.
 			top.keyed(name, name)
 
 			return
@@ -780,7 +776,7 @@ func (b *valueBuilder) deliverToMapping(top *buildFrame, v any, node ast.Node, k
 
 // sameFloat returns an error when the key of the entry being written decodes to the float64 of an earlier key of
 // the mapping, under another name. The second value would otherwise replace the first with no error. A
-// map[float64]T destination refuses the pair in validateDuplicateKey.
+// map[float64]T destination rejects the pair in validateDuplicateKey.
 func (b *valueBuilder) sameFloat(top *buildFrame) error {
 	if top.keyIsString || b.allowRepeats || b.stringKeys {
 		return nil
@@ -793,20 +789,18 @@ func (b *valueBuilder) sameFloat(top *buildFrame) error {
 	return yamlerrors.NewDuplicateKey(codecutils.FloatCollision(held, top.key), top.keyTk)
 }
 
-// keyed records the key of the entry being written, and whether it is a
-// string.
+// keyed records the key of the next entry, and whether it is a string.
 //
-// keyed keeps the name for a string key, so that the map holds the arena's copy.
-// For every other type, keyValue holds the resolved value of the key, and the
-// widened mapping holds that value.
+// For a string key, it keeps the name, so that the map holds the arena's copy.
+// For any other type, it also keeps the resolved value in keyValue, which the widened mapping uses as its key.
 func (f *buildFrame) keyed(name string, value any) {
 	f.key, f.hasKey = name, true
 	_, f.keyIsString = value.(string)
 	f.keyValue = value
 }
 
-// put writes value under the key held by the frame. It widens the mapping
-// when the key is not a string.
+// put writes value under the frame's current key.
+// It widens the mapping when the key is not a string.
 func (f *buildFrame) put(value any) {
 	f.entries++
 	if f.ordered {
@@ -828,8 +822,8 @@ func (f *buildFrame) put(value any) {
 	f.anyKeyed[key] = value
 }
 
-// mapKey returns the key for a widened mapping: the arena's copy of the name for
-// a string, and the resolved value of the key for anything else.
+// mapKey returns the key for a widened mapping:
+// the arena's copy of the name for a string, and the resolved value for any other key.
 func (f *buildFrame) mapKey() any {
 	if f.keyIsString {
 		return f.key
@@ -841,9 +835,8 @@ func (f *buildFrame) mapKey() any {
 // widen moves a mapping from map[string]any to map[any]any, on the first key
 // that is not a string.
 //
-// The keys already written are strings, and widen copies them as they stand.
-// A document whose keys are all strings never calls widen, and keeps the
-// map[string]any that callers have always received.
+// The keys already written are strings, and widen copies them unchanged.
+// A document whose keys are all strings never calls widen, and keeps the map[string]any that callers expect.
 func (f *buildFrame) widen() {
 	f.anyKeyed = make(map[any]any, len(f.m)+1)
 	for key, value := range f.m {
@@ -852,7 +845,7 @@ func (f *buildFrame) widen() {
 	f.m = nil
 }
 
-// value returns the mapping built by the frame, with whichever key type it settled on.
+// value returns the mapping built by the frame: a MapSlice, a map[string]any, or a map[any]any once widened.
 func (f *buildFrame) value() any {
 	if f.ordered {
 		return f.orderedValue()
@@ -864,15 +857,16 @@ func (f *buildFrame) value() any {
 	return f.m
 }
 
-// orderedValue returns the MapSlice built by an ordered frame: its own entries in document order, then each entry
-// brought in by a "<<" under a key the mapping does not write itself. EachEntryOwnFirst gives the tree that order.
+// orderedValue returns the MapSlice of an ordered frame:
+// its own entries in document order, then each "<<" entry whose key the mapping does not write itself.
+// The tree decoder gets the same order from EachEntryOwnFirst.
 func (f *buildFrame) orderedValue() MapSlice {
 	items := f.own.items
 	if items == nil && f.entries > 0 {
 		items = make([]MapItem, 0, len(f.brought.items))
 	}
 	for _, item := range f.brought.items {
-		// Each key is in brought once, so only the mapping's own keys can repeat it.
+		// brought holds each key once, so check it only against the mapping's own keys.
 		if !f.own.holds(item.Key) {
 			items = append(items, item)
 		}
@@ -881,15 +875,15 @@ func (f *buildFrame) orderedValue() MapSlice {
 	return MapSlice{items: items}
 }
 
-// bringOrdered records an entry brought in by a "<<" into an ordered frame, unless an earlier source brought its key.
+// bringOrdered records a "<<" entry in an ordered frame, unless an earlier source brought in the same key.
 func (f *buildFrame) bringOrdered(item MapItem) {
 	if !f.brought.holds(item.Key) {
 		f.brought.items = append(f.brought.items, item)
 	}
 }
 
-// holds reports whether the mapping already writes key. bringItem calls it before
-// bringing a key in.
+// holds reports whether the mapping already has an entry for key.
+// bringItem calls it before it adds a merged key.
 func (f *buildFrame) holds(key any) bool {
 	if f.anyKeyed != nil {
 		if _, held := f.anyKeyed[key]; held {
@@ -908,7 +902,8 @@ func (f *buildFrame) holds(key any) bool {
 	return held
 }
 
-// bring writes value, brought in by a "<<", under key, where the mapping holds none.
+// bring writes value, from a "<<", under key.
+// The caller has checked that the mapping has no entry for key.
 func (f *buildFrame) bring(key any, value any) {
 	if name, isString := key.(string); isString && f.anyKeyed == nil {
 		f.m[name] = value
@@ -921,15 +916,15 @@ func (f *buildFrame) bring(key any, value any) {
 	f.anyKeyed[key] = value
 }
 
-// heldSource holds the value of a "<<", or an element of the sequence it names. at holds a copy of the token of its
-// node, for the error of a float key, and is nil for a mapping with none.
+// heldSource holds the value of a "<<", or an element of its sequence.
+// at holds a copy of its node's token, for the error of a float key, and is nil for a mapping with no float key.
 type heldSource struct {
 	value any
 	at    *token.Token
 }
 
-// heldMapping holds a mapping written in place as the source of a "<<", when it merges sources in turn. It keeps them
-// beside its own entries.
+// heldMapping holds a mapping written in place as the source of a "<<", when it has a "<<" of its own.
+// It keeps its sources beside its own entries.
 //
 // The mapping it merges into reads both. Merging the sources here would copy them again at each closing brace.
 // An alias of the mapping needs it whole: see settle.
@@ -939,10 +934,11 @@ type heldMapping struct {
 	built any
 }
 
-// holdSource keeps v, the value named by a "<<", for applySources to merge once the mapping closes.
+// holdSource keeps v, the value of a "<<".
+// applySources merges it once the mapping closes.
 //
-// A "<<" takes a mapping or a sequence of them, and nothing else. A null is no mapping: holdSource rejects "<<:"
-// with no value, as the tree does.
+// It records an error for any value but a mapping or a sequence of them.
+// That includes a null, such as "<<:" with no value, which the tree decoder rejects too.
 func (b *valueBuilder) holdSource(top *buildFrame, v any, node ast.Node) {
 	valid := isMappingValue(v)
 	switch t := v.(type) {
@@ -950,8 +946,8 @@ func (b *valueBuilder) holdSource(top *buildFrame, v any, node ast.Node) {
 		// An "!!omap" is a sequence of one-entry mappings.
 		valid = true
 	case []any:
-		// The walk reaches a sequence through an anchor or an alias here, where the element's own node is not at
-		// hand. deliver checked a sequence written in place element by element as it was built.
+		// The sequence comes from an anchor or an alias, and the nodes of its elements are no longer available.
+		// For a sequence written in place, deliver has already checked each element.
 		valid = !slices.ContainsFunc(t, func(one any) bool { return !isMappingValue(one) })
 	}
 	if !valid {
@@ -997,7 +993,7 @@ func (b *valueBuilder) applySources(f buildFrame) buildFrame {
 	first, others := [1]heldSource{top.source}, top.sources
 	top.source, top.sources = heldSource{}, nil
 
-	// read returns no error: bringFloat keeps its own on the mapping.
+	// read returns no error: bringFloat records its errors on the mapping.
 	read := func(src heldSource) ([]heldSource, error) {
 		value := src.value
 		var nested []heldSource
@@ -1027,7 +1023,8 @@ func (b *valueBuilder) applySources(f buildFrame) buildFrame {
 	return f
 }
 
-// bringAll brings the entries of source, a mapping already built, into top. names holds the names of its float keys.
+// bringAll adds the entries of source, a built mapping, to top.
+// names holds the names of its float keys.
 func (b *valueBuilder) bringAll(top *buildFrame, source any, names codecutils.FloatNames, at *token.Token) {
 	switch t := source.(type) {
 	case MapSlice:
@@ -1037,8 +1034,8 @@ func (b *valueBuilder) bringAll(top *buildFrame, source any, names codecutils.Fl
 			b.bringItem(top, item)
 		}
 	case MapSliceSeq:
-		// The merge reads each entry of an "!!omap" in turn. Its keys are unique,
-		// so the order of the entries decides nothing between them.
+		// An "!!omap" merges entry by entry.
+		// Its keys are unique, so the order of the entries does not matter.
 		for _, item := range t.items {
 			b.bringFloat(top, item.Key, names, at)
 			b.bringItem(top, item)
@@ -1059,13 +1056,14 @@ func (b *valueBuilder) bringAll(top *buildFrame, source any, names codecutils.Fl
 	}
 }
 
-// settle returns v with every heldMapping in it merged, for an alias to read. It merges each one once.
+// settle returns v with the sources of every heldMapping in it merged, for an alias.
+// It merges each one only once.
 func (b *valueBuilder) settle(v any) any {
 	switch t := v.(type) {
 	case *heldMapping:
 		if t.built == nil {
 			frame := t.frame
-			// The copy leaves the frame's own entries as they are: the mapping it merges into still reads them.
+			// Clone the entries, because the mapping this one merges into still reads them unmerged.
 			frame.m, frame.anyKeyed = maps.Clone(frame.m), maps.Clone(frame.anyKeyed)
 			frame.own.items = slices.Clip(frame.own.items)
 			frame = b.applySources(frame)
@@ -1110,11 +1108,12 @@ func (b *valueBuilder) standsAsSource(elements bool) bool {
 	return false
 }
 
-// bringFloat records the name of a float key that a "<<" brings in, and keeps an error for the mapping when another
-// key of the mapping, its own or brought in before, decodes to the same float64 under another name.
+// bringFloat records the name of a float key from a "<<".
+// It records an error on the mapping
+// when another of its keys, own or merged, decodes to the same float64 under another name.
 //
-// names holds the names recorded for the source mapping. A key with no recorded name has the name its float64
-// gives, because its digits fit the float64.
+// names holds the names recorded for the source mapping.
+// For a key with no recorded name, the float64 holds all the digits, and gives the name.
 func (b *valueBuilder) bringFloat(top *buildFrame, key any, names codecutils.FloatNames, at *token.Token) {
 	f, isFloat := key.(float64)
 	if !isFloat || b.allowRepeats || b.stringKeys {
@@ -1126,8 +1125,9 @@ func (b *valueBuilder) bringFloat(top *buildFrame, key any, names codecutils.Flo
 	}
 }
 
-// keepFloatNames records names for the mapping built, when one of its float keys has more digits than its float64
-// keeps. Every other mapping costs nothing.
+// keepFloatNames records names for the mapping built,
+// when one of its float keys has more digits than its float64 keeps.
+// It records nothing for any other mapping.
 func (b *valueBuilder) keepFloatNames(built any, names codecutils.FloatNames) {
 	if !names.HoldsMoreDigits() {
 		return
@@ -1191,7 +1191,7 @@ func mappingAddress(built any) (unsafe.Pointer, bool) {
 	}
 }
 
-// bringItem brings item in through a "<<" unless the mapping already writes its key.
+// bringItem adds item, an entry from a "<<", unless the mapping already has its key.
 func (b *valueBuilder) bringItem(top *buildFrame, item MapItem) {
 	if top.ordered {
 		top.bringOrdered(item)
@@ -1203,8 +1203,9 @@ func (b *valueBuilder) bringItem(top *buildFrame, item MapItem) {
 	}
 }
 
-// notAMapping returns the error for node, written where a "<<" takes a mapping. It names the node under the tags
-// and anchors, and for an alias the node its anchor names, as getMapNode does on the tree.
+// notAMapping returns the error for node, which a "<<" cannot merge.
+// The error gives the type and the position of the node under the tags, the anchors and the alias,
+// as getMapNode does on the tree.
 func (b *valueBuilder) notAMapping(node ast.Node) error {
 	under := underProperties(node)
 	if alias, isAlias := under.(*ast.AliasNode); isAlias {
@@ -1216,8 +1217,8 @@ func (b *valueBuilder) notAMapping(node ast.Node) error {
 	return yamlerrors.NewUnexpectedNodeType(under.Type(), ast.MappingType, under.GetToken())
 }
 
-// underProperties returns the node under the tags and anchors written on node, as getMapNode reads it on the tree.
-// It stops at an alias: on the walk, AliasNode.Target may name a node already handed out again.
+// underProperties returns the node under the tags and anchors of node, as getMapNode does on the tree.
+// It stops at an alias: on the walk, AliasNode.Target may point to a node the parser has reused.
 func underProperties(node ast.Node) ast.Node {
 	for {
 		switch n := node.(type) {
@@ -1247,9 +1248,9 @@ func isMappingValue(v any) bool {
 	return codecutils.IsMapValue(v)
 }
 
-// refuseMerge keeps err on the mapping holding a "<<". Leave returns it at the
-// close, after the repeats recorded by the parse. "{<<: {x: 1}, <<: }" repeats
-// a key before it merges a null, and the tree returns the repeat.
+// refuseMerge records err on a mapping with a "<<".
+// Leave returns it when the mapping closes, after checking the repeats the parse recorded:
+// "{<<: {x: 1}, <<: }" repeats a key before it merges a null, and the tree decoder returns the repeat.
 func (f *buildFrame) refuseMerge(err error) {
 	if f.keyErr == nil {
 		f.keyErr = err
@@ -1268,7 +1269,8 @@ func (b *valueBuilder) fail(err error) error {
 	if b.err == nil {
 		b.err = err
 		if errors.Is(err, yamlerrors.ErrDuplicateKey) {
-			// A repeat stops the document, and what decoded before it stands.
+			// A repeat stops the document.
+			// Keep the values decoded before it.
 			b.unwind()
 		}
 	}
@@ -1276,14 +1278,13 @@ func (b *valueBuilder) fail(err error) error {
 	return b.err
 }
 
-// unwind hands the value of each open frame to the frame below it, innermost first, once a repeated key has
-// stopped the document.
+// unwind delivers the value of each open frame to the frame below it, innermost first,
+// when a repeated key stops the document.
 //
-// What decoded before the stop stands, as it does for a destination decoded in place:
-// "x: 1" then "in: {a: 1, a: 2}" into an any gives {x: 1, in: {a: 2}} and the repeat's error.
-// The walk passes no more nodes after a failure, so a value goes up only where a frame waits for one:
-// a mapping holding a key, a sequence, or an anchor or a tag. A collection written as a key is dropped,
-// and so is a value for a "<<", which unwind does not merge.
+// The decode then keeps the values decoded before the repeat, as for a destination decoded in place:
+// "x: 1" then "in: {a: 1, a: 2}" into an any gives {x: 1, in: {a: 2}} and the error of the repeat.
+// A frame delivers its value only to a mapping holding a key, a sequence, an anchor or a tag.
+// unwind drops a collection used as a key, and the value of a "<<", which it does not merge.
 func (b *valueBuilder) unwind() {
 	for len(b.stack) > 0 {
 		frame := b.stack[len(b.stack)-1]
@@ -1293,7 +1294,7 @@ func (b *valueBuilder) unwind() {
 		switch frame.kind {
 		case frameMapping:
 			if frame.merging {
-				// The "<<" counts as an entry written, as on the tree, though unwind merges nothing.
+				// Count the "<<" as an entry, as the tree decoder does, although unwind merges nothing.
 				frame.entries++
 			}
 			if frame.source.value != nil {
@@ -1322,7 +1323,7 @@ func (b *valueBuilder) unwind() {
 		top := &b.stack[len(b.stack)-1]
 		switch top.kind {
 		case frameMapping:
-			// A mapping waiting on a "<<" takes nothing: unwind merges nothing.
+			// Drop the value of a "<<", because unwind merges nothing.
 			if top.hasKey && !top.merging {
 				top.put(v)
 				top.key, top.hasKey = "", false
@@ -1359,7 +1360,7 @@ func (b *valueBuilder) scalarValue(n ast.Node) (any, error) {
 	}
 }
 
-// taggedWalkValue applies a tag to the value its node built.
+// taggedWalkValue applies the tag n to value, the value of its node.
 func (b *valueBuilder) taggedWalkValue(n *ast.TagNode, value any) (any, error) {
 	res := n.Resolve()
 
@@ -1389,31 +1390,28 @@ func (b *valueBuilder) taggedWalkValue(n *ast.TagNode, value any) (any, error) {
 		return tagZero(res.Tag)
 	}
 
-	// Here the walk departs from the JSON converter. A number too wide for a
-	// machine word stays a *big.Int or *big.Float, "!!binary" gives bytes and
-	// "!!timestamp" a time.Time. JSON has no spelling for any of them.
+	// Unlike the JSON converter, the walk keeps a *big.Int or *big.Float for a number too wide for a machine word,
+	// and returns a Base64 for "!!binary" and a time.Time for "!!timestamp".
 	switch res.Tag {
 	case token.StringTag:
 		return b.strs.Value(res.Text), nil
 	case token.NullTag:
 		return nil, nil
 	case token.IntegerTag:
-		// Read from the text and the document's schema, as Decoder.taggedValue
-		// reads it. Converting the walked value instead took a quoted scalar
-		// as a string, and the two paths parted on `!!float -0`. The result
-		// keeps the Go type of the untagged number.
+		// Read the text under the document's schema, as Decoder.taggedValue does.
+		// Do not convert the walked value: a quoted scalar is a string there, and the walk and the tree would differ.
+		// The result has the Go type of the untagged number.
 		return taggedInteger(res.Text, res.Schema), nil
 	case token.FloatTag:
 		return codecutils.CastToFloatValue(taggedFloat(res.Text, res.Schema)), nil
 	case token.BooleanTag:
-		// Resolve has found a boolean to read, in whatever case the
-		// document wrote it.
+		// Resolve has checked that the text is a boolean, in any case.
 		b, _ := token.ParseBool(strings.ToLower(res.Text))
 
 		return b, nil
 	case token.BinaryTag:
-		// A Base64, as Decoder.taggedValue reads it. The two paths must
-		// agree, and they parted on "!!float -0" once already.
+		// Return a Base64, as Decoder.taggedValue does.
+		// The two paths must agree.
 		return Base64(res.Text), nil
 	case token.TimestampTag:
 		t, _ := token.ParseTimestamp(res.Text)
@@ -1422,18 +1420,16 @@ func (b *valueBuilder) taggedWalkValue(n *ast.TagNode, value any) (any, error) {
 	case token.OrderedMapTag:
 		return orderedMapOfWalked(value, n, b.allowRepeats)
 	default:
-		// A tag naming a kind (!!seq, !!map, !!set, !!merge) takes the node
-		// as it stands.
+		// The tag names a kind (!!seq, !!map, !!set, !!merge), and does not change the value.
 		return value, nil
 	}
 }
 
-// oneEntryOf returns the single entry of a mapping, and reports whether value
-// is a mapping holding exactly one entry.
+// oneEntryOf returns the single entry of value, and reports whether value is a mapping with exactly one entry.
 //
-// The walk builds a map[string]any while all keys are strings, and a
-// map[any]any once one is not, so oneEntryOf reads both. "!!omap [:]" holds
-// a null key and arrives as a map[any]any.
+// The walk builds a map[string]any while all keys are strings,
+// and a map[any]any once one is not, so oneEntryOf reads both.
+// "!!omap [:]" has a null key, and gives a map[any]any.
 func oneEntryOf(value any) (MapItem, bool) {
 	switch m := value.(type) {
 	case MapSlice:
@@ -1461,17 +1457,15 @@ func oneEntryOf(value any) (MapItem, bool) {
 	return MapItem{}, false
 }
 
-// orderedMapOfWalked folds the value built by an "!!omap" node into a [MapSliceSeq].
+// orderedMapOfWalked converts the value built for an "!!omap" node to a [MapSliceSeq].
 //
-// The walk has already built the sequence and each of its mappings, so
-// orderedMapOfWalked reads the values and not the nodes. It checks the shape that Decoder.orderedMapOf checks, and
-// returns the same error for a value that is not a sequence of one-entry mappings. It rejects a key repeated
-// across entries through the record kept by the parser on the sequence, as
-// Decoder.orderedMapOf does.
+// The walk has already built the sequence and its mappings, so orderedMapOfWalked reads the values and not the nodes.
+// It checks the same shape as Decoder.orderedMapOf,
+// and returns the same error for a value that is not a sequence of one-entry mappings.
+// It also rejects a key repeated across entries, from the parser's record on the sequence.
 //
-// The key keeps its resolved value, as it does on the tree: a mapping widens
-// to map[any]any on the first key that is not a string, so "!!omap [{1: a}]"
-// reads uint64(1) here as well and "!!omap [:]" reads nil.
+// The key keeps its resolved value, as on the tree:
+// "!!omap [{1: a}]" gives the key uint64(1), and "!!omap [:]" gives nil.
 func orderedMapOfWalked(value any, n *ast.TagNode, allowRepeats bool) (any, error) {
 	seq, isSeq := value.([]any)
 	if !isSeq {

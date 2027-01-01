@@ -172,9 +172,8 @@ var numberKinds = []numberKind{
 // neither. Drawing the point and the sign separately crosses that line in both
 // directions.
 //
-// "0x1p-2" is drawn because it is Go's hex float literal and no YAML schema's. It read
-// 0.25 at both versions until 7e20582, through strconv.ParseFloat, which is the defect
-// this axis was written to catch.
+// "0x1p-2" is drawn because it is Go's hex float literal and belongs to no YAML schema.
+// strconv.ParseFloat reads it as 0.25, so a tag resolved through strconv would accept it.
 func floatText() *rapid.Generator[string] {
 	return rapid.Custom(func(t *rapid.T) string {
 		if rapid.Bool().Draw(t, "special") {
@@ -213,15 +212,14 @@ var versions = []string{"1.1", "1.2"}
 // an integer the tagged one has to be the same integer, and where the bare scalar is not
 // an integer at all the tagged one has to be refused rather than guessed at.
 //
-// This is what caught the family. "!!float 0x1p-2" read 0.25 at both versions where plain
-// "0x1p-2" is the string at both -- Go's hex float literal, which belongs to no YAML
-// schema and reached the value through strconv. Every document was internally consistent,
-// so nothing comparing a document against itself could see it.
+// Comparing a document against itself does not check this.
+// "!!float 0x1p-2" could read 0.25 everywhere, where plain "0x1p-2" is a string at both versions:
+// it is Go's hex float literal, and belongs to no YAML schema.
 //
-// The relaxation is parser.WithLaxTags, and the default is strict, which is what this
-// measures. Fred's ruling of 2026-09-09: tag:yaml.org,2002:int names the whole numbers,
-// and an incomplete representation -- a truncation, or the zero a failed parse leaves --
-// is not an acceptable answer for the decoder.
+// parser.WithLaxTags relaxes the rule.
+// The default is strict, and this test measures the default.
+// tag:yaml.org,2002:int names the whole numbers, so the decoder rejects a scalar it can only represent incompletely:
+// it returns neither a truncation nor the zero a failed parse leaves.
 func TestATagIsNotLaxerThanTheBareSpelling(t *testing.T) {
 	rapid.Check(t, func(rt *rapid.T) {
 		kind := rapid.SampledFrom(numberKinds).Draw(rt, "kind")
@@ -253,35 +251,31 @@ func TestATagIsNotLaxerThanTheBareSpelling(t *testing.T) {
 						version, position.name, text, bare, kind.tag+" "+text, tagged)
 				}
 			case isString(bare):
-				// The schema read the characters and made a string of them, which
-				// settles that they do not spell a number at this version. A tag
-				// that resolves one anyway is reading by some other rule --
-				// strconv's, in every case found so far.
+				// The schema read the characters and made a string of them,
+				// which settles that they do not spell a number at this version.
+				// A tag that resolves one anyway reads by some other rule, such as strconv's.
 				if !tagged.Refused {
 					rt.Fatalf("%%YAML %s, %s position: %q is %s and %q is %s;"+
 						" the tag is laxer than the spelling, which is what WithLaxTags is for",
 						version, position.name, text, bare, kind.tag+" "+text, tagged)
 				}
 			}
-			// Anything else is deliberately unconstrained. An integer spelling is
-			// also a float spelling under 1.2 core, where "[0-9]+" needs neither a
-			// "." nor an exponent, so "!!float 017" resolving to 17 is correct and
-			// refusing it would be correct under 1.1. That line is Fred's to draw,
-			// and pinning either answer here would pin it by accident.
+			// Anything else is deliberately unconstrained.
+			// An integer spelling is also a float spelling under 1.2 core,
+			// where "[0-9]+" needs neither a "." nor an exponent.
+			// So "!!float 017" resolving to 17 is correct, and rejecting it would be correct under 1.1.
 		}
 	})
 }
 
 // TestAKeyAndAValueComeFromOneReading draws the same scalar in both positions.
 //
-// A document's value and the name its key is addressed by are one answer, so a scalar
-// that reads as 16 in a value has to name its key 16 as well. The two walks resolved
-// separately until 2026-09-09: "!!int 0x10: v" named its key "0x10" where "0x10: v" named
-// it 16, so the tag changed the name and not the value (defect 81).
+// A document's value and the name its key is addressed by are one answer,
+// so a scalar that reads as 16 in a value has to name its key 16 as well.
+// "!!int 0x10: v" names its key 16, as "0x10: v" does, so the tag changes neither the name nor the value.
 //
-// The failure mode a naming-only fix leaves behind is why this draws both rather than
-// trusting the value: correcting the name so that "0x10" and 16 agree would fold two keys
-// of a two-key document into one, and a document losing an entry reads perfectly.
+// The test reads both positions, because a right value does not show a right name.
+// Two keys with one name are one key, so a wrong name can drop an entry and leave a document that reads without error.
 func TestAKeyAndAValueComeFromOneReading(t *testing.T) {
 	rapid.Check(t, func(rt *rapid.T) {
 		text := intText().Draw(rt, "text")
@@ -333,15 +327,13 @@ func TestADeclaredVersionOnlyChangesWhatItsSchemaChanges(t *testing.T) {
 	})
 }
 
-// TestTheNamedTagResolutionsHold pins the spellings Fred and go-yaml-perf named.
+// TestTheNamedTagResolutionsHold pins the resolution of a list of tagged scalars under both versions.
 //
-// The properties above explore; this states the answers, so a change to any of them shows
-// up as this table moving rather than as a rapid seed nobody can reproduce. Every row was
-// wrong before 420d69c, dbded8f and d906982 landed on 2026-09-09.
+// The properties above draw their scalars.
+// This table states the results, so a change to one of them fails on a named row and not on a rapid seed.
 //
-// The last two rows are the ruling: ".inf" and ".nan" under an "!!int" tag decoded to
-// -9223372036854775808, which is Go's int(math.Inf(1)) and not a number the document
-// wrote.
+// ".inf" and ".nan" under an "!!int" tag are errors.
+// Converting them would give -9223372036854775808, which is Go's int(math.Inf(1)) and not a number the document wrote.
 func TestTheNamedTagResolutionsHold(t *testing.T) {
 	for _, tc := range []struct {
 		scalar  string
@@ -359,18 +351,14 @@ func TestTheNamedTagResolutionsHold(t *testing.T) {
 		{"!!int .inf", "refused", "refused"},
 		{"!!int -.inf", "refused", "refused"},
 		{"!!int .nan", "refused", "refused"},
-		// The float half, closed by 7e20582. "0x1p-2" is Go's hex float literal and
-		// no YAML schema's; it read 0.25 at both versions through strconv.ParseFloat.
-		// 1.1 makes the "." mandatory, so "1e3" is a string there and the tag agrees
-		// with the bare spelling instead of being laxer than it.
+		// "0x1p-2" is Go's hex float literal and belongs to no YAML schema.
 		{"!!float 0x1p-2", "refused", "refused"},
-		// Fred ruled on 2026-09-09 that a written !!int or !!float means its own
-		// version's type, and that a refused value takes precedence over the tag
-		// resolution, so this stays refused under 1.1. It is our stance and not
-		// the specification's: 3.3.2 restricts application tag-resolution rules to
-		// the "?" non-specific tag, so the schema regexes govern untagged nodes and
-		// say nothing about what a written tag may spell. PyYAML 6.0.1 reads this
-		// as 1000.0.
+		// A written !!int or !!float means the type of the document's own version.
+		// YAML 1.1 makes the "." mandatory, so "1e3" is a string there, and the tag is an error and not a resolution.
+		// This is a choice of this library:
+		// 3.3.2 restricts tag resolution to the "?" non-specific tag,
+		// so the specification does not say what text a written tag may hold.
+		// PyYAML 6.0.1 reads this as 1000.0.
 		{"!!float 1e3", "float64:1000", "refused"},
 		{"!!float 1.5", "float64:1.5", "float64:1.5"},
 	} {
@@ -378,7 +366,7 @@ func TestTheNamedTagResolutionsHold(t *testing.T) {
 			assert.Equal(t, tc.under12, asValue("1.2", tc.scalar).String(), "under %%YAML 1.2")
 			assert.Equal(t, tc.under11, asValue("1.1", tc.scalar).String(), "under %%YAML 1.1")
 
-			// The key walk answers the same or the row is only half stated.
+			// The key walk gives the same result.
 			assert.Equal(t, tc.under12, asKey("1.2", tc.scalar).String(), "as a key under %%YAML 1.2")
 			assert.Equal(t, tc.under11, asKey("1.1", tc.scalar).String(), "as a key under %%YAML 1.1")
 		})
@@ -387,13 +375,11 @@ func TestTheNamedTagResolutionsHold(t *testing.T) {
 
 // TestTheUnderscorePlacementsHold pins where "_" may stand in a number.
 //
-// Fred named the placements. 1.1 wants a digit before the first "_", and neither schema
-// admits one against a base prefix the other owns -- "0o_17" is a string at both, since
-// 1.1 has no "0o" form and 1.2's has no underscore.
+// 1.1 wants a digit before the first "_", and neither schema admits one against a base prefix the other owns.
+// "0o_17" is a string at both, since 1.1 has no "0o" form and 1.2's has no underscore.
 //
-// The bare column is what the schema reads; the tagged column follows from
-// TestATagIsNotLaxerThanTheBareSpelling and is stated anyway, because it is the half that
-// was wrong.
+// The bare columns hold what each schema reads.
+// The tagged column follows from TestATagIsNotLaxerThanTheBareSpelling, and the table states it too.
 func TestTheUnderscorePlacementsHold(t *testing.T) {
 	for _, tc := range []struct {
 		text     string
@@ -434,26 +420,17 @@ func asQuoted(version, tagged string) resolution {
 	return asValue(version, tag+` "`+text+`"`)
 }
 
-// TestAQuotedScalarReadsAsThePlainOne is the property the three ratchets stood in for.
+// TestAQuotedScalarReadsAsThePlainOne checks that quoting a tagged scalar does not change its value.
 //
 // 3.3.2 gives a non-specific tag -- "!" to a non-plain scalar and "?" to everything else --
 // only to a node lacking an explicit tag. A node carrying one has no non-specific tag left
 // to resolve, so `!!int "017"` and `!!int 017` are the same tag over the same content and
 // nothing may tell them apart.
 //
-// Four readings did tell them apart until 183f3d0: ast.readsAs keyed on the scanner's
-// type, Decoder.taggedValue resolved the node instead of the tagged text, codec's walk did
-// the same, and castToInteger read that text under a fixed Schema12. Between them they
-// produced three faults that looked separate -- a quoted scalar read under 1.2 whatever
-// the document declared, `!!float "0x10"` reading 0.0 where the plain spelling read 16.0,
-// and `!!float -0` dropping a sign the quoted spelling kept.
+// Under %YAML 1.1, `!!int 017` is 15, and `!!int "017"` is 15 too.
+// Reading the quoted text as 1.2 would give 17, so adding quotes would change the number with no error.
 //
-// The worst of them changed a number without refusing: under %YAML 1.1 `!!int 017` was 15
-// written plainly and 17 written in quotes, both integers, so a document quietly lost two
-// units when someone added quotes.
-//
-// This states no value, so a ruling about what a tag may spell moves the answers and not
-// this property.
+// The property states no value, so it does not depend on what text a tag accepts.
 func TestAQuotedScalarReadsAsThePlainOne(t *testing.T) {
 	rapid.Check(t, func(rt *rapid.T) {
 		kind := rapid.SampledFrom(numberKinds).Draw(rt, "kind")
@@ -480,11 +457,9 @@ func TestAQuotedScalarReadsAsThePlainOne(t *testing.T) {
 	})
 }
 
-// TestTheQuotedSpellingsThatUsedToDiffer pins the eight that did.
+// TestTheQuotedSpellingsThatUsedToDiffer checks eight tagged scalars, quoted and plain.
 //
-// A deterministic guard beside the drawn one, so a regression names a spelling instead of
-// a seed. Every row read differently quoted before 183f3d0; `!!float "0x10"` was 0.0
-// against 16.0 at both versions, and `!!int 017` was 17 against 15 under %YAML 1.1.
+// It states cases of TestAQuotedScalarReadsAsThePlainOne, so a failure names a scalar and not a seed.
 func TestTheQuotedSpellingsThatUsedToDiffer(t *testing.T) {
 	for _, tagged := range []string{
 		"!!int 017", "!!int 09", "!!int 0o17", "!!int 0b101", "!!int 1_000",

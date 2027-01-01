@@ -111,7 +111,7 @@ func AllowFieldPrefixes(prefixes ...string) DecodeOption {
 // An any and a [MapSlice] key their entries by value, and hold both keys with or without this option.
 //
 // [ToJSON] and [ToJSONTokens] keep the first value instead, under [parser.WithAllowDuplicateMapKey].
-// They hand each token over as the parser reaches it, so the caller has the first value before the repeat is read.
+// They write each token as the parser reaches it, so the caller has the first value before the repeat is read.
 // A document read both ways under the option can therefore give two values for one repeated key.
 // Leave the option off where a decode and a conversion must agree.
 func AllowDuplicateMapKey() DecodeOption {
@@ -180,10 +180,10 @@ func UseOrderedMap() DecodeOption {
 // UseStringKeys reads every mapping key as text, so a map with an interface key type holds strings instead of the Go
 // types the keys resolve to.
 //
-// Without it, "1.5: a" decoded into a map[any]any gives the key float64(1.5), "true: a" gives bool(true), and a key the
-// map's own type cannot hold is an error. With it both keys are strings, spelled as a map[string]any spells them, as a
-// JSON object needs. A map whose key type is named, such as a map[float64]any, is left alone, because the caller asked
-// for that type.
+// Without it, "1.5: a" decoded into a map[any]any gives the key float64(1.5), "true: a" gives bool(true),
+// and a key the map's own type cannot hold is an error.
+// With it both keys are strings, named as in a map[string]any, which a JSON object needs.
+// A map whose key type is named, such as a map[float64]any, is left alone, because the caller asked for that type.
 //
 // It applies to a [MapSlice] too, whose MapItem.Key otherwise holds the resolved key. There "1: a" and "\"1\": b"
 // become two entries under one name, because a MapSlice can hold both.
@@ -206,11 +206,13 @@ func UseStringKeys() DecodeOption {
 // The `yaml` tag always wins, so the option adds a way to name a field and takes none away. A field carrying both tags
 // reads the same with or without the option, and `yaml:"-"` still hides a field that the `json` tag names.
 //
-// Without the option, the decoder reads the `yaml` tag alone, as go.yaml.in/yaml/v3 does, and promotes an embedded
-// struct only where a tag says `,inline`. A type tagged for JSON alone then takes the lowercased Go name for every
-// field, and promotes nothing, because encoding/json needs no inline marker. github.com/go-openapi/spec is such a type:
-// without this option, decoding an OpenAPI document into spec.Swagger fills the outer map and leaves every
-// specification in it zero.
+// Without the option, the decoder reads the `yaml` tag alone, as go.yaml.in/yaml/v3 does,
+// and promotes an embedded struct only where a tag has `,inline`.
+// A type tagged for JSON alone then takes the lowercased Go name for every field,
+// and promotes nothing, because encoding/json needs no inline marker.
+// github.com/go-openapi/spec is such a type:
+// without this option, decoding an OpenAPI document into spec.Swagger fills the outer map
+// and leaves every specification in it zero.
 //
 // The option does not make the decoder call UnmarshalJSON: [UseJSONUnmarshaler] does that, after converting the
 // document to JSON. UseJSONTags fills the fields directly, so a type whose UnmarshalJSON does more than assign them
@@ -274,8 +276,9 @@ func UseJSONUnmarshaler() DecodeOption {
 	}
 }
 
-// CustomUnmarshaler decodes every T with unmarshaler, which receives the YAML text of the node, in place of any other
-// decoding of T. The text is the one an [Unmarshaler] receives.
+// CustomUnmarshaler decodes every T with unmarshaler,
+// which receives the YAML text of the node, in place of any other decoding of T.
+// An [Unmarshaler] receives the same text.
 //
 // It takes precedence over a function registered for the same type with [RegisterCustomUnmarshaler].
 func CustomUnmarshaler[T any](unmarshaler func(*T, []byte) error) DecodeOption {
@@ -299,8 +302,8 @@ func Indent(spaces int) EncodeOption {
 	}
 }
 
-// IndentSequence indents a block sequence under a mapping key by one level, as set by [Indent]. By default the "- "
-// of each entry stands in the key's column.
+// IndentSequence indents a block sequence under a mapping key by one level, as set by [Indent].
+// By default the "- " of each entry is in the key's column.
 func IndentSequence(indent bool) EncodeOption {
 	return func(e *Encoder) error {
 		e.indentSequence = indent
@@ -429,8 +432,7 @@ func WriteJSONTags(write bool) EncodeOption {
 // verbatim, the way encoding/json writes it, and mirrors [UseInferredNames] on
 // the decoder.
 //
-// Without it such a field is written under its lowercased Go name, which is
-// what go.yaml.in/yaml/v3 writes.
+// Without it such a field is written under its lowercased Go name, as in go.yaml.in/yaml/v3.
 func WriteInferredNames(write bool) EncodeOption {
 	return func(e *Encoder) error {
 		e.writeInferredNames = write

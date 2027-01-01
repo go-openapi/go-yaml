@@ -15,10 +15,9 @@ func holdsACollectionKey(v yamlgen.Value) bool {
 	switch n := v.(type) {
 	case yamlgen.Map:
 		for _, p := range n.Pairs {
-			// Peeled, because a key carries an anchor and a tag like any other
-			// node: "&a1 !!map" over a mapping still writes its "?". Asking the
-			// key's own type missed that and reported the label as outrunning
-			// the style.
+			// Peeled, because a key carries an anchor and a tag like any other node:
+			// "&a1 !!map" over a mapping still writes its "?".
+			// The key's own type is then the anchor or the tag, and not the mapping.
 			switch k := peelKey(p.Key).(type) {
 			case yamlgen.Seq:
 				if len(k.Items) > 0 {

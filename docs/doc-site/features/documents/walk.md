@@ -13,17 +13,17 @@ without a deprecation. `Parser.Parse` is the stable route.
 
 ## Why walk
 
-`Parser.Parse` returns the whole tree. `Parser.Walk` hands each node to a
+`Parser.Parse` returns the whole tree. `Parser.Walk` passes each node to a
 `Visitor` as the parse reaches it, and does not build the tree: a collection
 keeps none of its entries. The memory a walk holds grows with the depth of the
 document, not with its length.
 
 `codec.Unmarshal`, `codec.ToJSON`, `codec.ToJSONTokens`, `codec.FromJSON` and
 `transform.Walk` all run on it. On citm_catalog, a decode through the walk peaks
-at 0.68 MiB and the same decode through the tree at 19.5 MiB — see
+at 0.68 MiB and the same decode through the tree at 19.5 MiB. See
 [Performance](../../about/performance/).
 
-## The handovers
+## The calls
 
 A `Visitor` has two methods. `Enter` comes before a node's content and `Leave`
 after it. A scalar gets `Enter`, then `Leave` at once.
@@ -63,8 +63,8 @@ the walk calls `Enter` in this order:
 | `80` | 4 | false | `sequence` |
 | `443` | 4 | false | `sequence` |
 
-A key and its value are two handovers at the same depth. `IsKey` marks the key,
-and the next handover in the same mapping is its value. The walk keeps no path
+A key and its value are two calls at the same depth. `IsKey` marks the key, and
+the next call in the same mapping is its value. The walk keeps no path
 for you: a visitor that needs one keeps the last key it saw at each depth.
 
 ```go
@@ -105,10 +105,10 @@ services.db.image = postgres:17
 
 This is `ExampleParser_Walk` in the `parser` package.
 
-`Closing`, which `Leave` receives, answers everything a `Cursor` does and adds
-`HoldsKey`: whether the mapping being left wrote a given key name.
+`Leave` receives a `Closing`, which has the methods of a `Cursor` and adds
+`HoldsKey`. It reports whether the mapping being left holds a given key.
 
-## A node lives until its Leave
+## A node is valid until its Leave
 
 The parse reuses its tokens and node cells behind the walk. A node is valid until
 its `Leave` returns, and a `Cursor` only during the call that received it.
@@ -117,12 +117,12 @@ its `Leave` returns, and a `Cursor` only during the call that received it.
   own tokens.
 - Do not key a map on the node pointer: two nodes of one document often share
   one. Key on the token's offset, or on the value.
-- A mapping or a sequence reaches `Leave` without its entries, which were handed
-  over one by one. Its `Values` are empty, and it renders as `{}` or `[]`.
+- A mapping or a sequence reaches `Leave` without its entries, which the visitor
+  received one by one. Its `Values` are empty, and it renders as `{}` or `[]`.
 - Match a `Leave` to its `Enter` by `Depth()`, not by the pointer.
 
-A collection that stands as a key or under an anchor arrives whole: the parse
-keeps it to name the key or to answer an alias.
+A collection used as a key or under an anchor arrives whole: the parse keeps it to
+name the key or to resolve an alias.
 
 ## Steering the walk
 
@@ -130,9 +130,9 @@ keeps it to name the key or to answer an alias.
 
 | return | effect |
 |---|---|
-| `nil` | hand over the node's content |
-| `parser.ErrSkipNode` | hand over nothing below the node, and skip its `Leave`. The parse still reads the content. |
-| `parser.ErrKeepNode` | hand over nothing below the node, and call `Leave` with the node whole |
+| `nil` | visit the node's content |
+| `parser.ErrSkipNode` | visit nothing below the node, and skip its `Leave`. The parse still reads the content. |
+| `parser.ErrKeepNode` | visit nothing below the node, and call `Leave` with the node whole |
 | `parser.ErrStopWalk` | stop the walk and the parse. `Walk` returns no error. |
 | any other error | stop the walk. `Walk` returns that error. |
 
@@ -187,15 +187,15 @@ too, and without `keeping` it would print `env`.
 
 ## Documents and directives
 
-The walk hands no `DocumentNode` over. `Cursor.IsRoot` marks the body of a
+The visitor does not receive the `DocumentNode`. `Cursor.IsRoot` marks the body of a
 document, and `Cursor.Document` indexes it in the `Docs` of the `ast.File` that
 `Walk` returns.
 
-Two things move that index without handing over a node:
+Two things need care when you read that index:
 
-- An empty document hands over nothing, and the index still moves past it.
-- Each `%YAML` or `%TAG` line counts as a document of its own, and the walk
-  hands it over as a root `ast.DirectiveNode`. Under one `%YAML 1.2` line, the
+- An empty document gives no call, and still counts.
+- Each `%YAML` or `%TAG` line counts as a document of its own, and the
+  visitor receives it as a root `ast.DirectiveNode`. Under one `%YAML 1.2` line, the
   directive is at `Document() == 0` and the first body at `Document() == 1`.
   Skip the directives to count the documents a reader sees.
 
@@ -226,10 +226,10 @@ without their bodies, which went to the visitor.
 
 ## Anchors and aliases
 
-An anchor is handed over before the node it names and left after it, and
-`Cursor.In` answers `anchor` for that node.
+The visitor enters an anchor before the node it names, and leaves it after.
+`Cursor.In` returns `anchor` for that node.
 
-The walk hands over only the stream's own nodes. An alias that resolves to an
+The walk visits only the nodes of the stream. An alias that resolves to an
 anchor passed with `WithAnchors` names a node the visitor never saw: read it from
 `Parser.DeclaredAnchors`.
 
@@ -240,8 +240,8 @@ comments included. The tokens tile the source and the nodes do not, so a program
 that rewrites a document reads the tokens and names them with the nodes.
 [`transform.Walk`](../transform/) does that.
 
-The scanner runs ahead of the descent: a token reaches the function before the
-node standing on it reaches the visitor.
+The scanner runs ahead of the walk: the function receives a token before the
+visitor receives the node of that token.
 
 ## Reusing a parser
 

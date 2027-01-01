@@ -182,10 +182,9 @@ func TestABlockScalarsLastLineIsCheckedWhereTheSourceEndsOnIt(t *testing.T) {
 // TestACommentIndentedLessThanABlockScalarEndsIt checks l-trail-comments: a comment line indented less than a block
 // scalar's content closes the scalar, and only comment lines may follow it.
 //
-// The scan ended a block scalar only where a line fell to its parent's indentation, so a comment standing between the
-// two read as content indented too little: "k: |3-" over "  # c", and "|2-" over "#c" at the root, were refused with
-// "the content of a block scalar is indented less than the indicator in its header states". On the seven corpus cases
-// of the root shape, the reference parser, YAMLStar and go.yaml.in/yaml/v3 read them and libfyaml refuses them.
+// The comment may be indented more than the parent, as in "k: |3-" over "  # c", and it still ends the scalar.
+// For the root shape, as in "|2-" over "#c", the reference parser, YAMLStar and go.yaml.in/yaml/v3 read the document,
+// and libfyaml rejects it.
 func TestACommentIndentedLessThanABlockScalarEndsIt(t *testing.T) {
 	for _, tc := range []struct{ src, want string }{
 		{src: "|2-\n#c\n", want: `""`},

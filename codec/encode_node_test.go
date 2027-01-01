@@ -17,9 +17,9 @@ import (
 
 // TestMarshalWritesANodeWhereItStands checks what Marshal does with a parsed or built node.
 //
-// A node used to go out through its MarshalYAML method, which rendered it to text that the encoder parsed
-// again. The round trip read the text without the document it came from: a node under a "%TAG" handle was
-// refused, and comments were dropped, since the second parse was not told to keep them.
+// The encoder writes the node itself.
+// Rendering it to text and parsing that again would lose the document it comes from:
+// the parser would reject a node under a "%TAG" handle, and drop the comments.
 func TestMarshalWritesANodeWhereItStands(t *testing.T) {
 	t.Parallel()
 

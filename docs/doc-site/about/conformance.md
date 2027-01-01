@@ -12,7 +12,7 @@ All four measurements run on the [YAML Test Suite][officialtestsuite], a vendore
 | what is checked | scored | passing |
 |---|---|---|
 | the parser accepts the valid documents and rejects the invalid ones | {{% siteparam "metrics.acceptance_scoreable" %}} | {{% siteparam "metrics.acceptance_passing" %}} |
-| `Unmarshal` decodes the value stated by suite | {{% siteparam "metrics.decoder_scoreable" %}} | {{% siteparam "metrics.decoder_passing" %}} |
+| `Unmarshal` decodes the value the suite states | {{% siteparam "metrics.decoder_scoreable" %}} | {{% siteparam "metrics.decoder_passing" %}} |
 | `ToJSON` writes the JSON the suite states | {{% siteparam "metrics.tojson_scoreable" %}} | {{% siteparam "metrics.tojson_passing" %}} |
 | a document rendered and read back renders the same | {{% siteparam "metrics.roundtrip_cases" %}} | {{% siteparam "metrics.roundtrip_passing" %}} |
 
@@ -37,21 +37,12 @@ valid one and rejects every invalid one.
 **9 cases state neither, and are left out.** <!-- TODO: should be verified -->
 
 **Decoding.** The decoder test compares the value `Unmarshal` gives with the
-case's `in.json`. It leaves out 31 cases:
+case's `in.json`. It leaves out 30 cases:
 
 - 20 state their expectation as `out.yaml` only, which the test does not read (our roundtrip test pass those);
 - 9 state no expectation;<!-- TODO: should be verified -->
-- 2 hold a type JSON has no form for, and diverge by design.
-
-The two are the same in the `ToJSON` test:
-
-- **`!!omap`** (spec example 2.26). The suite writes an ordered map as the
-  sequence of one-key mappings that spells it. The library reads the tag, so
-  `Unmarshal` gives an ordered map and `ToJSON` an object with the keys in
-  document order.
-- **`!!binary`** (the `construct-binary` case). The library writes the bytes back as
-  canonical base64, with no line breaks. The suite keeps the line breaks the
-  document wrote.
+- 1 diverges by design, in the `ToJSON` test as well: `construct-binary`. The library writes a `!!binary` as canonical
+  base64, with no line breaks. The suite keeps the line breaks of the document.
 
 **Round trip.** Every case the parser accepts, {{% siteparam "metrics.roundtrip_cases" %}}
 ({{% siteparam "metrics.acceptance_valid" %}}, plus the 9 that state no expectation)

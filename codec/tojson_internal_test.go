@@ -12,14 +12,11 @@ import (
 	"github.com/go-openapi/testify/v2/require"
 )
 
-// TestAMergeTakesOnlyMappingsOnEveryPath holds the four readers to one answer
-// about what a "<<" may merge: a mapping, or a sequence of mappings.
+// TestAMergeTakesOnlyMappingsOnEveryPath checks that the walk, the tree, ToJSON and ToJSONTokens reject a "<<"
+// whose value is not a mapping or a sequence of mappings, with the same message.
 //
-// The tree refused anything else at the node that is not a mapping. The walk
-// read a null as nothing to merge and merged a sequence inside the sequence
-// element by element; ToJSON wrote "{]" for the nested sequence and the tokens
-// handed its entries over; and the walk blamed the outer sequence for a scalar
-// element where the others named the scalar.
+// A null is not an empty merge, and a sequence inside the sequence is not read element by element.
+// When an element of the sequence is a scalar, the message names the scalar and not the sequence.
 func TestAMergeTakesOnlyMappingsOnEveryPath(t *testing.T) {
 	const v11 = "%YAML 1.1\n---\n"
 
@@ -41,10 +38,7 @@ func TestAMergeTakesOnlyMappingsOnEveryPath(t *testing.T) {
 	}
 
 	t.Run("a repeated merge key is reported before what it merges", func(t *testing.T) {
-		// The parse records the repeat as it reads the second "<<", before its
-		// value is handed over, and the tree reports it first. The streaming
-		// readers reported the value, and the int case parted from the tree
-		// before any of the above was fixed.
+		// The parser records the repeat as it reads the second "<<", before it passes the value on.
 		for tc := range aRepeatedMergeKeyCases() {
 			doc := []byte(v11 + tc.src)
 
@@ -112,12 +106,10 @@ func aRepeatedMergeKeyCases() iter.Seq[aMergeTakesOnlyMappingsOnEveryPathCase] {
 	})
 }
 
-// TestTheMergeKeyWrittenTheLongWayMergesOnEveryPath holds the four readers to
-// one answer about "? <<" under YAML 1.1, which is the merge key "<<:" is.
+// TestTheMergeKeyWrittenTheLongWayMergesOnEveryPath checks that "? <<" is the merge key under YAML 1.1,
+// as "<<:" is, in block and in flow, on the four readers.
 //
-// In block no reader merged it. In flow the tree merged it, the walk kept a key
-// named "<<", and ToJSON wrote {"","x":1}, which is not JSON: the walk hands a
-// "?" over before its content says what the key is.
+// A "?" reaches the walk before its content, so the walk cannot tell yet that the key is a merge key.
 func TestTheMergeKeyWrittenTheLongWayMergesOnEveryPath(t *testing.T) {
 	for tc := range theMergeKeyWrittenTheLongWayMergesOnEveryPathCases() {
 		doc := []byte(tc.src)
@@ -162,12 +154,14 @@ func theMergeKeyWrittenTheLongWayMergesOnEveryPathCases() iter.Seq[theMergeKeyWr
 	})
 }
 
-// TestATaggedMergeKeyReadsAlikeOnEveryPath holds the readers to one answer about a "<<" key written with a tag, an
-// anchor, or both, in either order. Only "!!merge" names the merge key: under it "<<" merges under 1.2 too, and
-// under any other tag it is the string it spells, the way to write a key named "<<" where the merge key is in force.
+// TestATaggedMergeKeyReadsAlikeOnEveryPath checks a "<<" key written with a tag, an anchor, or both, in either order.
 //
-// The parse rejected "!!str <<: 1" in block and in flow, and "!!merge &a <<" fell apart, because a tag joined only
-// a scalar token and the scanner types "<<" before a ':' as the merge key.
+// Only "!!merge" names the merge key, and under it "<<" merges under 1.2 too.
+// Under any other tag, "<<" is a string.
+// Use one to write a key named "<<" where the merge key is in force.
+//
+// The scanner types "<<" before a ":" as the merge key,
+// so the parser must join a tag to that token as it does to a scalar.
 func TestATaggedMergeKeyReadsAlikeOnEveryPath(t *testing.T) {
 	for tc := range aTaggedMergeKeyCases() {
 		for _, version := range []string{"1.2", "1.1"} {
@@ -220,12 +214,10 @@ func aTaggedMergeKeyCases() iter.Seq[aTaggedMergeKeyCase] {
 	})
 }
 
-// TestAMergeValueUnderAPropertyMergesOnEveryPath holds the readers to one answer about a "<<" whose value is not a
-// mapping or a sequence written in place: an alias, or a node under a tag or an anchor.
+// TestAMergeValueUnderAPropertyMergesOnEveryPath checks a "<<" whose value is an alias,
+// or a node under a tag or an anchor, on every reader.
 //
-// ToJSON and its tokens rejected "<<: !!map {a: 1}" and "<<: &x {a: 1}" with "tag (anchor) was used where mapping is
-// expected", merged nothing for an alias to a sequence of mappings, and accepted an alias to a scalar. jsonTokener
-// now reads such a value whole and merges it from the tree, with the tag checks the decoder applies.
+// jsonTokener reads such a value whole and merges it from the tree, with the tag checks the decoder applies.
 func TestAMergeValueUnderAPropertyMergesOnEveryPath(t *testing.T) {
 	const v11 = "%YAML 1.1\n---\n"
 

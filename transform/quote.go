@@ -30,10 +30,11 @@ const (
 // A single-quoted scalar has no escapes, so a value holding a line break or a character YAML cannot print stays
 // double-quoted under SingleQuote.
 //
-// A quoted scalar the document wrote over several lines becomes a folded block, ">-" over its lines, where the
-// block reads back the same value: "a" over "  b" in double quotes reads "a b", and so does ">-" over "a" over "b".
-// Where a block cannot stand -- inside a flow collection, as a key, or before a comment on the same line -- or does
-// not read back the same value, the scalar is written on one line.
+// A quoted scalar the document wrote over several lines becomes a folded block, ">-" over its lines,
+// where the block reads back the same value:
+// "a" over "  b" in double quotes reads "a b", and so does ">-" over "a" over "b".
+// The scalar is written on one line instead when the block would not read back the same value,
+// and where YAML allows no block: inside a flow collection, as a key, or before a comment on the same line.
 func QuoteStyle(q Quote) Rewrite {
 	return func(n *normalizer) { n.quote = q }
 }
@@ -152,7 +153,7 @@ func blockValue(file *ast.File) (string, error) {
 
 var errNoBlock = errors.New("no block scalar")
 
-// blockIndent returns the indentation of a block's lines: two columns past the key or "-" the scalar stands under.
+// blockIndent returns the indentation of a block's lines: two columns past the scalar's key or "-".
 func (n *normalizer) blockIndent() int {
 	return n.parentColumn + 2
 }

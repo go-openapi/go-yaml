@@ -8,8 +8,8 @@ description: |
 
 ## The pretty rendering
 
-Every error carries the token it was raised at, so it can be printed with the
-source around it. `errors.FormatError` does that:
+An error in a document holds the token where it happened. `errors.FormatError`
+prints the error with the source around that token:
 
 ```go
 fmt.Println(errors.FormatError(err, false, true))
@@ -26,8 +26,8 @@ fmt.Println(errors.FormatError(err, false, true))
 ```
 
 The two booleans are `colored` and `inclSource`. `FormatErrorAtToken` does the
-same for a message and a token of your own, which is what you want when your
-program rejects a document the parser accepted.
+same for a message and a token of your own. Use it when your program rejects a
+document the parser accepted.
 
 ## Telling one failure from another
 
@@ -39,8 +39,8 @@ if errors.Is(err, yamlerrors.ErrSyntax) {
 }
 ```
 
-Or take the error apart with `errors.As` and an `*errors.Error`, which carries
-the token and therefore the position.
+Or take the error apart with `errors.As` and an `*errors.Error`, which holds
+the token and its position.
 
 The conditions the library distinguishes: syntax, type mismatch, overflow,
 duplicate key, unknown field, unknown anchor, recursive alias, excessive
@@ -48,7 +48,7 @@ aliasing, exceeded depth, unhashable key, not-JSON, not-JSON syntax, unexpected
 node type, a document too large for `codec.MaxDocumentSize`, validation, and an
 error from a type that decodes itself.
 
-An error in a document carries its position. An error of the reader has none, and
+An error in a document has a position. An error of the reader has none, and
 neither has a document that is too large: `errors.As` finds no `*errors.Error` in
 them.
 
@@ -83,12 +83,12 @@ err := yaml.Unmarshal([]byte("a: 1\na: 2\nb: 3\n"), &m)
 // errors.Is(err, yamlerrors.ErrDuplicateKey) is true, and m is map[a:2 b:3].
 ```
 
-The decode of the document stops there. Everything decoded before the stop
-stands, into a struct, a map or an `any` alike, and a field or an entry after
-that mapping is not decoded. A `<<` in the mapping merges nothing. On a stream,
+The decode of the document stops there. The destination keeps
+everything decoded before the stop, whether it is a struct, a map or an `any`. The
+fields and entries after that mapping are not decoded. A `<<` in the mapping merges nothing. On a stream,
 the next `Decode` reads the next document.
 
-## A struct your validator refuses
+## A struct your validator rejects
 
 `codec.Validator` runs your function on each struct the decoder fills. Its error
 comes back as `ErrValidation`, placed at the field it names, and wraps your

@@ -42,17 +42,15 @@ ports:
 ```
 
 {{% callout style="warning" title="The layout is the renderer's, not the document's" %}}
-Compare that output with the input. Three things moved that you did not ask to
-move:
+Compare that output with the input. Three things changed besides the value:
 
-- `ports:` had its entries indented two spaces; they come back at column 0
-- `version: 1.2.3   # bump me` had three spaces before the comment
-- `# bump me` is gone entirely — it belonged to the node that was replaced
+- `ports:` had its entries indented two spaces; they are now at column 0
+- `version: 1.2.3   # bump me` had three spaces before its comment
+- `# bump me` is gone, because it belonged to the node that was replaced
 
-Indentation comes from depth in the tree, not from the positions the document was
-read at: those positions say where a node *was*, which stops being true the moment
-anything is edited. So an edit-and-write-back changes the shape of the whole
-document, not just the line you touched.
+The renderer computes the indentation from the depth of each node in the tree. It
+does not use the positions in the source, because an edit makes them wrong. So it
+lays out the whole document again, and not only the line you changed.
 
 To keep the rest of the file as it was written, render it with
 [`VerbatimFile`](#writing-a-document-back-as-it-was).
@@ -60,8 +58,8 @@ To keep the rest of the file as it was written, render it with
 
 ## The node types
 
-Every node satisfies `ast.Node` — `String`, `GetToken`, `Type`, `GetComment`,
-`GetPath`. Beyond that they group by shape:
+Every node implements `ast.Node`, with `String`, `GetToken`, `Type`, `GetComment`
+and `GetPath`. The types fall into five families:
 
 | family | types |
 |---|---|
@@ -71,7 +69,7 @@ Every node satisfies `ast.Node` — `String`, `GetToken`, `Type`, `GetComment`,
 | references | `AnchorNode`, `AliasNode` |
 | structure | `DocumentNode`, `DirectiveNode`, `TagNode`, `CommentNode`, `CommentGroupNode` |
 
-Three interfaces cut across them: `ScalarNode`, `MapNode`, `MapKeyNode`.
+Three interfaces group some of these types: `ScalarNode`, `MapNode` and `MapKeyNode`.
 A `MappingNode` holds `Values []*MappingValueNode`, in document
 order, each with a `Key` and a `Value`.
 
@@ -93,11 +91,10 @@ ast.FilterFile(typ, file)   // the same, over every document
 ast.Parent(root, child)     // the node that holds child
 ```
 
-{{% callout style="warning" title="A node pointer does not outlive the walk" %}}
-Nodes come from an arena that recycles them. A pointer you keep across a walk —
-`AliasNode.Target` in particular — can end up naming a different part of the
-document. Read what you need out of a node while you hold it, rather than storing
-the node and coming back to it.
+{{% callout style="warning" title="Do not keep a node pointer after a walk" %}}
+`parser.Parser.Walk` reuses the memory of its nodes. A pointer you keep after the
+visitor has left the node, `AliasNode.Target` included, can point to another part
+of the document. Copy what you need, or copy the node with `ast.Clone`.
 {{% /callout %}}
 
 ## Rendering
@@ -114,8 +111,8 @@ if err := r.Render(&buf, f.Docs[0].Body); err != nil {
 ```
 
 The options are `WithComments`, `WithIndent`, `WithIndentSequence`,
-`WithAliasTargets` and `WithLayout`. The encoder drives this same renderer, which
-is why encoding and rendering a tree agree.
+`WithAliasTargets` and `WithLayout`. The encoder uses the same renderer, so
+encoding a value and rendering its tree give the same text.
 
 `WithLayout` rewrites the punctuation and indentation of every node:
 
@@ -142,9 +139,9 @@ Three functions edit a tree in place, before it is rendered. Call them on a
 | `ExpandAliases(n)` | replaces every alias with a copy of the node it names, and removes the anchors. |
 | `FoldMerges(n)` | replaces each `<<` entry that merges with the entries it brings in, after the mapping's own. |
 
-`ExpandAliases` returns `ErrAliasBudget` for a document whose aliases name too
-much, and `FoldMerges` for one whose merges do. Both return `ErrAliasCycle` for a node that holds an alias
-to itself. See [Expand aliases and merges](../../../examples/documents/expand/).
+`ExpandAliases` returns `ErrAliasBudget` when the aliases of a document copy too
+much, and `FoldMerges` when its merges do. Both return `ErrAliasCycle` for a node
+that holds an alias to itself. See [Expand aliases and merges](../../../examples/documents/expand/).
 
 ## Writing a document back as it was
 
@@ -169,24 +166,23 @@ ports:
 ```
 
 The `ports:` entries keep their indentation. `# bump me` and the three spaces in
-front of it still go: they belonged to the node the edit replaced. Set the
-comment on the node you put in to keep it.
+front of it are still lost, because they belonged to the replaced node. To keep
+the comment, set it on the new node.
 
-The copy runs forward once, in the document's order. A tree whose nodes now stand
-in another order returns `ast.ErrMove`, and removing an entry of a flow
+The copy runs forward once, in the document's order. A tree whose nodes
+are in another order returns `ast.ErrMove`, and removing an entry of a flow
 collection returns `ast.ErrRemove`. On an error, part of the document may already
-be written, so render into a buffer where you need all or nothing.
+be written, so render into a buffer if you need all or nothing.
 
 ## Merging
 
 `ast.Merge` merges one node into another. `ast.MergeOf` reads a
-`*MappingValueNode` and reports whether it is a merge and what it merges —
-`ast.MergeEntry` and `ast.Verdict` carry the answer. See
-[merge keys](../../values/anchors-and-aliases/) for what fires at which version.
+`*MappingValueNode` and reports whether it is a merge and what it merges, as an
+`ast.MergeEntry` and an `ast.Verdict`. See
+[merge keys](../../values/anchors-and-aliases/) for the rules of each YAML version.
 
 ## The size of this package
 
-`go doc -all ./ast` renders over 300 entries, four times any other package here —
-roughly one node type per shape, each with a full method set. Most programs need
-`Node`, `MappingNode`, `MappingValueNode`, `SequenceNode`, the scalars, `Walk`
-and the renderer. The rest is there for the parser and the encoder.
+`ast` exports over 300 functions, methods and types, because each kind of node has
+its own type with a full method set. Most programs need `Node`, `MappingNode`, `MappingValueNode`, `SequenceNode`, the scalars, `Walk`
+and the renderer. The parser and the encoder use the rest.

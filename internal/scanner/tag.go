@@ -10,11 +10,10 @@ import (
 	"github.com/go-openapi/go-yaml/token"
 )
 
-// addTag builds the token for a tag the scan has read through, and returns the error for one the YAML 1.2 grammar
-// does not admit.
+// addTag adds the token of the tag value to ctx, and returns an error if the YAML 1.2 grammar does not allow that tag.
 //
-// It sits here and not in the parser because the scanner already refuses a tag holding a flow indicator.
-// "!<>" raises the same complaint: the grammar has no production for it.
+// The scanner makes this check, and not the parser, because it already rejects a tag holding a flow indicator.
+// "!<>" is the same kind of error: the grammar has no production for it.
 func (s *Scanner) addTag(ctx *Context, value string, tagPos token.Position) error {
 	if msg := checkTagText(value); msg != "" {
 		return ErrInvalidToken(msg, token.Invalid(ctx.origin(), s.pos()))
@@ -30,20 +29,18 @@ func (s *Scanner) scanTag(ctx *Context) (bool, error) {
 	}
 
 	ctx.addOriginBuf('!')
-	// The offset counts the bytes the cursor has crossed and the column counts the characters, so both take the '!'.
-	// The offset was left out once and stayed a byte behind for the rest of the document; the column was left out with
-	// it and stayed a character behind, so "!!str k: v" reported k at offset 6 -- which addresses it -- and column 6,
-	// where it is the seventh character. Every token after a tag on that line was one short.
-	// tagPos is taken before the step, where the tag's own text begins.
+	// The offset counts bytes and the column counts characters, and both must advance over the '!'.
+	// Without that, every later token on the line is one short:
+	// "!!str k: v" would report k at column 6, where it is the seventh character.
+	// Take tagPos before the step, at the start of the tag's text.
 	tagPos := s.pos()
 	s.progressColumn(ctx, 1) // skip '!' character
 
-	// A verbatim tag, "!<...>", holds a URI and takes it as written: the characters a shorthand may not contain are
-	// ordinary inside the brackets.
+	// A verbatim tag, "!<...>", holds a URI as written: the brackets may hold characters a shorthand may not.
 	verbatim := ctx.currentChar() == '<'
 
-	// idx counts bytes into the source; progress counts the characters the column has to advance by, which is not the same
-	// thing.
+	// idx counts bytes of the source.
+	// progress counts characters, to advance the column.
 	var progress int
 	for idx, c := range ctx.src[ctx.idx:] {
 		progress++
@@ -57,11 +54,9 @@ func (s *Scanner) scanTag(ctx *Context) (bool, error) {
 		}
 		switch c {
 		case ' ', '\t':
-			// s-separate-in-line is s-white+, and s-white is a space or a tab,
-			// so both end a tag shorthand. Only the space did: a tab fell to
-			// the default arm and joined the name, and "a: !!str\tx" was
-			// refused as "found invalid tag character". The grammar reads it,
-			// and so do go.yaml.in/yaml/v3 v3.0.5 and libfyaml 1.0.0b1.
+			// s-separate-in-line is s-white+, and s-white is a space or a tab, so both end a tag shorthand.
+			// The grammar allows "a: !!str\tx", and go.yaml.in/yaml/v3 v3.0.5 and libfyaml 1.0.0b1 read it.
+			// In the default case the tab would join the name, and the tag would be rejected.
 			ctx.addOriginBuf(c)
 			value := ctx.source(ctx.idx-1, ctx.idx+idx)
 			if err := s.addTag(ctx, value, tagPos); err != nil {
@@ -80,8 +75,8 @@ func (s *Scanner) scanTag(ctx *Context) (bool, error) {
 				ctx.clear()
 				return true, nil
 			}
-			// Outside a flow collection nothing ends the tag here, and a ',' is not a character a tag may contain: it has to be
-			// percent-encoded.
+			// Outside a flow collection a ',' does not end the tag, and a tag may not hold one:
+			// it has to be percent-encoded.
 			ctx.addOriginBuf(c)
 			s.progressColumn(ctx, progress)
 
@@ -97,8 +92,8 @@ func (s *Scanner) scanTag(ctx *Context) (bool, error) {
 			return true, nil
 		case '}', ']':
 			if s.startedFlowSequenceNum > 0 || s.startedFlowMapNum > 0 {
-				// The closer ends the collection the tag stands in, so it ends the tag: "[!]" is the non-specific tag on the empty
-				// node and not a tag whose name is "]".
+				// The closer ends the collection that holds the tag, so it ends the tag:
+				// "[!]" is the non-specific tag on the empty node, and not a tag whose name is "]".
 				value := ctx.source(ctx.idx-1, ctx.idx+idx)
 				if err := s.addTag(ctx, value, tagPos); err != nil {
 					return false, err
@@ -127,10 +122,8 @@ func (s *Scanner) scanTag(ctx *Context) (bool, error) {
 			ctx.addOriginBuf(c)
 		}
 	}
-	// The source ran out while the tag was being read. It is still a tag --
-	// "k: !!str" with no closing break is a document, and the loop above only
-	// ever emits on the character that ends the tag, so falling out of it here
-	// dropped the token and the tag with it.
+	// The source ends right after the tag, which is still a tag: "k: !!str" with no final break is a document.
+	// The loop above emits a token only on the character that ends the tag, so emit it here.
 	value := ctx.source(ctx.idx-1, len(ctx.src))
 	if err := s.addTag(ctx, value, tagPos); err != nil {
 		return false, err

@@ -10,9 +10,8 @@ package token
 // a running count of the breaks in the comments just read. Lookback keeps those four and updates them as each
 // token goes past, so a stream is read once, forward, and no token already emitted is held or read again.
 type Lookback struct {
-	// prev and prev2 are copies, not the tokens themselves: a scanner holding
-	// its tokens in a slice of values reuses the room a token stood in as soon
-	// as the token has been handed over.
+	// prev and prev2 are copies and not pointers,
+	// because a scanner that holds its tokens in a slice of values reuses a token's cell once it has emitted the token.
 	prev     Token
 	prev2    Token
 	hasPrev  bool
@@ -32,7 +31,7 @@ type Lookback struct {
 // Derive sets tk.BlankLineAbove() and tk.CommentBreaksAbove() from the tokens l has
 // read, then reads tk itself.
 //
-// The first token of a stream keeps the zero values: nothing stands above it.
+// The first token of a stream keeps the zero values.
 func (l *Lookback) Derive(tk *Token) {
 	if tk == nil {
 		return
@@ -54,9 +53,8 @@ func (l *Lookback) read(tk *Token) {
 	l.blockHeader[2] = l.blockHeader[1]
 	l.blockHeader[1] = l.blockHeader[0]
 	if tk.Type == CommentType {
-		// A comment stands between a header and its content without separating
-		// them, so it neither makes nor breaks a block header, and its breaks
-		// add to the run above whatever comes next.
+		// A comment between a header and its content does not separate them, so it leaves blockHeader unchanged.
+		// Its breaks count towards the breaks above the next token.
 		l.commentBreaks += l.originBreaksOf(tk)
 	} else {
 		l.blockHeader[0] = tk.Type == LiteralType || tk.Type == FoldedType
@@ -73,17 +71,16 @@ func (l *Lookback) blankLineAbove(t *Token) bool {
 	header := l.blockHeader[1]
 
 	var adjustment int32
-	// A sequence entry's '-' opens no gap of its own: the gap the author left is above the '-', so the comparison
-	// steps back past it. The lines between
-	// the '-' and t are then the entry's own layout --
+	// The author's gap above a sequence entry is above its '-', so the comparison steps back past the '-'.
+	// The lines between the '-' and t are the entry's own layout, and not part of that gap:
 	// -
 	//   b: c
-	// -- and not part of that gap.
 	//
-	// It steps back only where t stands inside the entry. An empty entry is followed by a token belonging to
-	// whatever encloses it, and stepping back would give that token the gap written above the '-': ": &1" over a
-	// blank over "-" over "? \"\"" would report a blank line above the '?', which has none, and none above the
-	// second '-' of "-" over a blank over "- a", which has one.
+	// It steps back only when t is inside the entry.
+	// After an empty entry, the next token belongs to the enclosing collection,
+	// and stepping back would give that token the gap above the '-'.
+	// In ": &1" over a blank over "-" over "? \"\"", the '?' would get a blank line above it, which it does not have.
+	// In "-" over a blank over "- a", the second '-' would lose the one it has.
 	if prev.Type == SequenceEntryType && standsInsideEntry(prev, t) {
 		adjustment = t.Position.Line - prev.Position.Line
 		if l.hasPrev2 {
@@ -151,10 +148,9 @@ func (l *Lookback) commentBreaksAbove(tk *Token) int32 {
 // EndLine counts the lines the scalar has content on, recorded when the token was built: the breaks inside the
 // token, without the whitespace around it.
 //
-// A block scalar reaches past EndLine by the blank lines its chomping indicator
-// keeps, and its value records those. Every trailing break past the one ending
-// the last line of content stands for a blank line the scalar is written on, so
-// ">+" and "|+" reach that many lines further down the document.
+// A block scalar extends past EndLine by the blank lines its chomping indicator keeps.
+// Its value records them: after the break that ends the last line of content, each trailing break is one blank line.
+// So ">+" and "|+" extend that many lines further down the document.
 //
 // A last line of content may hold nothing but spaces, as in "|2-" over "  x" over "   ", whose value is "x\n ".
 // EndLine stops at the line above it, since the token's trailing run of blanks takes in that line. The value does not

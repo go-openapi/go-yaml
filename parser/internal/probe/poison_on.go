@@ -5,7 +5,8 @@
 
 package probe
 
-// ReuseReleased is false here: a released chunk is kept aside rather than
-// filled again, so a cell read after it went back still carries the stamp and
-// every read is reported, not only the ones that beat the reuse.
+// ReuseReleased is false in a yamlprobe build: a released chunk is set aside and not filled again.
+//
+// A cell read after its release still carries its stamp, so the probe reports every such read,
+// and not only those that happen before the chunk is reused.
 const ReuseReleased = false

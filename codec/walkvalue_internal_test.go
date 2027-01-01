@@ -139,18 +139,15 @@ func TestWalkMatchesTheStream(t *testing.T) {
 
 // sameDecoded reports whether the walk and the tree decoded a document to the same values.
 //
-// The printed form compares most values, and a NaN among them, which equals nothing under reflect.DeepEqual. It
-// prints a *big.Int as its address, though, so an integer too wide for a uint64 differed between two decodes that
-// read the same number: five seeds holding a 31-digit integer under an anchored "!!omap" were counted as differing.
+// The printed form compares most values, and a NaN, which equals nothing under reflect.DeepEqual.
+// It prints a *big.Int as its address, so two integers too wide for a uint64 would differ.
 // reflect.DeepEqual follows the pointer and compares the numbers.
 func sameDecoded(want, got any) bool {
 	return fmt.Sprintf("%#v", want) == fmt.Sprintf("%#v", got) || reflect.DeepEqual(want, got)
 }
 
-// TestStreamSwitchesFromWalkToTree covers a Decoder handed an any for one
-// document of a stream and a map keyed by integers for the next. The first
-// decode read the source by walking it, and the second needs the tree the walk
-// never built: the walk fills no map with keys other than strings.
+// TestStreamSwitchesFromWalkToTree decodes one document of a stream into an any and the next into a RawMessage.
+// The Decoder walks the source for the first, and needs the tree for the second.
 func TestStreamSwitchesFromWalkToTree(t *testing.T) {
 	const src = "a: 1\n---\n2: two\n---\nc: 3\n"
 
@@ -185,8 +182,4 @@ func TestStreamSwitchesFromWalkToTree(t *testing.T) {
 // [ledgers.CompareNames]: a document that starts differing fails, and a
 // held-out document that starts agreeing fails too, so the entry reports the fix
 // instead of outliving it.
-//
-// Empty since defect 109 closed: the walk kept a key's text where the tree kept
-// what it resolved to, and the two now build the same mapping. Kept for the
-// next entry, which should not have to write the mechanism again.
 var walkStreamHoldOuts = map[string]string{}

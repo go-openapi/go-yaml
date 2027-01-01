@@ -79,24 +79,11 @@ func collectJSONTokens(src []byte, opts ...parser.Option) ([]JSONToken, error) {
 	return toks, s.Err()
 }
 
-// TestJSONTokensRebuildWhatToJSONWrites holds ToJSON's text against a rebuild
-// of the tokens it is written from, and against JSON itself, over every
-// document of the corpus.
+// TestJSONTokensRebuildWhatToJSONWrites checks, over every document of the corpus,
+// that ToJSON writes valid JSON and that its text matches a rebuild from the tokens.
 //
-// ⚠️ It compared two readings of a document until ToJSON became one of them.
-// ToJSON walked the document, recorded the text each anchor wrote and answered
-// a merge by reading its own output back, where the token converter follows
-// ast.AliasNode.Target and asks ast.MergeOf; that walk is gone. What is left to
-// compare is the separators -- the commas and colons no token carries --
-// written twice, in rebuildJSON here and in appendJSONToken.
-//
-// json.Valid is the assertion that outlived the two readings. ToJSON used to
-// write text that is no JSON document at all for two shapes, and both were
-// skipped here rather than asserted: an explicit "? <<" merge key, which wrote
-// a key with no value, and an anchor the parse read as a node of its own, which
-// wrote two root values. The emitter refuses the second and names the first
-// "<<", so every document ToJSON accepts is a JSON document and the skip is
-// gone.
+// ToJSON writes from the same tokens, so the comparison covers only the separators:
+// rebuildJSON and appendJSONToken each write the commas and colons, which no token carries.
 func TestJSONTokensRebuildWhatToJSONWrites(t *testing.T) {
 	var compared, refused int
 
@@ -106,10 +93,7 @@ func TestJSONTokensRebuildWhatToJSONWrites(t *testing.T) {
 
 		if wantErr != nil {
 			if assert.Errorf(t, gotErr, "%s: ToJSON refused %q and the tokens did not", src.name, src.text) {
-				// One emitter refuses once, so the two carry one message. They
-				// refused 97 corpus documents with different messages while
-				// each walked the document itself -- "a mapping entry holds one
-				// value" against the parse error that followed it.
+				// ToJSON and the tokens share one emitter, so they return the same message.
 				assert.Equalf(t, wantErr.Error(), gotErr.Error(), "%s: %q", src.name, src.text)
 			}
 			refused++

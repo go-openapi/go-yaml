@@ -24,40 +24,40 @@ Under `AllowDuplicateMapKey`, `a: 1` followed by `a: 2` decodes to `a: 2`. A `Ma
 value at the place the key was first written.
 
 `codec.ToJSON` and `codec.ToJSONTokens`, given `parser.WithAllowDuplicateMapKey`, write
-`{"a":1}` instead. They hand each token to the caller as the parse reaches it, so `"a":1` has
-gone out before the repeat is read, and cannot be taken back. Keeping the last value would mean
-holding back every mapping until it closes.
+`{"a":1}` instead. They return each token as the parse reaches it, so the caller already has
+`"a":1` when the repeat is read. To keep the last value, they would have to hold every mapping
+until its end.
 
-So a document read both ways under the option can give two values for one key. Leave the option
-off where a decode and a conversion must agree.
+So a document read both ways under the option can give two values for one key. Do not use
+the option if a decode and a conversion must agree.
 
 Two keys YAML tells apart that share one name, such as `1` and `"1"`, are a repeat for a
 destination keyed by name: a struct, a `map[string]T`, an inline map, or an `any` under
 `UseStringKeys`. An `any` and a `MapSlice` key entries by value and hold both.
 {{% /callout %}}
 
-{{% callout style="warning" title="`Strict()` is one option, not a posture" %}}
-`Strict()` enables `DisallowUnknownField` and nothing else. It does not refuse
-duplicate keys — those are refused by default — and it does not tighten type
-conversion. Read it as an alias, not as a mode.
+{{% callout style="warning" title="`Strict()` only rejects unknown fields" %}}
+`Strict()` enables `DisallowUnknownField` and nothing else. The decoder
+rejects duplicate keys with or without it, and it does not change type
+conversions.
 {{% /callout %}}
 
 ## Naming
 
 `UseJSONTags(bool)`, `UseInferredNames(bool)`, and `AllowFieldPrefixes` again.
-See [Struct tags](../struct-tags/) — the default reads no `json` tag at all.
+By default, the decoder does not read `json` tags. See [Struct tags](../struct-tags/).
 
 ## What a value decodes to
 
 | option | effect |
 |---|---|
 | `UseOrderedMap()` | an untyped mapping becomes a `MapSlice`, in document order, instead of a Go map |
-| `UseStringKeys()` | every mapping key reads as text, so `1.5: a` into `map[any]any` gives the string `"1.5"` rather than `float64(1.5)` |
+| `UseStringKeys()` | every mapping key reads as text, so `1.5: a` into `map[any]any` gives the string `"1.5"` and not `float64(1.5)` |
 | `ShareAliases()` | an alias decodes to the same Go value as its anchor, not an independent copy |
 | `UseJSONUnmarshaler()` | a type with only `UnmarshalJSON` gets called, with the YAML converted to JSON first |
 
-`UseOrderedMap` is the answer when order matters and the document still goes
-through the codec. When the rest of the document matters too, work on
+Use `UseOrderedMap` to keep the order of the keys in a decode. To keep the comments
+and the layout as well, work on
 [the document](../../documents/) instead.
 
 ## Anchors from elsewhere
@@ -84,17 +84,17 @@ option: its caller holds the document already. See
 `CustomUnmarshaler[T]` registers a function for
 one type, for this decode only. `CommentToMap(cm)` fills a
 [`CommentMap`](../comments/). `WithParserOptions(...)` passes
-[parser options](../../documents/parser/) through — which is how you reach
+[parser options](../../documents/parser/) to the parser, such as
 `WithYAMLVersion`.
 
 ## Four options that do nothing alone
 
-Nothing in the type of any of these says so, and none of them reports being set
-without its partner:
+These options have no effect alone, and the decoder returns no error if you set
+one without what it needs:
 
 | option | needs |
 |---|---|
 | `RecursiveDir(true)` | `ReferenceDirs` |
 | `AllowFieldPrefixes(...)` | `DisallowUnknownField` |
-| `UseInferredNames(true)` | matters only where no `yaml` tag names the field |
-| `ShareAliases()` | matters only where the document actually aliases |
+| `UseInferredNames(true)` | a field with no `yaml` tag |
+| `ShareAliases()` | a document with aliases |

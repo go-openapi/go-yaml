@@ -39,31 +39,25 @@ type SequenceNode struct {
 	// TrailingComma is the ',' after the last value of a flow sequence, as in "[a, ]", or nil.
 	TrailingComma *token.Token
 	FootComment   *CommentGroupNode
-	// StartComment is the comment closing the line the '[' stands on, as in
-	// "[ # why\n  a ]". Comment holds the one after the ']' instead, so a flow
-	// sequence written with both keeps both.
+	// StartComment is the comment on the line of the '[', as in "[ # why\n  a ]".
+	// Comment holds the one after the ']', so a flow sequence written with both keeps both.
 	//
-	// A block sequence opens on the '-' of its first entry, where a comment
-	// belongs to that entry, and never fills this.
+	// It is always nil on a block sequence, where a comment after the first '-' belongs to that entry.
 	StartComment *CommentGroupNode
-	// Duplicates holds, for the sequence an "!!omap" tag stands on, the entries
-	// whose key an earlier entry already wrote, in the order they were written.
-	// [DuplicateKey.Index] names the entry. It is nil for every other sequence.
+	// Duplicates holds the entries of an "!!omap" sequence whose key an earlier entry already wrote, in document order.
+	// [DuplicateKey.Index] gives the position of the entry.
+	// It is nil for every other sequence.
 	//
-	// The YAML 1.1 type repository holds an ordered map's keys to being unique
-	// as it holds a mapping's, and each entry is a mapping of its own, so a
-	// repeat across entries shows on no [MappingNode.Duplicates].
+	// The keys of an ordered map must be unique, as the keys of a mapping must.
+	// Each entry is a mapping of its own, so no [MappingNode.Duplicates] records a repeat across entries.
 	Duplicates []DuplicateKey
 }
 
-// Replace puts value where the value at idx stands, and returns an error where
-// idx is outside the sequence.
+// Replace sets the value at idx to value, and returns an error where idx is outside the sequence.
 //
-// The value replaced is the only thing that changes: the entry it was written
-// as and the head comment above it stay where they are, so a document renders
-// with its layout and its comments and the new value in place. Use [Clone] for
-// a value taken from elsewhere in the same document, for which
-// [Renderer.Verbatim] otherwise returns [ErrMove].
+// The entry and the head comment above it stay, so the document keeps its layout and its comments.
+// Use [Clone] for a value taken from elsewhere in the same document:
+// [Renderer.Verbatim] returns [ErrMove] for the value itself.
 func (n *SequenceNode) Replace(idx int, value Node) error {
 	if idx < 0 || idx >= len(n.Values) {
 		return fmt.Errorf(
@@ -77,18 +71,15 @@ func (n *SequenceNode) Replace(idx int, value Node) error {
 	return nil
 }
 
-// Insert puts values into the sequence before the value standing at idx, and
-// appends them where idx is len(Values). It returns an error where idx is
-// outside [0, len(Values)], and does nothing where no value is passed.
+// Insert puts values into the sequence before the value at idx, and appends them where idx is len(Values).
+// It returns an error where idx is outside [0, len(Values)], and does nothing where no value is passed.
 //
-// A parsed sequence carries Entries and ValueHeadComments beside Values, one
-// per value and read by index, so Insert grows those too and leaves a nil for
-// each inserted node: nothing wrote it in the source, and [Renderer] lays it
-// out from the tree. Both stay empty where the parse left them empty, as they
-// are for a sequence built with [Seq].
+// A parsed sequence holds Entries and ValueHeadComments beside Values, with one element per value.
+// Insert grows them too, with a nil for each new value, and [Renderer] lays the new values out from the tree.
+// Where the parse left them empty, as they are for a sequence built with [Seq], they stay empty.
 //
-// An inserted node has no place in the source, so [Renderer.Verbatim] returns
-// [ErrMove] for a node taken from elsewhere in the document. Pass [Clone] of it.
+// Pass a [Clone] of a node taken from elsewhere in the document:
+// [Renderer.Verbatim] returns [ErrMove] for the node itself.
 func (n *SequenceNode) Insert(idx int, values ...Node) error {
 	if idx < 0 || idx > len(n.Values) {
 		return fmt.Errorf(
@@ -108,13 +99,10 @@ func (n *SequenceNode) Insert(idx int, values ...Node) error {
 	return nil
 }
 
-// Remove takes the value standing at idx out of the sequence, and returns an
-// error where idx is outside it.
+// Remove removes the value at idx from the sequence, and returns an error where idx is outside it.
 //
-// The entry it was written as and the head comment above it go with it, so what
-// the document wrote for that value is gone and the values after it keep their
-// own. Remove and [SequenceNode.Insert] are how a caller splices: put the new
-// values in at idx, then remove the old one from idx+len(values).
+// Its entry and the head comment above it go too.
+// To splice, put the new values in at idx with [SequenceNode.Insert], then remove the old one from idx+len(values).
 func (n *SequenceNode) Remove(idx int) error {
 	if idx < 0 || idx >= len(n.Values) {
 		return fmt.Errorf(
@@ -131,12 +119,11 @@ func (n *SequenceNode) Remove(idx int) error {
 	return nil
 }
 
-// insertBeside opens count nil cells at idx in a slice held index-parallel with
-// [SequenceNode.Values], so that an insert does not move the entries and head
-// comments of the values standing after it.
+// insertBeside inserts count nil cells at idx in a slice parallel to [SequenceNode.Values],
+// so that each later value keeps its own entry and head comment.
 //
-// A slice the parse left empty stays empty: a sequence written without comments
-// has no ValueHeadComments, and one built by [Seq] has no Entries either.
+// It leaves an empty slice empty:
+// a sequence written without comments has no ValueHeadComments, and one built by [Seq] has no Entries either.
 func insertBeside[T any](beside []T, idx, count int) []T {
 	if len(beside) == 0 {
 		return beside
@@ -145,9 +132,8 @@ func insertBeside[T any](beside []T, idx, count int) []T {
 	return slices.Insert(beside, min(idx, len(beside)), make([]T, count)...)
 }
 
-// removeBeside closes the cell at idx in a slice held index-parallel with
-// [SequenceNode.Values], so that a removal does not move the entries and head
-// comments of the values standing after it.
+// removeBeside removes the cell at idx from a slice parallel to [SequenceNode.Values],
+// so that each later value keeps its own entry and head comment.
 func removeBeside[T any](beside []T, idx int) []T {
 	if idx >= len(beside) {
 		return beside
@@ -158,8 +144,8 @@ func removeBeside[T any](beside []T, idx int) []T {
 
 // Merge appends the values of target to n.
 //
-// The head comments of target go with its values. Where only one side holds any, the other side's values get none,
-// and where neither does, n keeps none.
+// The head comments of target go with its values.
+// When only one side has head comments, the other side's values get none.
 func (n *SequenceNode) Merge(target *SequenceNode) {
 	if len(n.ValueHeadComments) != 0 || len(target.ValueHeadComments) != 0 {
 		n.ValueHeadComments = withLength(n.ValueHeadComments, len(n.Values))
@@ -193,9 +179,7 @@ func (n *SequenceNode) GetToken() *token.Token {
 	return n.Start
 }
 
-// IsMergeKey returns whether it is a MergeKey node.
-//
-// A collection is never one: "<<" is a scalar.
+// IsMergeKey returns false: "<<" is a scalar, and a collection is never a merge key.
 func (n *SequenceNode) IsMergeKey() bool { return false }
 
 // String renders the sequence to text.

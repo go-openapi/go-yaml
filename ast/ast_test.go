@@ -17,9 +17,8 @@ func TestEscapeSingleQuote(t *testing.T) {
 }
 
 func TestDocumentNodeGetTokenWithoutBody(t *testing.T) {
-	// A document with no content has no token to point at. Reported by fuzzing
-	// the AST walk: an empty source is enough to reach this, and the walk is
-	// what a consumer looking for positions does.
+	// A document with no content has no token to point at.
+	// An empty source gives such a document, and a walk that looks for positions calls GetToken on it.
 	doc := &DocumentNode{BaseNode: BaseNode{}}
 
 	require.NotPanics(t, func() {

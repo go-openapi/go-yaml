@@ -13,20 +13,15 @@ import (
 	"github.com/go-openapi/go-yaml/token"
 )
 
-// SetComment records a comment on n, and rejects a comment of a caller's own on
-// a null the document did not write.
+// SetComment sets the comment on n, and returns an error for a new comment on a null the document did not write.
 //
-// An implicit null stands for a node that is not in the source: the value of
-// "a:" with nothing after it, the entry of a bare "-". A comment the parser
-// hangs there is a comment the document did write -- "k: # note" holds the note
-// on the null -- and it is copied back from the bytes it was read from. One a
-// caller adds has no bytes and nowhere to go: [Renderer.Verbatim] would lay the
-// null out as though it had been inserted, so "- " over "- 1" would come back
-// with an entry that was never there, reading [nil nil 1] where the document holds [nil 1].
+// Such an implicit null is the value of "a:" with nothing after it, or the entry of a bare "-".
+// It accepts a comment the parser read, such as the note of "k: # note", which is copied back from the source.
+// A comment you add has no place in the source:
+// [Renderer.Verbatim] would lay the null out as an inserted node,
+// and "- " over "- 1" would come back with an extra entry, reading [nil nil 1] where the document holds [nil 1].
 //
-// A null a caller built, and one the document spells out, both take a comment:
-// SetComment rejects only an implicit one, and only for a comment with no
-// source of its own.
+// A null you build, and one the document writes out, accept any comment.
 func (n *NullNode) SetComment(node *CommentGroupNode) error {
 	if node != nil && !fromSourceGroup(node) && n.Token != nil && n.Token.Type == token.ImplicitNullType {
 		return errors.New("this null stands for a node the document does not hold, so a comment on it has nowhere to go")
@@ -55,7 +50,7 @@ func (n *NullNode) GetValue() any {
 	return nil
 }
 
-// String returns the null as the document spelled it.
+// String returns the null as the document wrote it.
 func (n *NullNode) String() string {
 	if n.Token.Type == token.ImplicitNullType {
 		if n.Comment != nil {
@@ -82,11 +77,9 @@ func (n *NullNode) stringWithoutComment() string {
 		return ""
 	}
 
-	// The spelling the document used, not the canonical one. YAML resolves
-	// "Null", "NULL", "null" and "~" to the same node, so writing "null" for
-	// all four kept the value and lost the document -- and under a "!!str" the
-	// value went too, since the tag names the characters and "Null" is not
-	// "null".
+	// Return the text the document wrote, and not the canonical "null".
+	// YAML resolves "Null", "NULL", "null" and "~" to the same node, but under a "!!str" tag the text is the value:
+	// "!!str Null" is the string "Null", and not "null".
 	//
 	// Every other scalar node already renders from its token: "!!str True"
 	// keeps its capital T and "!!str .INF" its capitals.
@@ -167,14 +160,14 @@ func (n *FloatNode) GetToken() *token.Token {
 	return n.Token
 }
 
-// GetValue reads the float and returns it as a float64, as a [big.Float] where
-// the number reaches past what a float64 holds, or 0 where the text is not a
-// float after all. A float whose decimal exponent is past ±1000 is an infinity
-// of its sign, or zero: see [token.FloatPastRange].
+// GetValue returns the float as a float64, or as a [big.Float] when a float64 cannot hold it.
 //
-// The parser types the scalar without converting it, so the conversion happens
-// here, each time it is asked for. Use [FloatNode.Text] to read the number as
-// the document wrote it.
+// It returns 0 when the text is not a float.
+// It returns an infinity of the same sign, or zero,
+// when the decimal exponent is above 1000 or below -1000: see [token.FloatPastRange].
+//
+// The parser does not convert the scalar, so each call to GetValue converts it again.
+// Use [FloatNode.Text] to read the number as the document wrote it.
 func (n *FloatNode) GetValue() any {
 	if n.Token == nil {
 		return float64(0)
@@ -186,7 +179,8 @@ func (n *FloatNode) GetValue() any {
 		return v
 	}
 
-	// Past what a float64 reaches. See [IntegerNode.GetValue].
+	// The number is outside the range of a float64.
+	// See [IntegerNode.GetValue].
 	if v, ok := token.ParseBigFloat(n.Token.Value, n.Token.Type); ok {
 		return v
 	}
@@ -254,11 +248,10 @@ func escapeSingleQuote(s string) string {
 // quotedString writes a quoted scalar so that reading it back gives the same
 // value.
 //
-// A single-quoted scalar has no escapes: its value is the text it spells, and a
-// line break written inside one is folded away -- one break becomes a space,
-// and n+1 breaks become n breaks, with the whitespace around them dropped. Most
-// values holding a break therefore have no single-quoted spelling at all, so
-// they are written double-quoted, where a break is an escape and survives.
+// A single-quoted scalar has no escapes, and folds the line breaks inside it:
+// one break becomes a space, n+1 breaks become n breaks, and the whitespace around them is dropped.
+// Most values that hold a break therefore have no single-quoted form.
+// quotedString writes them double-quoted, with each break as an escape.
 func quotedString(n *StringNode) string {
 	if n.Token.Type == token.DoubleQuoteType || strings.ContainsAny(n.Value, "\n\r") {
 		return strconv.Quote(n.Value)
@@ -267,10 +260,9 @@ func quotedString(n *StringNode) string {
 	return escapeSingleQuote(n.Value)
 }
 
-// String string value to text with quote or literal header if required
+// String returns the string as YAML text, with its quotes or its block scalar header where it needs them.
 //
-// A node built rather than parsed carries no token, and there is nothing then
-// to say it was quoted or where it stood: it comes out as its plain value.
+// A node with no token comes out as its plain value, since nothing records its quotes.
 //
 // A plain value opening with "---" or "..." comes out single-quoted: the text
 // starts in column 0, where written plain it reads back as a document marker.
@@ -377,12 +369,11 @@ type LiteralNode struct {
 	// bytes from the end of Start to the end of Value, so the indentation of
 	// the first content line is part of it.
 	//
-	// The parser fills it for a folded scalar and leaves it empty for a literal
-	// one. Folding rewrites the line structure -- "a\nb" comes back as "a b" --
-	// so a folded scalar can only be written out again from the text it was
-	// read from; a literal scalar's value is its content exactly and needs no
-	// source. A node built by hand rather than parsed has none either, and
-	// renders as a literal.
+	// The parser fills it for a folded scalar and leaves it empty for a literal one.
+	// Folding changes the line structure, "a\nb" to "a b",
+	// so a folded scalar can only be written back from its source text.
+	// A literal scalar's value is its content, and needs no source.
+	// A node built by hand has no source either, and renders as a literal.
 	Source string
 }
 
@@ -565,14 +556,13 @@ func (n *NanNode) stringWithoutComment() string {
 	return n.Token.Value
 }
 
-// BlockSource is the block a folded scalar was written as: src from the end of
-// its header token to the end of its content token, so that the indentation of
-// the first content line stands at the front of it. A parser fills
-// [LiteralNode.Source] with it.
+// BlockSource returns the source text of a folded scalar:
+// src from the end of its header token to the end of its content token,
+// the indentation of the first content line included.
+// A parser fills [LiteralNode.Source] with it.
 //
-// Nothing for a literal scalar, whose value is its content exactly, and nothing
-// where either offset does not address its token -- a window on some other part
-// of the document is worse than no source at all.
+// It returns "" for a literal scalar, whose value is its content,
+// and when an offset does not address its token, so that Source never holds another part of the document.
 func BlockSource(src string, header, content *token.Token) string {
 	if header == nil || content == nil || header.Type != token.FoldedType {
 		return ""
@@ -583,11 +573,10 @@ func BlockSource(src string, header, content *token.Token) string {
 		return ""
 	}
 
-	// A header carrying a comment -- ">1 # indentation indicator" -- ends at
-	// the comment rather than at the break, the comment standing as a token of
-	// its own. The block begins on the next line either way, so a header that
-	// did not end one is walked to the end of its line first. Without it the
-	// block was read back with the comment text at the front of it.
+	// A header with a comment, such as ">1 # indentation indicator", ends at the comment and not at the break,
+	// because the comment is a token of its own.
+	// The block starts on the next line, so skip to the end of the header's line.
+	// Without this, the block's text would start with the comment.
 	if start > 0 && !isLineBreak(src[start-1]) {
 		for start < end && !isLineBreak(src[start]) {
 			start++

@@ -22,9 +22,6 @@ import (
 // Recognizing a marker is where "---" and "..." are alike; what may follow one on the line is not. Both cases below
 // scan to a marker and a string, and the parser then refuses "... x" with "a '...' line must hold nothing after the marker" while "--- x"
 // reads as the document "x". The scanner has no document-level state, so it draws no such line.
-//
-// Before this test the package asserted token.DocumentEndType nowhere and token.DocumentHeaderType once, in a
-// block-scalar case that happened to open with a marker.
 func TestTokenizeDocumentMarkers(t *testing.T) {
 	t.Parallel()
 
@@ -227,9 +224,9 @@ func documentMarkerTestCases() iter.Seq[testscanner.Case] {
 // TestAMarkerEndsABlockScalarOnItsFirstLine checks a "---" or "..." at column 1 on the first line of a block scalar.
 //
 // The marker ends the scalar before any content, as it does on any later line: c-forbidden bars it from content.
-// Scanner.readMultiLineBreak looks for a marker after each content line, and Scanner.scanMultiLineHeader did not look
-// after the header's line, so "|" over "---" read as the value "---\n" in one document. An indented "---" and "---x"
-// stay content.
+// Scanner.readMultiLineBreak looks for a marker after each content line,
+// and Scanner.scanMultiLineHeader after the header's line.
+// An indented "---" and "---x" stay content.
 func TestAMarkerEndsABlockScalarOnItsFirstLine(t *testing.T) {
 	t.Parallel()
 

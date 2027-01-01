@@ -22,8 +22,8 @@ import (
 // The tests of this file count allocations. The race detector makes sync.Pool drop objects at random, and allocates on
 // its own, so the counts hold only without it.
 
-// TestCanEncodeByMarshalerDoesNotBoxAString covers the allocation canEncodeByMarshaler made on every value it was
-// asked about: v.Interface() boxes a string into 16 bytes.
+// TestCanEncodeByMarshalerDoesNotBoxAString checks that canEncodeByMarshaler allocates nothing for a string.
+// Calling v.Interface() would box it into 16 bytes, for every value the encoder tests.
 func TestCanEncodeByMarshalerDoesNotBoxAString(t *testing.T) {
 	e := &Encoder{}
 	v := reflect.ValueOf([]string{"key"}).Index(0)
@@ -32,16 +32,13 @@ func TestCanEncodeByMarshalerDoesNotBoxAString(t *testing.T) {
 	assert.Zero(t, testing.AllocsPerRun(100, func() { _ = e.canEncodeByMarshaler(v) }))
 }
 
-// TestJSONTokensAllocateNothingPerValue holds the token walk to a fixed number
-// of allocations on top of its parse, whatever the document's length.
+// TestJSONTokensAllocateNothingPerValue checks
+// that the token walk makes a fixed number of allocations on top of its parse, whatever the length of the document.
 //
-// A fresh buffer for every number and a keys slice grown from nothing for every
-// mapping made the token walk allocate 166,790 times on golang_source, where
-// ToJSON allocates 207. ToJSON is to run on this walk, so an allocation per
-// value here is one in every conversion. The parse allocates in proportion to
-// the document by itself, so a walk handing its nodes to a visitor that does
-// nothing is measured on the same source and taken away. ToJSONTokens takes its
-// parser from the pool, so the walk measured takes and returns its own the same way.
+// ToJSON runs on this walk, so an allocation per value here is one in every conversion.
+// The parse itself allocates in proportion to the document.
+// So the test measures a walk with a visitor that does nothing on the same source, and subtracts it.
+// ToJSONTokens takes its parser from the pool, so the measured walk takes and returns its own the same way.
 func TestJSONTokensAllocateNothingPerValue(t *testing.T) {
 	overWalk := func(src []byte) float64 {
 		tokens := testing.AllocsPerRun(5, func() {

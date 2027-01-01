@@ -25,7 +25,8 @@ type jsonOnly struct{}
 
 func (jsonOnly) MarshalJSON() ([]byte, error) { return []byte(`"x"`), nil }
 
-// boxedMarshalerKind is the type switch canEncodeByMarshaler ran on a boxed value before it decided from the type.
+// boxedMarshalerKind returns the kind of a boxed value with a type switch.
+// TestMarshalerKindOfMatchesTheTypeSwitch compares marshalerKindOf with it.
 func boxedMarshalerKind(iface any) marshalerKind {
 	switch iface.(type) {
 	case ast.Node:
@@ -40,8 +41,8 @@ func boxedMarshalerKind(iface any) marshalerKind {
 	return encodedByTheEncoder
 }
 
-// TestMarshalerKindOfMatchesTheTypeSwitch checks marshalerKindOf against the type switch it replaces, on a value of
-// each case, a value that falls through, and the same values held in an interface.
+// TestMarshalerKindOfMatchesTheTypeSwitch compares marshalerKindOf with the type switch of boxedMarshalerKind,
+// on a value of each case, a value that matches none, and the same values held in an interface.
 func TestMarshalerKindOfMatchesTheTypeSwitch(t *testing.T) {
 	values := []any{
 		"s", 1, 1.5, true,

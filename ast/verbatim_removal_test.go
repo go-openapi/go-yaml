@@ -15,15 +15,10 @@ import (
 	"github.com/go-openapi/go-yaml/parser"
 )
 
-// TestVerbatimFileLeavesOutARemovedNode checks that VerbatimFile writes a tree
-// that lost a node the document holds without it.
+// TestVerbatimFileLeavesOutARemovedNode removes a node from a parsed tree and checks that VerbatimFile leaves it out.
 //
-// The copy runs forward to each token the tree hands over, and a removed node's
-// text stood between two of them, so it was written back: removing an entry or
-// a whole document gave the document unchanged, with a nil error. The lines
-// holding the node go, and so does a comment above it that no node the tree
-// holds carries; a comment above the next entry and a blank line the author
-// left stay.
+// The lines of the node go, and so does the comment above it.
+// A comment above the next entry stays, and so does a blank line that the author left.
 func TestVerbatimFileLeavesOutARemovedNode(t *testing.T) {
 	for _, tc := range []struct {
 		name, src, want string
@@ -44,7 +39,7 @@ func TestVerbatimFileLeavesOutARemovedNode(t *testing.T) {
 		}},
 		{"a sequence entry", "- 1\n- 2\n- 3\n", "- 1\n- 3\n", dropItem(1)},
 		{"the first sequence entry", "- 1\n- 2\n", "- 2\n", dropItem(0)},
-		// The ',' after a flow entry stands on its line, and was written as a token with the line kept.
+		// The ',' after a flow entry goes with its line.
 		{"a flow sequence entry on its own line", "[\n  1,\n  2,\n  3\n]\n", "[\n  1,\n  3\n]\n", dropItem(1)},
 		{"the last one before a trailing comma", "[\n  1,\n  2,\n]\n", "[\n  1,\n]\n", dropItem(1)},
 		{"a document", "a: 1\n---\nb: 2\n---\nc: 3\n", "a: 1\n---\nc: 3\n", dropDocument(1)},
@@ -141,11 +136,10 @@ func dropDocument(i int) func(*ast.File) {
 // TestVerbatimFileWritesASequenceParsedWithoutComments checks the "-" of a block
 // sequence the tree records no entry for.
 //
-// A parse without parser.WithComments builds no SequenceNode.Entries, so no node
-// hands a "-" over and the copy writes it as the layout in front of the value.
-// Read as text a removed entry left behind, "- a" at the start of a document
-// was refused with ErrRemove, and "-" over "  x" lost its dash and read back as
-// the scalar "x".
+// A parse without parser.WithComments builds no SequenceNode.Entries,
+// so no node carries the "-", and the copy writes it as the layout in front of the value.
+// It must not take the "-" for the text of a removed entry:
+// without it, "-" over "  x" would read back as the scalar "x".
 func TestVerbatimFileWritesASequenceParsedWithoutComments(t *testing.T) {
 	for _, src := range []string{
 		"- plain",

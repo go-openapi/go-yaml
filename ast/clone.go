@@ -7,20 +7,15 @@ import "github.com/go-openapi/go-yaml/token"
 
 // Clone returns a copy of n that the document does not hold.
 //
-// Use it to put a parsed node somewhere else in the tree. A node read from a
-// document is written back by copying the bytes it was read from, and that copy
-// runs forward through the document once, so a node is written once and where
-// the document wrote it. A node reached from a second place has no source ahead
-// of the copy and is written as nothing; a node moved leaves its bytes where
-// they were. A clone claims no source, so [Renderer.Verbatim] lays it out where
-// it was put, the way it does a node built by hand.
+// Use it to put a parsed node in a second place in the tree, or in a new one.
+// [Renderer.Verbatim] copies a parsed node from the bytes it was read from, in one forward pass over the source,
+// so it cannot write the node twice or out of order: it returns [ErrMove].
+// A clone has no source, so Verbatim lays it out where it is, as it does a node built by hand.
 //
-// The copy owns its own tokens and comments. Two things are carried as they
-// are, being references to nodes the clone does not own: [AliasNode.Target] and
-// [DocumentNode.Anchors]. The path [Node.GetPath] returns is dropped, since it
-// names where the original stood and not where the copy is going: GetPath
-// returns "" on every node of the copy. Use [Node.SetPathNode] to give a copy a
-// path.
+// The copy owns its tokens and comments.
+// It shares the nodes that [AliasNode.Target] and [DocumentNode.Anchors] point to.
+// It has no path, because the original's path does not hold for it:
+// [Node.GetPath] returns "" on every node of the copy until [Node.SetPathNode] sets one.
 func Clone(n Node) Node {
 	switch node := n.(type) {
 	case nil:
@@ -72,8 +67,8 @@ func Clone(n Node) Node {
 	}
 }
 
-// cloneNode is Clone for a field, keeping a nil field nil rather than turning it
-// into a non-nil interface holding a nil pointer.
+// cloneNode clones the node in a field.
+// It returns nil for a nil field, and not a non-nil interface holding a nil pointer.
 func cloneNode(n Node) Node {
 	if n == nil {
 		return nil
@@ -95,8 +90,8 @@ func cloneKey(n MapKeyNode) MapKeyNode {
 	return cloned
 }
 
-// clone copies what every node carries. The path is dropped: it records where
-// the original stood, and a copy is being put somewhere else.
+// cloneBase copies the comments of a node.
+// It drops the path, which gives the place of the original and not of the copy.
 func cloneBase(n BaseNode) BaseNode {
 	return BaseNode{
 		Comment:     n.Comment.Clone(),
@@ -298,9 +293,9 @@ func (n *SequenceNode) Clone() *SequenceNode {
 	for i, comment := range n.ValueHeadComments {
 		cloned.ValueHeadComments[i] = comment.Clone()
 	}
-	// Entries is read by index with Values, and a parsed entry holds the same node as Values does: the copy shares
-	// the cloned value, as the original shares it. Cloned twice, each nested sequence doubled the work, so a clone
-	// cost 2^depth, and the copy's Values and Entries held two different nodes.
+	// A parsed entry holds the same node as Values does at its index, so the copy shares the cloned value too.
+	// Do not clone the value twice: nested sequences would take 2^depth clones,
+	// and Values and Entries would hold two different nodes.
 	cloned.Entries = make([]*SequenceEntryNode, len(n.Entries))
 	for i, entry := range n.Entries {
 		if entry != nil && i < len(n.Values) && entry.Value == n.Values[i] {

@@ -86,20 +86,6 @@ func decoderScientificNotationCases() iter.Seq[decoderScientificNotationCase] {
 	})
 }
 
-// A number past big.Float's exponent decoded to zero.
-//
-// The parser reads a number no machine type holds as a big.Int or a big.Float.
-// A big.Float keeps its exponent in an int32, so past 1e2147483647 there was no
-// big.Float to build -- and the decoder fell back to a float64, which cannot
-// hold it either and came back as zero. Nothing was reported.
-//
-// A float whose decimal exponent is past ±1000 now reads as an infinity of its
-// sign, or zero, before any big.Float is built: see token.FloatPastRange.
-//
-// ToJSON writes what the document said, and JSON puts no bound on the
-// magnitude of a number. Found by regenerating the corpus on 2026-09-10,
-// through the seed set fuzzseeds.All() draws from it.
-
 func decoded(t *testing.T, src string) any {
 	t.Helper()
 
@@ -109,7 +95,11 @@ func decoded(t *testing.T, src string) any {
 	return v.(map[string]any)["a"]
 }
 
-// TestFixedANumberPastBigFloatIsAnInfinity: each of these came back as zero.
+// TestFixedANumberPastBigFloatIsAnInfinity checks a float whose decimal exponent is past +1000.
+// The decoder reads it as an infinity of its sign.
+// See token.FloatPastRange.
+//
+// A big.Float keeps its exponent in an int32, so it cannot hold a number past 1e2147483647.
 func TestFixedANumberPastBigFloatIsAnInfinity(t *testing.T) {
 	for tc := range fixedANumberPastBigFloatIsAnInfinityCases() {
 		assert.Equal(t, tc.want, decoded(t, tc.src), "%q", tc.src)
@@ -153,8 +143,8 @@ func aWideNumberBelowThatBoundIsKeptCases() iter.Seq[aWideNumberBelowThatBoundIs
 	})
 }
 
-// TestToJSONKeepsTheNumberWhateverItsWidth holds the half that is right, so a
-// fix to the decoder does not take it along.
+// TestToJSONKeepsTheNumberWhateverItsWidth checks that ToJSON writes the digits of the document.
+// JSON sets no bound on the magnitude of a number.
 func TestToJSONKeepsTheNumberWhateverItsWidth(t *testing.T) {
 	for tc := range toJSONKeepsTheNumberWhateverItsWidthCases() {
 		out, err := codec.ToJSON([]byte(tc.src))
@@ -190,13 +180,8 @@ func typeName(v any) string {
 	}
 }
 
-// TestFixedAnIntTagOnAWideIntegerKeepsItsDigits: `!!int` on an integer past a
-// machine word converts to the number, as the same integer untagged always did.
-//
-// taggedInteger read the text with strconv.ParseInt and the converter wrote the
-// int64 it got back, so every wide integer came out as math.MinInt64 whatever
-// its value and whatever its sign. It reads token.ParseBigInteger now, which is
-// what ast.IntegerNode.GetValue reads for the untagged spelling.
+// TestFixedAnIntTagOnAWideIntegerKeepsItsDigits checks that ToJSON writes an integer wider than a machine word
+// with all its digits under "!!int", as it does without the tag.
 func TestFixedAnIntTagOnAWideIntegerKeepsItsDigits(t *testing.T) {
 	for tc := range fixedAnIntTagOnAWideIntegerKeepsItsDigitsCases() {
 		out, err := codec.ToJSON([]byte(tc.src))
@@ -230,17 +215,13 @@ func fixedAnIntTagOnAWideIntegerKeepsItsDigitsCases() iter.Seq[fixedAnIntTagOnAW
 	})
 }
 
-// TestBigNumberReachesTheDecoder holds what a document's number does when no
-// native type has room for it.
+// TestBigNumberReachesTheDecoder checks a number that no native type can hold.
 //
-// YAML 1.2 puts no bound on an integer -- "arbitrary sized finite mathematical
-// integers" -- and none on a float beyond the implementation's. So a number is
-// read exactly and handed to the decoder, which decides what to do with it,
-// rather than truncated on the way. "!!int 18446744073709551616" used to
-// decode as math.MaxInt64, silently.
-//
-// The plain, untagged forms still resolve to a string until the scanner types
-// scalars by their grammar; the tag is how one reaches the integer node today.
+// YAML 1.2 sets no bound on an integer ("arbitrary sized finite mathematical integers"),
+// and none on a float beyond the implementation's.
+// So the parser reads the number exactly, and the destination decides:
+// an any holds a *big.Int, an int64 overflows with an error,
+// a float64 takes the nearest value and a string keeps the digits.
 func TestBigNumberReachesTheDecoder(t *testing.T) {
 	const (
 		pastUint64 = "18446744073709551616" // 2^64
@@ -286,16 +267,11 @@ func TestBigNumberReachesTheDecoder(t *testing.T) {
 	})
 }
 
-// TestAWideNumberIsRefusedAndAnInfinityIsNot holds the line between the two.
+// TestAWideNumberIsRefusedAndAnInfinityIsNot checks that a float64 accepts an infinity the document writes,
+// and rejects a number too wide for it.
 //
-// ±Inf is a float64 like any other, and a document naming one gets it: ".inf"
-// resolves to an ast.InfinityNode, which holds a float64 already. A number
-// whose digits are finite and too wide resolves to a *big.Float, and a float64
-// of ±Inf from those has lost the number rather than named it -- that one is
-// refused, where before it was answered with +Inf and nothing said.
-//
-// The two are told apart by where they arrive from and not by the value, which
-// is why this is worth a test: the routing is what makes it work.
+// ".inf" resolves to an ast.InfinityNode, which holds a float64.
+// "1e400" resolves to a *big.Float, and converting it to a float64 would give +Inf and lose the number.
 func TestAWideNumberIsRefusedAndAnInfinityIsNot(t *testing.T) {
 	t.Run("an infinity the document named", func(t *testing.T) {
 		for _, src := range []string{"a: .inf\n", "a: .Inf\n", "a: -.inf\n", "a: !!float .inf\n"} {
@@ -313,7 +289,7 @@ func TestAWideNumberIsRefusedAndAnInfinityIsNot(t *testing.T) {
 			var f32 struct{ A float32 }
 			assert.Errorf(t, codec.Unmarshal([]byte(src), &f32), "%q read as %v", src, f32.A)
 
-			// Whole, where the caller asks for it whole.
+			// A *big.Float holds the number.
 			var wide struct{ A *big.Float }
 			require.NoErrorf(t, codec.Unmarshal([]byte(src), &wide), "%q", src)
 			assert.Falsef(t, wide.A.IsInf(), "%q read as %v", src, wide.A)
@@ -333,17 +309,11 @@ func TestAWideNumberIsRefusedAndAnInfinityIsNot(t *testing.T) {
 	})
 }
 
-// TestFixedAFloatUnderAnIntegerTagIsRefused holds both readers to the complete
-// representation.
+// TestFixedAFloatUnderAnIntegerTagIsRefused checks that the decoder and ToJSON reject a float under "!!int".
 //
-// tag:yaml.org,2002:int names the whole numbers, so a float under "!!int" is a
-// tag that does not hold. The library used to resolve it and truncate: "1.9"
-// came back 1. That lenience carried the infinities and the NaN in with it,
-// where there is nothing to truncate to -- castToInteger converted them with
-// Go's int(v), and the Go specification leaves the result outside the integer
-// range to the implementation. On amd64 ".inf", "-.inf" and ".nan" all decoded
-// to -9223372036854775808, so a caller could not tell the three apart, and
-// "1e400" decoded to 0.
+// tag:yaml.org,2002:int names the whole numbers.
+// Truncating "1.9" to 1 would lose the fraction, and an infinity or a NaN has no integer to truncate to:
+// the Go specification leaves the result of int(v) to the implementation there.
 func TestFixedAFloatUnderAnIntegerTagIsRefused(t *testing.T) {
 	for tc := range fixedAFloatUnderAnIntegerTagIsRefusedCases() {
 		var v any
@@ -361,9 +331,8 @@ func TestFixedAFloatUnderAnIntegerTagIsRefused(t *testing.T) {
 	})
 
 	t.Run("and a tagged and an untagged integer are one key", func(t *testing.T) {
-		// "!!int 1" decoded to int(1) and "1" to uint64(1): two keys to a Go
-		// map, so an own "!!int 1" did not beat the "1" a "<<" brought in and
-		// the mapping held both entries, whichever side carried the tag.
+		// Both must decode to one Go type.
+		// An int(1) and a uint64(1) are two keys of a Go map, and the own key would not override the merged one.
 		for _, pair := range [][2]string{{"1", "!!int 1"}, {"!!int 1", "1"}, {"-1", "!!int -1"}} {
 			src := "%YAML 1.1\n---\na: &m\n  ? " + pair[0] + "\n  : merged\n" +
 				"b:\n  <<: *m\n  ? " + pair[1] + "\n  : own\n"
@@ -391,8 +360,7 @@ func TestFixedAFloatUnderAnIntegerTagIsRefused(t *testing.T) {
 		}
 	})
 
-	// ToJSON reads the same verdict, so it refuses the same documents. The
-	// house rule is strict by default, and parser.WithLaxTags relaxes both.
+	// ToJSON rejects the same documents, and parser.WithLaxTags relaxes both readers.
 	t.Run("and the JSON converter refuses them too", func(t *testing.T) {
 		for _, src := range []string{"k: !!int 1.9\n", "k: !!int 1e3\n", "k: !!int 1e400\n"} {
 			_, err := codec.ToJSON([]byte(src))
@@ -455,17 +423,11 @@ func laxIntTagReadsTheTextCases() iter.Seq[laxIntTagReadsTheTextCase] {
 	})
 }
 
-// TestTheTwoReadersAgreeOnATaggedNumber holds ToJSON to the decoder, spelling
-// by spelling and version by version.
+// TestTheTwoReadersAgreeOnATaggedNumber checks that ToJSON writes the number the decoder reads from a tagged scalar,
+// for each form of a YAML 1.1 number.
 //
-// Both read ast.Resolution, so they refuse the same documents. They disagreed
-// about what the ones they accept mean: codec.taggedInteger and
-// codec.taggedFloat sniffed Resolution.Text again with
-// token.ScalarType(text, token.Schema12), a third copy of the fault ast had, so
-// they never saw the base the document's own schema gave the digits. Under
-// %YAML 1.1 "!!int 0b101" decoded to 5 and ToJSON wrote 0, "!!int 190:20:30"
-// decoded to 685230 and ToJSON wrote 0, and "!!int 017" decoded to 15 and
-// ToJSON wrote 17. They read Resolution.Type now.
+// The version of the document sets the base of the digits:
+// under %YAML 1.1, "!!int 0b101" is 5, "!!int 190:20:30" is 685230 and "!!int 017" is 15.
 func TestTheTwoReadersAgreeOnATaggedNumber(t *testing.T) {
 	const under11 = "%YAML 1.1\n---\n"
 
@@ -481,9 +443,7 @@ func TestTheTwoReadersAgreeOnATaggedNumber(t *testing.T) {
 		assert.Equalf(t, `{"k":`+tc.json+"}", strings.TrimSpace(string(got)), "ToJSON %q", tc.body)
 	}
 
-	// A number no float64 holds keeps its magnitude in JSON, which writes the
-	// digits and has no float64 to overflow -- the digits the document wrote,
-	// where reading them into a *big.Float first respelled them as 1e+400.
+	// ToJSON writes the digits of the document, so a number no float64 holds keeps its magnitude.
 	t.Run("and a number past float64 keeps its magnitude", func(t *testing.T) {
 		got, err := codec.ToJSON([]byte("k: !!float 1e400\n"))
 		require.NoError(t, err)
@@ -509,21 +469,13 @@ func theTwoReadersAgreeOnATaggedNumberCases() iter.Seq[theTwoReadersAgreeOnATagg
 	})
 }
 
-// TestQuotingAScalarDoesNotChangeWhatItsTagMakesOfIt.
+// TestQuotingAScalarDoesNotChangeWhatItsTagMakesOfIt checks that `!!int "017"` and `!!int 017` read alike.
 //
-// YAML 1.2.2 §3.3.2 gives a non-specific tag -- "!" to a non-plain scalar, "?"
-// to everything else -- only to a node *lacking* an explicit tag. A node
-// carrying one has no non-specific tag to resolve, so `!!int "017"` and
-// `!!int 017` are one node: the same tag over the same content. Nothing in the
-// spec lets them differ.
+// YAML 1.2.2 section 3.3.2 gives a non-specific tag,
+// "!" for a non-plain scalar and "?" for any other node, only to a node that has no explicit tag.
+// So the two are one node: the same tag over the same content.
 //
-// Three readings told them apart. ast.readsAs keyed the spelling rules on the
-// type the scanner gave the scalar, which types a plain scalar and not a quoted
-// one; Decoder.taggedValue resolved the node rather than the tagged text; and
-// codec.castToInteger read that text under a fixed 1.2 schema. Under
-// %YAML 1.1, `!!int "017"` came back 17 where `!!int 017` was 15 -- both
-// integers, no error, two units gone -- and `!!int "0b101"` was 0 where the
-// plain spelling was 5.
+// The scanner types a plain scalar and not a quoted one, so a reader that relied on that type would tell them apart.
 func TestQuotingAScalarDoesNotChangeWhatItsTagMakesOfIt(t *testing.T) {
 	texts := []string{
 		"0x10", "0o17", "017", "09", "0b101", "1_000", "190:20:30", "0X10", "-0x10",
@@ -552,12 +504,9 @@ func TestQuotingAScalarDoesNotChangeWhatItsTagMakesOfIt(t *testing.T) {
 	}
 }
 
-// TestAnInfinityUnderAFloatTagKeepsItsValue guards the branch that reads one.
+// TestAnInfinityUnderAFloatTagKeepsItsValue checks the infinities and NaN under "!!float".
 //
-// token.ParseFloat goes through shapeOfTypedNumber, which has no case for
-// InfinityType or NanType and reports false for both, so a taggedFloat routing
-// them through it answered 0 -- the incomplete representation ruled out for
-// "!!int" on 2026-09-09, arriving by another door.
+// token.ParseFloat returns false for InfinityType and NanType, so they need a branch of their own.
 func TestAnInfinityUnderAFloatTagKeepsItsValue(t *testing.T) {
 	for tc := range anInfinityUnderAFloatTagKeepsItsValueCases() {
 		var v map[string]any
@@ -591,12 +540,10 @@ type (
 	ratio32 float32
 )
 
-// TestAStringFillsANamedFloatType covers a string read into a float field
-// through strconv.ParseFloat, which is how a quoted "1e3" fills one.
+// TestAStringFillsANamedFloatType checks that a quoted "1e3" fills a float field through strconv.ParseFloat,
+// where the field has a named float type.
 //
-// The value used to come back as a plain float64 or float32, and setting it
-// on a field of a named float type panicked with "reflect.Set: value of type
-// float64 is not assignable to type ratio".
+// The value must be converted to the named type: reflect.Set panics on a plain float64.
 func TestAStringFillsANamedFloatType(t *testing.T) {
 	for _, src := range []string{`v: "1e3"`, `v: !!str 1e3`} {
 		t.Run(src, func(t *testing.T) {
@@ -619,19 +566,11 @@ func TestAStringFillsANamedFloatType(t *testing.T) {
 	require.Error(t, codec.Unmarshal([]byte(`v: "abc"`), &named))
 }
 
-// TestASignedInfinityResolves covers the "+" spellings of an infinity, which
-// the 1.2 core schema admits and this library read as text.
+// TestASignedInfinityResolves checks that "+.inf", "+.Inf" and "+.INF" resolve to +Inf under the 1.2 core schema.
 //
-// The float production is `[-+]? ( \.inf | \.Inf | \.INF )`, so "+.inf" names
-// the same value ".inf" does. token.reservedInfKeywords listed the six unsigned
-// and "-" spellings and left the three "+" ones out, so the scalar never
-// resolved and every destination saw a string: an "any" held "+.inf", a
-// float64 field took the zero, and ToJSON wrote {"a":"+.inf"} where the same
-// value spelled ".inf" is refused outright.
-//
-// go.yaml.in/yaml/v3 v3.0.5 and libfyaml 1.0.0b1 both read +.inf and +.INF as
-// infinity. A NaN is the control: 1.2 spells it `\.nan | \.NaN | \.NAN` with no
-// sign, so "+.nan" is a string in all three.
+// The float production is `[-+]?(\.inf|\.Inf|\.INF)`.
+// go.yaml.in/yaml/v3 v3.0.5 and libfyaml 1.0.0b1 both read +.inf and +.INF as an infinity.
+// A NaN takes no sign: 1.2 writes it `\.nan | \.NaN | \.NAN`, so "+.nan" is a string in all three.
 func TestASignedInfinityResolves(t *testing.T) {
 	t.Run("into an any", func(t *testing.T) {
 		for tc := range aSignedInfinityResolvesCases() {
@@ -692,8 +631,8 @@ func aSignedInfinityResolvesCases() iter.Seq[aSignedInfinityResolvesCase] {
 // decodeNumberFormCases covers the number forms of the YAML 1.2 core schema, and the YAML 1.1 forms it reads as strings.
 func decodeNumberFormCases() iter.Seq[decodeCase] {
 	return slices.Values([]decodeCase{
-		// YAML 1.1 wrote binary integers as "0b...". The 1.2 core schema has
-		// no such form, so these resolve to strings until WithYAML11 exists.
+		// YAML 1.1 writes binary integers as "0b...".
+		// The 1.2 core schema has no such form, so these resolve to strings.
 		{
 			name:   "number/binary-is-string",
 			source: "v: 0b10",
@@ -965,15 +904,13 @@ func decodeFloatRangeCases() iter.Seq[decodeCase] {
 	})
 }
 
-// A float decoded into a Go integer came back wrong and with no error.
+// TestFixedAFloatIntoAnIntegerIsExactOrRefused checks a float decoded into a Go integer.
 //
-// The bound checks compared a float64 with math.MaxInt64 and math.MaxUint64,
-// which round up to 2^63 and 2^64 as floats, so a float at the bound passed and
-// the conversion wrapped: 2^63 read as math.MinInt64 on amd64. The signed case
-// had no lower bound, and a fraction was truncated, 1.5 reading as 1.
+// A whole float inside the range of the type keeps its value.
+// A fraction is a type mismatch, and a whole float outside the range is an overflow.
 //
-// A fraction into an integer is now a type mismatch, and a whole float outside
-// the type's range is an overflow.
+// math.MaxInt64 and math.MaxUint64 round up to 2^63 and 2^64 as floats,
+// so comparing a float with them would accept 2^63, which wraps to math.MinInt64 on amd64.
 func TestFixedAFloatIntoAnIntegerIsExactOrRefused(t *testing.T) {
 	t.Run("a whole float in range keeps its value", func(t *testing.T) {
 		var v struct {

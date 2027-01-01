@@ -84,7 +84,7 @@ func parsePathDot(b *PathBuilder, buf string, cursor int) (*PathBuilder, string,
 	cursor++ // skip . character
 	start := cursor
 
-	// A name opening with a single quote runs to the closing one.
+	// A name that starts with a single quote ends at the closing one.
 	if cursor < length && buf[cursor] == '\'' {
 		return parseQuotedKey(b, buf, cursor)
 	}
@@ -184,7 +184,7 @@ func parsePathIndex(b *PathBuilder, buf string, cursor int) (*PathBuilder, strin
 		}
 		num, err := strconv.ParseUint(numOrAll, 10, 0)
 		if err != nil {
-			// The scan admits only digits here, so the one error left is an index too large for a uint.
+			// numOrAll holds only digits here, so the only possible error is an index too large for a uint.
 			return nil, "", 0, fmt.Errorf("index %s at %d: %w", numOrAll, start, errors.Join(ErrInvalidPathString, err))
 		}
 		return b.Index(uint(num)), buf, cursor + 1, nil

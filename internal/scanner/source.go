@@ -11,27 +11,30 @@ import (
 	"github.com/go-openapi/go-yaml/token"
 )
 
-// maxSourceLen is the longest source the scanner reads: 1 TiB less one byte, or math.MaxInt on a 32-bit build.
+// maxSourceLen is the length of the longest source the scanner reads:
+// 1 TiB less one byte, or math.MaxInt on a 32-bit build.
 //
-// [token.Position] packs the offset in [token.OffsetBits]. An offset stands at most one past the last byte, at
-// the length of the source, so the length must fit those bits.
+// [token.Position] packs the offset in [token.OffsetBits].
+// The largest offset is one past the last byte,
+// which equals the length of the source, so the length must fit those bits.
 //
-// Lines and columns are int32, and a source over 2 GiB can hold more of them than that.
-// [lineLimits] refuses such a source, and an indent too wide for [token.IndentBits], in a second check.
+// Lines and columns are int32, which a source over 2 GiB can exceed.
+// [lineLimits] rejects such a source, and an indent too wide for [token.IndentBits], in a second check.
 const maxSourceLen = min(1<<token.OffsetBits, math.MaxInt+1) - 1
 
-// lineLimits bounds the numbers a source's lines put in a [token.Position].
+// lineLimits holds the limits on the lines of a source, so that every position in it fits a [token.Position].
 //
-// A column stands at most one past the last byte of its line, and an indent counts the blanks the line opens with, so
-// the length of a line bounds its column and its indent. The number of line breaks bounds the line.
+// A column is at most one past the last byte of its line, and an indent counts the blanks at the start of the line.
+// So the length of a line bounds its column and its indent.
+// The number of line breaks bounds the line number.
 //
-// The limits are values so that a test can check each refusal at its edge on a source of a few bytes.
+// The limits are fields so that a test can check each of them exactly, with a source of a few bytes.
 type lineLimits struct {
-	// indent is the widest run of blanks a line may open with.
+	// indent is the maximum number of blanks at the start of a line.
 	indent int
-	// width is the longest line in bytes, its break left out.
+	// width is the maximum length of a line in bytes, without its break.
 	width int
-	// breaks is the most line breaks a source may hold.
+	// breaks is the maximum number of line breaks in a source.
 	breaks int
 }
 
@@ -44,9 +47,9 @@ var sourceLines = lineLimits{
 
 // check returns an error if a line of text passes the limits.
 //
-// A source no longer than the smallest limit cannot pass any of them, and check returns at once: that is every
-// source under 16 MiB. A longer one costs a strings.IndexByte for each line, and a closer look only at lines longer
-// than the indent limit. The breaks are counted only when the source is longer than the break limit.
+// It returns at once for a source no longer than the smallest limit, which is every source under 16 MiB.
+// A longer one costs a strings.IndexByte for each line, and a closer look only at lines longer than the indent limit.
+// It counts the breaks only when the source is longer than the break limit.
 func (l lineLimits) check(text string) error {
 	if len(text) <= min(l.indent, l.width) {
 		return nil
@@ -103,8 +106,8 @@ func (l lineLimits) checkLines(seg string, from int) error {
 	return nil
 }
 
-// validateSource checks the source before the scan reads a byte of it, and returns the offsets of the characters only
-// a quoted scalar may hold.
+// validateSource checks the source before the scan starts,
+// and returns the offsets of the characters that are valid only in a quoted scalar.
 func validateSource(text string) ([]int, error) {
 	if err := checkSourceSize(text); err != nil {
 		return nil, err
@@ -113,7 +116,7 @@ func validateSource(text string) ([]int, error) {
 	return validateStream(text)
 }
 
-// validateJSONSource checks a JSON source before the scan reads a byte of it.
+// validateJSONSource checks a JSON source before the scan starts.
 func validateJSONSource(text string) error {
 	if err := checkSourceSize(text); err != nil {
 		return err
@@ -131,18 +134,18 @@ func checkSourceSize(text string) error {
 	return sourceLines.check(text)
 }
 
-// sourceRefusal returns the error for a source the scanner does not read, at the start of the stream.
+// sourceRefusal returns an error with the message msg, at the start of the stream,
+// for a source the scanner does not read.
 func sourceRefusal(msg string) error {
 	return ErrInvalidToken(msg, token.Invalid("", token.At(1, 1, 0, 0)))
 }
 
-// sourceTooLong reports whether the scanner refuses a source of n bytes.
+// sourceTooLong reports whether n bytes is too long for a source.
 //
-// It stands apart from validateSource so that a test can check the bound at its edge.
-// No test allocates a terabyte to reach the refusal itself.
+// It is a separate function so that a test can check the exact limit without allocating a terabyte.
 func sourceTooLong(n int) bool { return n > maxSourceLen }
 
-// posInt narrows an int count to the int32 that [token.Position] stores for a line or a column.
+// posInt converts an int count to the int32 that [token.Position] stores for a line or a column.
 //
 // The scanner counts in int, and only Line and Column are narrower.
 // See lineLimits for why the conversion cannot wrap.

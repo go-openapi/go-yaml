@@ -14,40 +14,35 @@ import (
 
 // The grouping as a state machine.
 //
-// The passes it replaces each walked every token of every run and handed the
-// whole run to the next: eight walks and eight buffers for a document, and
-// 4,318,536 token visits for the 539,817 tokens of the workloads. Only 46.2% of
-// tokens mean anything to any pass -- a String, an Integer or a Float reaches
-// none of them -- so most of that was carrying a token from one buffer to the
-// next.
+// Each token goes through the stages one at a time, before the next token is read.
+// A stage that does not read the token's type passes it on, for the cost of a type test.
+// A stage that holds a token keeps it until a later token settles how to group it.
 //
-// Here a token walks the stages instead, one at a time. A stage that has no
-// interest in its type hands it straight on, which costs a type test rather
-// than a copy, and a stage that is holding one keeps it until the token that
-// settles it arrives.
+// The alternative is one pass over the whole run per stage, with a buffer between two passes.
+// For a document that takes eight passes and eight buffers,
+// and 4,318,536 token visits for the 539,817 tokens of the workloads.
+// Only 46.2% of those tokens matter to any stage: no stage reads a String, an Integer or a Float.
 //
-// The stages are ordered, and the order is what the passes' order was: a later
-// stage reads what an earlier one made, so groupAnchorsWithScalarTags sees an
-// anchor group rather than the '&' that opened it.
+// The order of the stages matters, because a later stage reads the groups an earlier one made:
+// stageMapKeysByValue sees an anchor group, and not the '&' that opened it.
 //
-// A stage hands a token on by calling [Grouper.pass] with its own index, which
-// is what keeps this a pipeline without a buffer between every pair of stages.
+// A stage passes a token on by calling [Grouper.pass] with its own index, so no buffer is needed between two stages.
 
-// stage reads one token and hands on what it has settled, which may be nothing,
-// the token itself, or a group built from tokens it was holding.
+// stage reads one token and passes on the tokens it has settled:
+// none, the token itself, or a group built from the tokens it was holding.
 //
-// at is the stage's own place in the chain: to hand a token to the next stage
-// it calls g.pass(at, tk, out).
+// at is the index of the stage in the chain.
+// To pass a token to the next stage, it calls g.pass(at, tk, out).
 type stage func(g *Grouper, at int, tk *TapeToken, out []*TapeToken) []*TapeToken
 
-// flusher hands on whatever a stage still holds when the stream ends.
+// flusher passes on the tokens a stage still holds when the stream ends.
 type flusher func(g *Grouper, at int, out []*TapeToken) []*TapeToken
 
-// stages is the chain, in the order the passes ran, and flushers matches it one
-// for one with a nil where a stage holds nothing.
+// stages lists the stages in the order they run.
+// flushers holds the flusher of each one at the same index, or nil for a stage that holds nothing.
 //
-// Both are filled in init: a stage hands on through Grouper.pass, which reads
-// stages, so naming them here directly is a cycle the compiler refuses.
+// init fills both.
+// A stage calls Grouper.pass, which reads stages, so an initializer here would be a cycle that the compiler rejects.
 var (
 	stages   []stage
 	flushers []flusher
@@ -72,19 +67,17 @@ func init() {
 	}
 }
 
-// Feed walks tk through the chain and appends what comes out the far end.
+// Feed sends tk through the stages and appends the settled tokens to out.
 //
-// A token no stage is waiting for and no stage reads goes straight out. That is
-// the common case by a distance: a String, an Integer, a Float or a Bool means
-// nothing to any stage, and those are 53.8% of the tokens in the workloads.
-// Walking the chain to learn as much costs a call and a type test at every
-// stage; the table answers it once.
+// Most tokens matter to no stage: String, Integer, Float and Bool make up 53.8% of the tokens in the workloads.
+// When no stage is waiting for a token, Feed tests the type of tk once,
+// with readByAStage, and sends such a token straight to the stage at alwaysLooking.
+// This saves a call and a type test for each stage before it.
 func (g *Grouper) Feed(tk *TapeToken, out []*TapeToken) []*TapeToken {
 	typ := tk.Type()
 	g.fedBefore, g.fedLast = g.fedLast, typ
 
-	// Brackets take the short way below, past stageProperties, so they are
-	// counted here, once each, for joins.
+	// Brackets may bypass stageProperties below, so count them here, once each, for joins.
 	switch typ {
 	case token.MappingStartType, token.SequenceStartType:
 		g.propFlowDepth++
@@ -97,9 +90,9 @@ func (g *Grouper) Feed(tk *TapeToken, out []*TapeToken) []*TapeToken {
 	}
 
 	if g.settled() && !readsByAStage(typ) {
-		// stageLineComments notes every token it hands on, a comment closing a
-		// line attaching to whatever stood before it. Taking the short way
-		// still owes it that note.
+		// stageLineComments records each token it passes on,
+		// because a comment at the end of a line attaches to the token before it.
+		// This branch skips that stage, so it records the token itself.
 		g.LineComment = tk
 
 		return g.pass(alwaysLooking-1, tk, out)
@@ -108,61 +101,54 @@ func (g *Grouper) Feed(tk *TapeToken, out []*TapeToken) []*TapeToken {
 	return g.pass(-1, tk, out)
 }
 
-// alwaysLooking is the first stage that has to see every token whatever its
-// type, and so where the short way rejoins the chain.
+// alwaysLooking is the index of the first stage that must see every token, whatever its type.
+// Feed sends a token straight to it when no earlier stage needs the token.
 //
-// stageExplicitKeys counts the flow collections open around it, and
-// stageMapKeysByValue holds a window of everything a ':' arriving next might
-// make a key of. A token either of them never sees is a bracket uncounted or a
-// token missing from that window. The five stages before them hold one token at
-// a time and read a type apiece, so they can be skipped where none is holding
-// and none reads this one.
+// stageExplicitKeys counts the flow collections open around it,
+// and stageMapKeysByValue keeps a window of the tokens that a later ':' may take as its key.
+// If either one missed a token, a bracket would not be counted, or the window would lack a token.
+// The three stages before them hold one property or header at a time and read a few types each,
+// so Feed can skip them when none is holding a token and none reads this one.
 //
-// ⚠️ It is an index into stages, and stages is built in init: adding a stage
-// before these two moves it.
+// Adding a stage before stageExplicitKeys moves this index, because init builds stages.
+// TestStageIndicesMatchTheChain checks it.
 const alwaysLooking = 3
 
-// settled reports whether every stage has handed on what it was holding. Where
-// one is still waiting the token has to walk the chain, whatever its type: it
-// may be what the waiting stage was waiting for.
+// settled reports whether no stage is holding a token that a later one must complete.
+// If a stage is waiting, the next token must go through the chain whatever its type, because the stage may need it.
 //
-// g.LineComment is not among them. It is not a token held back but a note of
-// the one last handed on, so that a comment closing a line finds what it
-// closes; feed keeps it up to date on the short way.
+// settled does not test g.LineComment.
+// That field does not hold a token back: it records the last token passed on, for a comment that ends the line.
+// Feed updates it when it skips stageLineComments.
 func (g *Grouper) settled() bool {
 	return g.blockHeader == nil &&
 		g.prop == propNone &&
 		g.explicit.key == nil && g.directive.head == nil
 }
 
-// readByAStage says which token types a stage reads, one bit per type. Every
-// other type walks the chain only to be handed from one stage to the next.
+// readByAStage is the set of token types that the stages before alwaysLooking read, one bit per type.
+// Feed skips those stages for every other type.
 //
-// A map lookup here hashed a token type once per token and came to 4.2% of a
-// decode. The types are a dense uint8 range, so the set fits one word and the
-// test is a shift and an AND.
+// The types are a dense uint8 range, so the set fits one word and a test is a shift and an AND.
+// A map here costs 4.2% of a decode, because it hashes a type for every token.
 const readByAStage = 1<<token.CommentType | // stageLineComments
 	1<<token.LiteralType | // stageBlockScalars
 	1<<token.FoldedType |
-	1<<token.AnchorType | // stageAnchors
+	1<<token.AnchorType | // stageProperties
 	1<<token.AliasType |
 	1<<token.SequenceEntryType |
-	1<<token.TagType // stageScalarTags
+	1<<token.TagType
 
-// readByAStage addresses a token type by shifting, so a type past bit 63 would
-// drop out of the set silently. This fails to compile if one ever is.
+// readByAStage shifts by the token type, so a type past bit 63 would drop out of the set silently.
+// This line fails to compile if there is one.
 const _ = uint(63 - token.InvalidType)
 
-// readsByAStage reports whether any stage reads tokens of type typ.
+// readsByAStage reports whether readByAStage holds typ.
 func readsByAStage(typ token.Type) bool {
 	return readByAStage&(uint64(1)<<typ) != 0
 }
 
-// stageAnchorsWithScalarTags reads a group type rather than a token type, and
-// so is not named here: the groups it waits for are made by the stages before
-// it, and a token arriving from the scanner carries none.
-
-// pass hands tk to the stage after at, or to the output where at is the last.
+// pass sends tk to the stage after at, or appends it to out when at is the last stage.
 func (g *Grouper) pass(at int, tk *TapeToken, out []*TapeToken) []*TapeToken {
 	next := at + 1
 	if next >= len(stages) {
@@ -172,7 +158,7 @@ func (g *Grouper) pass(at int, tk *TapeToken, out []*TapeToken) []*TapeToken {
 	return stages[next](g, next, tk, out)
 }
 
-// Finish empties the chain, each stage's leavings walking the stages after it.
+// Finish passes on the tokens each stage still holds, through the stages after it, and appends the result to out.
 func (g *Grouper) Finish(out []*TapeToken) []*TapeToken {
 	for i, flush := range flushers {
 		if flush != nil {
@@ -183,7 +169,7 @@ func (g *Grouper) Finish(out []*TapeToken) []*TapeToken {
 	return out
 }
 
-// stageLineComments gives a comment closing a token's line to that token.
+// stageLineComments attaches a comment to the token it follows on the same line.
 func stageLineComments(g *Grouper, at int, tk *TapeToken, out []*TapeToken) []*TapeToken {
 	typ, raw := tk.Type(), tk.RawToken()
 	if typ == token.CommentType && g.LineComment != nil && g.LineComment.Line() == tk.Line() {
@@ -194,9 +180,10 @@ func stageLineComments(g *Grouper, at int, tk *TapeToken, out []*TapeToken) []*T
 
 	g.LineComment = tk
 	if typ == token.StringType && raw.EndOffset() == raw.Position.Offset() {
-		// An empty block scalar's content is a token of no width, standing at the start of the line after the
-		// header. A comment there opens its own line, and given to the content it moved up onto the header:
-		// "a: >" over "# c7" read as "a: > # c7", and a verbatim rendering kept it as part of the scalar.
+		// The content of an empty block scalar is a token of no width, at the start of the line after the header.
+		// A comment on that line stands on its own and must not attach to the content:
+		// "a: >" over "# c7" would then render as "a: > # c7",
+		// and a verbatim rendering would keep the comment as part of the scalar.
 		g.LineComment = nil
 	}
 
@@ -206,8 +193,7 @@ func stageLineComments(g *Grouper, at int, tk *TapeToken, out []*TapeToken) []*T
 // stageBlockScalars joins a "|" or ">" header with the content that follows it.
 func stageBlockScalars(g *Grouper, at int, tk *TapeToken, out []*TapeToken) []*TapeToken {
 	if g.blockHeader != nil {
-		// Whatever follows the header is its content, read as it stands: a
-		// second "|" is content, not another header.
+		// The token after the header is its content, whatever its type: a second "|" is content, not another header.
 		grouped := g.group2(g.blockType, g.blockHeader, tk)
 		g.blockHeader = nil
 
@@ -228,8 +214,8 @@ func stageBlockScalars(g *Grouper, at int, tk *TapeToken, out []*TapeToken) []*T
 	}
 }
 
-// flushBlockScalars hands on a header that ended the stream, which has no
-// content and so is a group of one.
+// flushBlockScalars passes on a header that ended the stream.
+// It has no content, so it forms a group of one.
 func flushBlockScalars(g *Grouper, at int, out []*TapeToken) []*TapeToken {
 	if g.blockHeader == nil {
 		return out
@@ -241,30 +227,26 @@ func flushBlockScalars(g *Grouper, at int, out []*TapeToken) []*TapeToken {
 	return g.pass(at, grouped, out)
 }
 
-// stageExplicitKeys joins a '?' with the body naming its key.
+// stageExplicitKeys joins a '?' with the body of its key.
 //
-// The body is read to its end and grouped on its own, which is the one place
-// the grouping re-enters itself: a body may hold a mapping, and a mapping's
-// keys are found by the stage after this one.
+// It reads the whole body, then groups it with groupExplicitKeyBody, which runs the grouping nested:
+// the body may hold a mapping, and only the stage after this one finds its keys.
 func stageExplicitKeys(g *Grouper, at int, tk *TapeToken, out []*TapeToken) []*TapeToken {
 	if g.explicit.key != nil {
 		if !endsExplicitKeyBody(tk, g.explicit.keyColumn, g.explicit.keyInFlow,
 			g.explicit.body, &g.explicit.bodyDepth) {
 			if tk.Type() == token.CommentType {
-				// Held rather than added: a comment is not a node, and one
-				// written between the key and its ':' belongs after the key.
-				// Swallowed into the body it was parsed as part of the key's
-				// group and never reached a node, so "? key" over
-				// "  # comment" over ": value" lost the comment -- while the
-				// same comment at column 1 ended the body and was read as the
-				// ':' line's head comment. The column decided, and it should
-				// not.
+				// Hold the comment instead of adding it to the body.
+				// A comment is not a node, and one written between the key and its ':' belongs after the key.
+				// Added to the key's group, it would reach no node,
+				// and "? key" over "  # comment" over ": value" would lose it.
+				// The same comment at column 1 ends the body, and is read as the head comment of the ':' line:
+				// both columns must give the same result.
 				g.explicit.comments = append(g.explicit.comments, tk)
 
 				return out
 			}
-			// More of the body follows, so the comments stood inside it and go
-			// back where they were written.
+			// More of the body follows, so the comments were inside it and go back where they were written.
 			g.explicit.body = append(g.explicit.body, g.explicit.comments...)
 			g.explicit.comments = g.explicit.comments[:0]
 			g.explicit.body = append(g.explicit.body, tk)
@@ -276,8 +258,8 @@ func stageExplicitKeys(g *Grouper, at int, tk *TapeToken, out []*TapeToken) []*T
 		if out, ok = g.emitExplicitKey(at, out); !ok {
 			return out
 		}
-		// The token that ended the body is not part of it, and is read as any
-		// other token would be.
+		// The token that ended the body is not part of it.
+		// Read it as any other token.
 	}
 
 	switch tk.Type() {
@@ -301,8 +283,7 @@ func stageExplicitKeys(g *Grouper, at int, tk *TapeToken, out []*TapeToken) []*T
 	}
 }
 
-// buildExplicitKey groups the '?' with the body read for it, and clears the
-// state so the next '?' starts empty.
+// buildExplicitKey groups the '?' with its body, and clears the state for the next '?'.
 func (g *Grouper) buildExplicitKey() (*TapeToken, bool) {
 	grouped, err := g.groupExplicitKeyBody(g.explicit.body)
 	if err != nil {
@@ -311,10 +292,8 @@ func (g *Grouper) buildExplicitKey() (*TapeToken, bool) {
 		return nil, false
 	}
 
-	// A '?' with nothing after it opens an entry whose key is the empty node,
-	// which is what a lone '?' on its line, and a '?' whose ':' is on the next
-	// one, are. The group holds the indicator alone and the parser supplies the
-	// null.
+	// A '?' with no body has the empty node as its key: a '?' alone on its line, or one whose ':' is on the next line.
+	// Supply that null here.
 	members := []*TapeToken{g.explicit.key}
 	if len(grouped) == 0 {
 		members = append(members, g.implicitNullKeyToken(g.explicit.key))
@@ -326,7 +305,7 @@ func (g *Grouper) buildExplicitKey() (*TapeToken, bool) {
 	return g.group(TokenGroupMapKey, members), true
 }
 
-// emitExplicitKey groups the '?' with the body read for it and hands it on.
+// emitExplicitKey groups the '?' with its body and passes the group on.
 func (g *Grouper) emitExplicitKey(at int, out []*TapeToken) ([]*TapeToken, bool) {
 	grouped, ok := g.buildExplicitKey()
 	if !ok {
@@ -334,8 +313,8 @@ func (g *Grouper) emitExplicitKey(at int, out []*TapeToken) ([]*TapeToken, bool)
 	}
 	out = g.pass(at, grouped, out)
 
-	// The comments the key ended on stand after it, where the parse reads them
-	// as the ':' line's head comment.
+	// The comments held at the end of the key come after it,
+	// where the parser reads them as the ':' line's head comment.
 	for _, comment := range g.explicit.comments {
 		out = g.pass(at, comment, out)
 	}
@@ -344,28 +323,23 @@ func (g *Grouper) emitExplicitKey(at int, out []*TapeToken) ([]*TapeToken, bool)
 	return out, true
 }
 
-// groupExplicitKeysIn groups the explicit keys written inside another key's
-// body, which stageExplicitKeys cannot: it is holding the '?' around them.
+// groupExplicitKeysIn groups the explicit keys written inside another key's body.
+// stageExplicitKeys cannot group them, because it is holding the outer '?'.
 //
-// It is that stage over a slice, the way groupMapKeysByValue is
-// stageMapKeysByValue over one, and it takes the state fresh so the run around
-// it keeps what it was holding.
+// It does the work of that stage over a slice, as groupMapKeysByValue does for stageMapKeysByValue.
+// It saves the state of the outer run and restores it at the end.
 //
-// Without it a nested '?' stayed a bare indicator in the body and the parser
-// met it where a node belongs: "? ? a" over "  : 1" over ": 2" was refused with
-// "unexpected scalar value type", a document the grammar accepts.
+// Without it, a nested '?' stays a bare indicator in the body, where the parser expects a node:
+// "? ? a" over "  : 1" over ": 2" fails with "unexpected scalar value type", though the grammar accepts it.
 //
-// The '?'s open at once are a stack, and the innermost is built first. Handing
-// each finished key to the body around it as one group token is what keeps the
-// cost linear. Recursing instead put every deeper token in every enclosing body
-// and read them again at each level: 20,000 nested '?' took 4.05s that way and
-// take 180ms this way, and 100,000 take 693ms where the recursion would have
-// taken minutes.
+// The open '?'s form a stack, and the innermost key is built first.
+// Each finished key goes into the body around it as one group token, which keeps the cost linear.
+// Recursion would read each deep token again at every level:
+// 20,000 nested '?' take 4.05s with recursion and 180ms this way, and 100,000 take 693ms this way.
 func (g *Grouper) groupExplicitKeysIn(in []*TapeToken) []*TapeToken {
 	out := g.out(len(in))
 
-	// The stage's own state belongs to the '?' being read around this one, so
-	// the nested run takes a fresh one and gives it back.
+	// g.explicit belongs to the '?' being read around this run, so save it and restore it on return.
 	saved := g.explicit
 	defer func() { g.explicit = saved }()
 
@@ -374,8 +348,7 @@ func (g *Grouper) groupExplicitKeysIn(in []*TapeToken) []*TapeToken {
 		flowDepth int
 	)
 
-	// hold gives tk to the innermost body still open, or to the output where
-	// none is.
+	// hold adds tk to the innermost open body, or to the output when no body is open.
 	hold := func(tk *TapeToken) {
 		if n := len(open); n > 0 {
 			open[n-1].body = append(open[n-1].body, tk)
@@ -386,7 +359,7 @@ func (g *Grouper) groupExplicitKeysIn(in []*TapeToken) []*TapeToken {
 		out = append(out, tk)
 	}
 
-	// close builds the innermost key and gives it to whatever holds it.
+	// closeKey builds the innermost key and adds it to the body or the output that holds it.
 	closeKey := func() bool {
 		n := len(open)
 		g.explicit = open[n-1]
@@ -412,16 +385,14 @@ func (g *Grouper) groupExplicitKeysIn(in []*TapeToken) []*TapeToken {
 			}
 		}
 
-		// A group reports the type of the token it opens with, so a key already
-		// grouped reads as one more '?' and a flow collection as one more '{'.
-		// It is balanced within itself and holds its own body: nothing here has
-		// anything left to do with it.
+		// A group returns the type of its first token,
+		// so a grouped key looks like one more '?', and a flow collection like one more '{'.
+		// A group is balanced and complete, so add it to the body as it is.
 		//
-		// buildExplicitKey runs this pass again over the body it is about to
-		// group, and by then the keys inside that body are groups. Without this
-		// the innermost key was pushed a second time and took its own ':' into
-		// a body of its own: "?" over "  ?" over "    ? a" over "    : 1" lost
-		// the a and read as {{null: 1}: ...}.
+		// buildExplicitKey runs this function again over the body it is about to group,
+		// when the inner keys are already groups.
+		// Without this test, the innermost key is pushed a second time and takes its own ':' into a new body:
+		// "?" over "  ?" over "    ? a" over "    : 1" loses the a and reads as {{null: 1}: ...}.
 		if tk.GroupType() != TokenGroupNone {
 			hold(tk)
 
@@ -437,12 +408,11 @@ func (g *Grouper) groupExplicitKeysIn(in []*TapeToken) []*TapeToken {
 			}
 		case token.MappingKeyType:
 			if inFlowMapping(open, saved, flowDepth) {
-				// A '?' standing directly inside the flow mapping whose key
-				// this body is. 7.4.2 gives a flow mapping's explicit key an
-				// ns-flow-node, and a '?' does not start one, so "{? ? a: 1}"
-				// is not a document -- where "{? {? a: 1}: v}" is, the inner
-				// '?' opening a flow mapping of its own. Left ungrouped, so the
-				// parser refuses it as it always has.
+				// This '?' is directly inside the flow mapping that holds the outer key.
+				// Section 7.4.2 defines a flow mapping's explicit key as an ns-flow-node,
+				// which a '?' does not start, so "{? ? a: 1}" is invalid.
+				// "{? {? a: 1}: v}" is valid, because the inner '?' opens a key of a new flow mapping.
+				// Leave the '?' ungrouped, so that the parser rejects it.
 				break
 			}
 
@@ -470,13 +440,12 @@ func (g *Grouper) groupExplicitKeysIn(in []*TapeToken) []*TapeToken {
 	return out
 }
 
-// inFlowMapping reports that a '?' met here stands directly inside a flow
-// mapping rather than inside a collection of its own.
+// inFlowMapping reports whether a '?' met here is directly inside the flow mapping of the key around it,
+// with no flow collection opened in between.
 //
-// The key it would belong to is the innermost one still open, or the key whose
-// body this whole run is where none is. explicitKey.flowDepth records how many
-// flow collections stood open when that key began, so a '?' at the same depth
-// has opened none since.
+// The key around it is the innermost open one, or the key whose body this run reads when none is open.
+// explicitKey.flowDepth records the number of flow collections open when that key began,
+// so a '?' at the same depth has opened none since.
 func inFlowMapping(open []explicitKey, run explicitKey, flowDepth int) bool {
 	if n := len(open); n > 0 {
 		return open[n-1].keyInFlow && flowDepth == open[n-1].flowDepth
@@ -498,10 +467,9 @@ func flushExplicitKeys(g *Grouper, at int, out []*TapeToken) []*TapeToken {
 
 // stageMapKeysByValue joins a key with the ':' that follows it.
 //
-// It holds a window rather than a token: everything a ':' arriving next might
-// make a key of. What may be handed on is handed on after every token, which is
-// keyWindow.release, and what may not is what a flow collection still open
-// reaches back over.
+// It holds a window of the tokens that a later ':' may take as its key.
+// After every token, releaseWindow passes on those the window no longer needs.
+// The window keeps every token since the opener of a flow collection that may still become a key.
 func stageMapKeysByValue(g *Grouper, at int, tk *TapeToken, out []*TapeToken) []*TapeToken {
 	w := &g.keys
 
@@ -526,7 +494,7 @@ func stageMapKeysByValue(g *Grouper, at int, tk *TapeToken, out []*TapeToken) []
 	return g.releaseWindow(at, w, out)
 }
 
-// releaseWindow hands on what the window no longer needs to keep.
+// releaseWindow passes on the tokens the window no longer needs.
 func (g *Grouper) releaseWindow(at int, w *keyWindow, out []*TapeToken) []*TapeToken {
 	keep := w.releasable()
 	if keep == 0 {
@@ -541,8 +509,7 @@ func (g *Grouper) releaseWindow(at int, w *keyWindow, out []*TapeToken) []*TapeT
 	return out
 }
 
-// flushMapKeysByValue hands on the window: no ':' is coming to make a key of
-// any of it.
+// flushMapKeysByValue passes on the whole window, because no ':' can follow.
 func flushMapKeysByValue(g *Grouper, at int, out []*TapeToken) []*TapeToken {
 	w := &g.keys
 	for _, held := range w.held {
@@ -553,8 +520,8 @@ func flushMapKeysByValue(g *Grouper, at int, out []*TapeToken) []*TapeToken {
 	return out
 }
 
-// stageNameAt names the stage at i, for the test that pins alwaysLooking to the
-// chain it indexes.
+// stageNameAt returns the name of the stage at index i.
+// TestStageIndicesMatchTheChain uses it to check alwaysLooking.
 func stageNameAt(i int) string {
 	if i < 0 || i >= len(stages) {
 		return ""
@@ -588,20 +555,18 @@ func stageDirectives(g *Grouper, at int, tk *TapeToken, out []*TapeToken) []*Tap
 			return out
 		}
 
-		// The directive ends here, on the '---' or on the '%' of the next one.
-		// §6.8 puts no limit on how many directives a document may carry, and a
-		// "%YAML" beside a "%TAG" is the ordinary prelude rather than an exotic
-		// shape; refusing the second one turned the commonest header YAML has
-		// into "unexpected directive value".
+		// The directive ends here, at the '---' or at the '%' of the next directive.
+		// Section 6.8 does not limit the number of directives in a document,
+		// and a "%YAML" line next to a "%TAG" line is common.
 		out = g.emitDirective(at, out)
-		// Neither the '---' nor the next '%' is part of the directive just
-		// emitted, and each is read below as it would be on its own.
+		// The '---' or the next '%' is not part of this directive.
+		// It is read below like any other token.
 	}
 
 	switch tk.Type() {
 	case token.DirectiveType:
 		if d.opened {
-			// l-yaml-stream (section 9.2) allows a directive at the start of the stream or after a "...".
+			// l-yaml-stream (section 9.2) allows a directive only at the start of the stream or after a "...".
 			g.fail(yamlerrors.NewSyntax("a '...' line must end the document above a directive", tk.RawToken()))
 
 			return out
@@ -620,7 +585,7 @@ func stageDirectives(g *Grouper, at int, tk *TapeToken, out []*TapeToken) []*Tap
 	return g.pass(at, tk, out)
 }
 
-// emitDirective hands on the directive and the comments written under it.
+// emitDirective passes on the directive and the comments written under it.
 func (g *Grouper) emitDirective(at int, out []*TapeToken) []*TapeToken {
 	d := &g.directive
 
@@ -637,13 +602,13 @@ func (g *Grouper) emitDirective(at int, out []*TapeToken) []*TapeToken {
 	return out
 }
 
-// flushDirectives refuses a directive the stream ended on: a directive names
-// what follows it, and nothing does.
+// flushDirectives reports an error for a directive that ends the stream,
+// because a directive applies to a document after it.
 func flushDirectives(g *Grouper, _ int, out []*TapeToken) []*TapeToken {
 	switch d := &g.directive; {
 	case d.head != nil && d.name == nil:
-		// A sanity guard between the scanner and the grouper, normally unreachable: the scanner refuses a '%' with no
-		// name. TestADirectiveWithNoNameIsRefused feeds the grouper its tokens by hand.
+		// This guards against a scanner bug, and is normally unreachable: the scanner rejects a '%' with no name.
+		// TestADirectiveWithNoNameIsRefused builds the tokens by hand.
 		g.fail(yamlerrors.NewSyntax("a directive must be named right after its '%'", d.head.RawToken()))
 	case d.head != nil:
 		g.fail(yamlerrors.NewSyntax("a directive must be followed by a '---' line", d.head.RawToken()))

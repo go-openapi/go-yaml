@@ -17,14 +17,12 @@ import (
 	"github.com/go-openapi/go-yaml/parser"
 )
 
-// TestAPieceKnowsWhatItWrites holds the facts a rendered piece carries against
-// the text it flattens to, node by node, over the test suite and the fuzz seeds.
+// TestAPieceKnowsWhatItWrites compares the facts that a rendered piece carries with the text it flattens to,
+// node by node, over the test suite and the fuzz seeds.
 //
-// The layout decisions used to ask the finished string whether a value spans
-// lines and whether it opens on a break. A piece answers both before it is
-// written, which is what lets a parent place a child without building it -- and
-// a piece whose answers drift from its own text puts a value on the wrong line
-// rather than merely costing time. This is the guard on that.
+// A piece records whether its value has several lines and whether it opens on a break,
+// so a parent can place a child without building its text.
+// If a record differs from the text, the renderer puts the value on the wrong line.
 //
 //nolint:gocognit // each renderer configuration checks both answers against the text of every piece
 func TestAPieceKnowsWhatItWrites(t *testing.T) {

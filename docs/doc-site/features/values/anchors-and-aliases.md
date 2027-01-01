@@ -2,8 +2,8 @@
 title: Anchors, aliases and merge keys
 weight: 50
 description: |
-  Declaring an anchor, referring to it, merging one mapping into another —
-  and the two places where the default does not do what the document says.
+  Declaring an anchor, referring to it, merging one mapping into another.
+  By default, a bare `<<` merges nothing, and an alias decodes to a copy.
 ---
 
 ## Writing an anchor
@@ -51,9 +51,8 @@ people:
 
 {{% callout style="warning" title="A plain `<<` does nothing under YAML 1.2" %}}
 `<<` is a plain scalar that a 1.1 processor resolves to the merge type. YAML 1.2
-dropped resolution by scalar shape, and this library follows the schema — so
-under the 1.2 default `<<` is an ordinary key, the merge never happens, and
-**there is no error**.
+has no merge type, so under the 1.2 default `<<` is an ordinary key. Nothing is
+merged, and **there is no error**.
 
 Writing the tag out says the same thing without relying on resolution, and that
 is honoured at every version:
@@ -63,7 +62,7 @@ is honoured at every version:
 | `<<: *d` | not merged | merged |
 | `!!merge <<: *d` | merged | merged |
 
-`!!merge` on any key other than `<<` is refused: `a !!merge tag must stand on '<<'`.
+`!!merge` on any key other than `<<` is an error: `a !!merge tag must stand on '<<'`.
 
 Decode the document above, exactly as `Marshal` wrote it:
 
@@ -75,8 +74,7 @@ Decode the document above, exactly as `Marshal` wrote it:
                people[1] = {Name:""    Age:0  Person:&{John Smith 20}}
 ```
 
-`people[1]` is meant to be the default person entire. Under 1.2 it comes back
-empty.
+`people[1]` should be a copy of the default person. Under 1.2 it is empty.
 
 **Use `parser.WithMergeKeys()` when you have to read documents written this
 way.** It resolves a bare `<<` at any version and changes nothing else:
@@ -94,19 +92,19 @@ codec.Unmarshal(src, &v,
 
 Reading a whole document under 1.1 to get one merge key changes far more than the
 merge: `0100` becomes 64, `1_000` becomes 1000, `1:30` becomes 90 and `yes`
-becomes `true`. Reach for `WithMergeKeys` instead, or write `!!merge <<:` in the
+becomes `true`. Use `WithMergeKeys` instead, or write `!!merge <<:` in the
 document if you control it.
 {{% /callout %}}
 
-This follows from one rule the library holds everywhere: **a written tag is
-honoured at any version, and only resolution by scalar shape is version-gated.**
-It has a consequence worth knowing before you rely on a round trip — the encoder
-writes the plain `<<`, so `Marshal` produces a document that `Unmarshal` will not
-merge unless the reading side passes `WithMergeKeys`. Other Go libraries resolve
-`<<` at any version, which is what `WithMergeKeys` exists to match.
+One rule applies to every type: **a written tag is honoured at any version, and
+the reading of a plain scalar depends on the version.**
 
-When the merge does fire, the mapping's own key beats the merged one, and an
-earlier merge beats a later one.
+The encoder writes a plain `<<`. So `Unmarshal` does not merge the output of
+`Marshal` unless you pass `WithMergeKeys`. Other Go libraries merge a bare `<<` at
+any version, as `WithMergeKeys` does.
+
+In a merge, the mapping's own key wins over a merged one, and an earlier merge wins
+over a later one.
 
 ## Reading an alias
 
@@ -121,10 +119,9 @@ b: *x
 `codec.ShareAliases` makes them the same value.
 
 {{% callout style="note" title="Sharing and round-tripping go together" %}}
-The encoder finds anchors by pointer address. Two independent values are two
-anchors, so a decode without `ShareAliases` followed by an encode writes the
-shared subtree out twice instead of anchoring it once. If you are reading a
-document in order to write it back, pass `ShareAliases`.
+The encoder finds anchors by pointer address. Without `ShareAliases`, an alias and
+its anchor decode to two values, and the encoder writes the subtree twice. To read
+a document and write it back, pass `ShareAliases`.
 {{% /callout %}}
 
 ## Anchors declared in another file
@@ -155,18 +152,19 @@ if err := dec.Decode(&v); err != nil {
 fmt.Printf("%+v\n", v) // {A:{B:1 C:hello}}
 ```
 
-`RecursiveDir(true)` walks subdirectories; on its own it means nothing.
+`RecursiveDir(true)` makes `ReferenceDirs` read subdirectories. It has no effect
+alone.
 
 ## Anchors do not cross documents
 
 Documents in one stream are independent, so an alias must name an anchor declared
-in the same document. To reach an anchor from another parse, hand it over with
-`parser.WithAnchors` — see [the parser](../../documents/parser/).
+in the same document. To use an anchor from another parse, pass it with
+`parser.WithAnchors`. See [the parser](../../documents/parser/).
 
 ## The alias budget
 
 A document can name one anchor from many aliases, and an anchor can hold a large
-subtree, so an adversarial document expands enormously. The decoder and `ToJSON`
+subtree, so a small hostile document can expand to a huge value. The decoder and `ToJSON`
 apply the same limits, and return an error matching
 `errors.ErrExcessiveAliasing` past any of them:
 

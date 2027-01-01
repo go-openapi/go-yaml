@@ -22,25 +22,22 @@ type TestSuite struct {
 	OutYAML []byte
 	Error   bool
 
-	// hasJSON records that an in.json file was present, which is not the same
-	// as InJSON being non-empty: an empty in.json is a real expectation -- the
-	// stream yields nothing -- and empty-stream relies on exactly that.
+	// hasJSON records that an in.json file is present, even an empty one, which leaves InJSON empty.
+	// An empty in.json is an expectation: the stream holds no document.
+	// The empty-stream case relies on it.
 	hasJSON bool
 }
 
-// HasExpectation reports whether the fixture says anything about what should
-// happen to its document.
+// HasExpectation reports whether the fixture states a result for its document.
 //
-// Nine of the vendored cases carry only in.yaml -- no in.json, no out.yaml, no
-// error marker -- and every one of them is an empty-key or explicit-key case.
-// Reading "no error marker" as "must be accepted" would invent an expectation
-// the fixture does not state, and score us against it either way.
+// Nine of the vendored cases carry only in.yaml, with no in.json, no out.yaml and no error marker.
+// Most are empty-key or explicit-key cases.
+// A missing error marker does not mean that the document must be accepted, so do not score the library on these cases.
 func (t *TestSuite) HasExpectation() bool {
 	return t.Error || t.hasJSON || t.OutYAML != nil
 }
 
-// fixturesDir is the vendored copy of the YAML Test Suite, held in the
-// module's testdata directory at testdata/internal/yamltestsuite.
+// fixturesDir returns the directory of the vendored YAML Test Suite, testdata/internal/yamltestsuite in this module.
 func fixturesDir() string {
 	_, file, _, _ := runtime.Caller(0) //nolint:dogsled
 
@@ -52,11 +49,10 @@ func TestSuites() ([]*TestSuite, error) {
 	return suitesIn(fixturesDir())
 }
 
-// suiteName names the suite a fixture file belongs to: the directory holding it, relative to dir, with forward
-// slashes on every OS, as in "trailing-whitespace-in-streams/02".
+// suiteName returns the name of the suite that a fixture file belongs to:
+// its directory relative to dir, with forward slashes on every OS, as in "trailing-whitespace-in-streams/02".
 //
-// The name was cut out of the path with "/", and filepath.Walk hands a Windows path over with "\\", so nothing was
-// cut and every suite there was named after the whole path of its in.yaml.
+// Do not cut the path on "/": filepath.Walk returns Windows paths with "\\".
 func suiteName(dir, path string) string {
 	rel, err := filepath.Rel(dir, filepath.Dir(path))
 	if err != nil {
@@ -71,7 +67,7 @@ func suitesIn(dir string) ([]*TestSuite, error) {
 	testMap := make(map[string]*TestSuite)
 	if err := filepath.Walk(dir, func(path string, info fs.FileInfo, err error) error {
 		if err != nil {
-			// Walk hands a nil info with the error, so it is checked first.
+			// Walk passes a nil info with an error, so check the error first.
 			return err
 		}
 		if info.IsDir() {

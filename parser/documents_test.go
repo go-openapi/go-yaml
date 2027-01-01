@@ -112,9 +112,8 @@ func TestParseDocumentsAfterASuffix(t *testing.T) {
 
 // TestFixedAnEmptyDocumentKeepsItsEnd checks that a document with no body keeps the "..." that ends it.
 //
-// The parser dropped the marker for a document with nothing between "---" and "...". A bare document after it then
-// rendered as that document's body: "---" over "..." over "x" rendered "---" over "x", one document where the source
-// holds two.
+// Without the "...", a bare document after it would render as the body of the empty one:
+// "---" over "..." over "x" holds two documents, and "---" over "x" holds one.
 func TestFixedAnEmptyDocumentKeepsItsEnd(t *testing.T) {
 	for name, src := range map[string]string{
 		"a bare scalar after it":      "---\n...\nx\n",

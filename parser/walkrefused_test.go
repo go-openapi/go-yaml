@@ -46,16 +46,14 @@ func (s *balanceSpy) Leave(node ast.Node, at parser.Closing) error {
 // TestARefusedDocumentLeavesEveryNodeItEntered checks that a walk closes what it opened
 // when the parse gives up partway through the document.
 //
-// A consumer writes what a node holds between Enter and Leave, so a node entered and never left is a
-// collection it never closes: codec.ToJSONTokens handed over "{" for a mapping and no "}", and a reader
-// of the token stream saw an unbalanced run with the reason only in Err.
+// A consumer writes what a node holds between Enter and Leave,
+// so it never closes a collection that the walk does not leave.
+// codec.ToJSONTokens would write "{" for a mapping and no "}".
 //
-// The descent unwinds an error through its defers, so every p.leave registered next to its p.enter runs.
-// parser/mapping.go registered it 61 lines later, past four returns, and a mapping that failed in its
-// entries was entered and never left.
+// The parser unwinds an error through its defers, so register p.leave right after p.enter, before any return.
 //
-// ⚠️ This is the accepting side of the walk's contract and nothing else asserts it: TestTheWalkHandsOverTheSameTree
-// digests what a refused document hands over, so it pins whatever the walk does rather than saying what it should.
+// No other test checks this.
+// TestTheWalkHandsOverTheSameTree pins the digest of a rejected document, whether or not its nodes are closed.
 func TestARefusedDocumentLeavesEveryNodeItEntered(t *testing.T) {
 	t.Parallel()
 

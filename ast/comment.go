@@ -16,16 +16,13 @@ type CommentNode struct {
 	BaseNode
 
 	Token *token.Token
-	// edit records the change a caller asked for on this comment, and text holds
-	// the words to put in its place. The zero value leaves the document's own text alone,
-	// so a parsed tree nobody has touched carries no edit at all.
+	// edit records the change a caller made to this comment, and text holds the new words.
+	// The zero value keeps the document's own text, so an unchanged parsed tree carries no edit.
 	//
-	// It is kept beside the token instead of written over it: the token records
-	// which bytes of the source this comment stands on, and
-	// [Renderer.VerbatimFile] needs them to take the old text out of the copy.
-	// Assigning over a node's comment throws them away, which is why a comment
-	// the document wrote is edited through [CommentNode.Replace] and
-	// [CommentNode.Remove] and not by putting another group in its place.
+	// The edit does not overwrite the token, which records the bytes of the source this comment covers:
+	// [Renderer.VerbatimFile] needs them to remove the old text from the copy.
+	// Assigning another group to a node's comment would lose them.
+	// To edit a comment the document wrote, call [CommentNode.Replace] or [CommentNode.Remove].
 	edit commentEdit
 	text string
 }
@@ -34,22 +31,20 @@ type CommentNode struct {
 type commentEdit uint8
 
 const (
-	// commentAsWritten writes the comment the document wrote.
+	// commentAsWritten writes the comment as the document wrote it.
 	commentAsWritten commentEdit = iota
 	// commentReplaced writes CommentNode.text in its place.
 	commentReplaced
-	// commentRemoved writes nothing, and takes the line the comment stood on
-	// with it where the comment was alone on it.
+	// commentRemoved writes nothing, and removes the comment's line when nothing else is on it.
 	commentRemoved
 )
 
 // Replace records that n renders as "# " + text instead of what the document
 // wrote.
 //
-// text is the comment without its "#": [CommentNode.String] adds one, as it
-// does for a parsed comment, whose token holds the text after the "#" as well.
-// A line break in text would end the comment and put the rest of it into the
-// document as content, so it is rejected here rather than at rendering time.
+// text is the comment without its "#", which [CommentNode.String] adds.
+// Replace returns an error for a text holding a line break,
+// because the rest of the text would enter the document as content.
 func (n *CommentNode) Replace(text string) error {
 	if n == nil {
 		return errors.New("no comment to replace")
@@ -64,9 +59,8 @@ func (n *CommentNode) Replace(text string) error {
 
 // Remove records that n is not written at all.
 //
-// The comment stays in the tree so that [Renderer.VerbatimFile] can find the
-// bytes of the source to leave out. Setting the node's comment field to nil
-// instead loses that and the old text comes back.
+// The comment stays in the tree, so that [Renderer.VerbatimFile] can leave its bytes out.
+// Setting the node's comment field to nil loses that record, and the old text comes back.
 func (n *CommentNode) Remove() {
 	if n == nil {
 		return
@@ -122,9 +116,9 @@ func (n *CommentGroupNode) Type() NodeType { return CommentType }
 
 // SetComment rejects a comment on a comment.
 //
-// A group holds comments; it does not carry one. The parser puts a group where a
-// node would stand for a document that holds nothing else -- "# c" over "..." --
-// and there is no line of its own for a second comment to close.
+// A group holds comments and carries none of its own.
+// The parser uses a group as the body of a document that holds nothing else, such as "# c" over "...",
+// and a second comment has no line to go on there.
 func (n *CommentGroupNode) SetComment(*CommentGroupNode) error {
 	return errors.New("a comment group holds comments and does not carry one")
 }
@@ -140,8 +134,7 @@ func (n *CommentGroupNode) GetToken() *token.Token {
 	return nil
 }
 
-// Visible hands over the comments of n that are still written, in the order
-// they stand. A comment [CommentNode.Remove] took out is skipped.
+// Visible returns the comments of n in document order, without those [CommentNode.Remove] removed.
 func (n *CommentGroupNode) Visible() []*CommentNode {
 	if n == nil {
 		return nil
@@ -160,9 +153,8 @@ func (n *CommentGroupNode) Visible() []*CommentNode {
 // Blank reports whether n writes nothing: it is absent, holds no comment, or
 // every comment in it has been removed.
 //
-// A renderer calls Blank instead of testing the group against nil, or a group
-// emptied by [CommentNode.Remove] leaves the space that was to stand in front
-// of it.
+// Test a group with Blank, not against nil.
+// A group whose comments are all removed is not nil, and a renderer must leave no space for it.
 func (n *CommentGroupNode) Blank() bool {
 	if n == nil {
 		return true
@@ -178,10 +170,9 @@ func (n *CommentGroupNode) Blank() bool {
 
 // Replace records that the group renders as one comment reading "# " + text.
 //
-// It is [CommentNode.Replace] on a group holding one comment, and a group holds
-// one comment nearly everywhere: a run of comment lines above one node is the
-// exception. It rejects a group holding several instead of guessing which one
-// the caller meant.
+// It applies [CommentNode.Replace] to the group's only comment.
+// It returns an error for a group of several comments, such as a run of comment lines above a node,
+// because it cannot tell which one to replace.
 func (n *CommentGroupNode) Replace(text string) error {
 	if n == nil {
 		return errors.New("no comment to replace")

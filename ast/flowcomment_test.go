@@ -13,17 +13,12 @@ import (
 	"github.com/go-openapi/go-yaml/parser"
 )
 
-// TestFixedAFlowCollectionKeepsBothOfItsComments.
+// TestFixedAFlowCollectionKeepsBothOfItsComments renders flow collections with a comment after the opening bracket,
+// after the closing one, or both.
 //
-// A flow collection has two places a comment may close a line: after the
-// opening bracket and after the closing one. Both went to BaseNode.Comment, so
-// the second assignment dropped the first and "[ # lead" over "  a ] # trail"
-// came back as "[a] # trail". A flow mapping had nothing take the first at all:
-// the grouping stages it against the group the "{" opens, which is not the
-// token newMappingNode looks it up by.
-//
-// MappingNode.StartComment and SequenceNode.StartComment hold the opening
-// bracket's comment now, and Renderer.flowBlock writes it after the bracket.
+// MappingNode.StartComment and SequenceNode.StartComment hold the comment after the opening bracket,
+// and BaseNode.Comment holds the one after the closing bracket.
+// Renderer.flowBlock writes the first after the opening bracket.
 func TestFixedAFlowCollectionKeepsBothOfItsComments(t *testing.T) {
 	for _, tc := range []struct{ src, want string }{
 		{src: "[ # lead\n  a ]\n", want: "[ # lead\n  a\n]\n"},
@@ -38,13 +33,11 @@ func TestFixedAFlowCollectionKeepsBothOfItsComments(t *testing.T) {
 	}
 }
 
-// TestFixedAFlowKeepsTheCommentClosingAKeysLine.
+// TestFixedAFlowKeepsTheCommentClosingAKeysLine renders a comment written between a flow key and its ":".
 //
-// A comment between a flow key and its ":" is staged against the group the key
-// opens rather than against the key's own token, so newStringNode looked it up
-// and found nothing: "{ \"foo\" # comment" over "  :bar }" came back with no
-// comment at all. parseFlowMap takes it and puts it on the key, which
-// Renderer.flowBlock writes at the end of the entry's line.
+// The grouping records the comment against the group that the key opens, not against the key's own token.
+// parseFlowMap takes it from there and sets it on the key,
+// and Renderer.flowBlock writes it at the end of the entry's line.
 func TestFixedAFlowKeepsTheCommentClosingAKeysLine(t *testing.T) {
 	for _, tc := range []struct{ src, want string }{
 		{src: "{ \"foo\" # comment\n  :bar }\n", want: "{\n  \"foo\": bar # comment\n}\n"},
@@ -54,18 +47,15 @@ func TestFixedAFlowKeepsTheCommentClosingAKeysLine(t *testing.T) {
 	}
 }
 
-// TestFixedACommentAboveAScalarIsWrittenAboveIt.
+// TestFixedACommentAboveAScalarIsWrittenAboveIt checks that a comment above a node on one line stays above it.
 //
-// A node written on one line ends that line with its Comment, so a comment
-// standing above it cannot go there: "# c1" over "foo" came back as
-// "foo # c1", after the scalar the document wrote it before. setHeadComment
-// routes it to BaseNode.HeadComment, which Renderer.withHeadComment writes
-// above, and a block mapping or block sequence keeps Comment -- there it
-// already renders above.
+// A node written on one line ends that line with its Comment.
+// setHeadComment sets the comment above such a node on BaseNode.HeadComment,
+// and Renderer.withHeadComment writes it above.
+// A block mapping or a block sequence uses Comment, which renders above it.
 //
-// The misplacement turned into a loss wherever the line was taken: a tag or an
-// anchor with a comment of its own put the two onto one line, and a comment
-// runs to the end of its line, so the next read took both for one.
+// A tag or an anchor may have a comment of its own on that line.
+// Two comments on one line would read back as one.
 func TestFixedACommentAboveAScalarIsWrittenAboveIt(t *testing.T) {
 	for _, tc := range []struct{ src, want string }{
 		{src: "# c1\nfoo\n", want: "# c1\nfoo\n"},
@@ -74,9 +64,8 @@ func TestFixedACommentAboveAScalarIsWrittenAboveIt(t *testing.T) {
 		// the property's own comment keeps the first line to itself.
 		{src: "- !foo # c2\n  # c3\n  \"rqSb\" # c4\n", want: "- !foo # c2\n    # c3\n    \"rqSb\" # c4\n"},
 		{src: "- &a1 # c2\n  K # c3\n", want: "- &a1 # c2\n    K # c3\n"},
-		// A tag standing on the empty node, with the next entry's comment
-		// between them: the comment stays the next entry's, as with no tag.
-		// The empty node took it, and its "null" came out under it.
+		// A tag on the empty node, with the next entry's comment between them:
+		// the comment belongs to the next entry, as with no tag.
 		{src: "k: !!null # c10\n# c11\nj: 1 # c12\n", want: "k: !!null # c10\n# c11\nj: 1 # c12\n"},
 		{src: "k: !!null # c10\n  # c11\nj: 1\n", want: "k: !!null # c10\n# c11\nj: 1\n"},
 		{src: "k: !!str # c10\n  # c11\nj: 1\n", want: "k: !!str # c10\n# c11\nj: 1\n"},
@@ -90,17 +79,12 @@ func TestFixedACommentAboveAScalarIsWrittenAboveIt(t *testing.T) {
 	}
 }
 
-// TestFixedADocumentsTrailingCommentStaysAfterIt.
+// TestFixedADocumentsTrailingCommentStaysAfterIt checks that the comments closing a document stay below its content.
 //
-// The comments closing a document -- between a directive and the "---" under
-// it, or under the document's own node -- are read by parseFootComment and were
-// handed to setHeadComment, which now writes what it is given above the node.
-// Written above, "%FOO bar baz # Should be ignored" over "# with a warning."
-// came back with the warning line first, before the directive it follows.
+// parseFootComment reads the comments between a directive and the "---" under it, and those under the document's node.
+// They go to ast.DocumentNode.FootComment, which the renderer writes below the body.
 //
-// They go to ast.DocumentNode.FootComment, written below the body. Kept on the
-// body's own comment, a root block scalar's trailing comment came back on its
-// header line: "|" over "  literal" over "# Comment" as "| # Comment".
+// Set on the body instead, the comment after a root block scalar would move to the header's line.
 func TestFixedADocumentsTrailingCommentStaysAfterIt(t *testing.T) {
 	for _, tc := range []struct{ src, want string }{
 		{

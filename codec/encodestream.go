@@ -13,14 +13,16 @@ import (
 	"github.com/go-openapi/go-yaml/token"
 )
 
-// errStreamFallback stops a streamed encode that met a value the stream cannot write as the tree does: a collection
-// used as a key, or an ast.Node the caller passed in. Encode then drops what it streamed and builds the tree.
+// errStreamFallback stops a streamed encode at a value the stream cannot write as the tree encoder does:
+// a collection used as a key, or an ast.Node the caller passed in.
+// Encode then drops the streamed text and builds the tree.
 var errStreamFallback = errors.New("codec: value needs the tree encoder")
 
 // streams reports whether Encode writes through an [ast.Stream] instead of building the whole tree first.
 //
-// The tree stays for a comment map, which filters the tree by path; for smart anchors, which encode twice; for an
-// anchor callback, which receives the anchor nodes; and for a flow document, which the stream does not write.
+// It builds the tree for a comment map, which finds its nodes in the tree by path;
+// for smart anchors, which encode twice; for an anchor callback, which receives the anchor nodes;
+// and for a flow document, which the stream does not write.
 func (e *Encoder) streams() bool {
 	return !e.treeOnly && e.commentMap == nil && !e.enableSmartAnchor && e.anchorCallback == nil && !e.isFlowStyle &&
 		e.layout == ast.LayoutDefault
@@ -28,11 +30,12 @@ func (e *Encoder) streams() bool {
 
 // encodeStream writes v as one document through s.
 //
-// It walks v as encodeValue does, and streams each map, slice, array and struct encodeValue would write as a block
-// collection. It builds every other value as a node and hands it to [ast.Stream.Value] whole, so the stream writes
-// what [ast.Renderer.Render] writes for the same tree.
+// It walks v as encodeValue does,
+// and streams each map, slice, array and struct that encodeValue would write as a block collection.
+// It builds every other value as a node and passes it whole to [ast.Stream.Value].
+// The output is the same as that of [ast.Renderer.Render] for the whole tree.
 //
-// The root is v's interface slot, as in [Encoder.encodeTree].
+// It encodes the interface holding v, as [Encoder.encodeTree] does.
 func (e *Encoder) encodeStream(s *ast.Stream, v any) error {
 	if err := e.streamValue(s, reflect.ValueOf(&v).Elem(), 1); err != nil {
 		return err
@@ -41,8 +44,8 @@ func (e *Encoder) encodeStream(s *ast.Stream, v any) error {
 	return s.Close()
 }
 
-// anchorState holds the maps an encode fills with anchors, so that a streamed encode that falls back to the tree
-// can start again from them.
+// anchorState holds the anchor maps of an encode as they were before it started.
+// A streamed encode that falls back to the tree starts again from them.
 type anchorState struct {
 	aliasRefToName  map[uintptr]string
 	anchorRefToName map[uintptr]string
@@ -72,8 +75,9 @@ const (
 	// streamChecked marks a value that passed every check of encodeValue before its kind switch: a scalar, which
 	// encodeKind writes.
 	streamChecked
-	// streamHeldNode marks an ast.Node the caller passed in. Its comments and blank lines are kept by the tree's
-	// render and dropped by a stream, so the whole document falls back to the tree.
+	// streamHeldNode marks an ast.Node the caller passed in.
+	// Rendering the tree keeps its comments and blank lines,
+	// and a stream drops them, so the whole document falls back to the tree.
 	streamHeldNode
 )
 
@@ -89,7 +93,7 @@ func (e *Encoder) streamValue(s *ast.Stream, v reflect.Value, column int) error 
 	case streamHeldNode:
 		return errStreamFallback
 	case streamChecked:
-		// Stream.Value is done with the node when it returns, so every value shares one scratch set.
+		// Stream.Value does not keep the node after it returns, so every value shares one scratch set.
 		e.scratch = &e.valueScratch
 		node, err := e.encodeKind(target, column)
 		e.scratch = nil
@@ -108,13 +112,13 @@ func (e *Encoder) streamValue(s *ast.Stream, v reflect.Value, column int) error 
 	}
 }
 
-// streamTarget returns the collection under v that the stream writes as events, and its kind, or streamNone for a
-// value encodeValue writes in any other way.
+// streamTarget returns the collection under v that the stream writes as events, and its kind.
+// It returns streamNone for a value that encodeValue writes in any other way.
 //
-// It runs the checks of encodeValue in the same order, and stops at the first that writes v otherwise: a null, a
-// tagged time, a node, a go.yaml.in/yaml/v3 Node, a marshaler, a Base64, an alias to an anchored pointer, slice or
-// map, and the MapSlice, MapSliceSeq, MapItem and time.Time structs. It unwraps pointers and interfaces as
-// encodeValue does.
+// It runs the checks of encodeValue in the same order, and stops at the first that applies:
+// a null, a tagged time, a node, a go.yaml.in/yaml/v3 Node, a marshaler, a Base64,
+// an alias to an anchored pointer, slice or map, and the MapSlice, MapSliceSeq, MapItem and time.Time structs.
+// It unwraps pointers and interfaces as encodeValue does.
 func (e *Encoder) streamTarget(v reflect.Value) (reflect.Value, streamKind) {
 	for {
 		if e.isInvalidValue(v) {
@@ -163,7 +167,8 @@ func (e *Encoder) streamTarget(v reflect.Value) (reflect.Value, streamKind) {
 			}
 			plan, err := planOf(v.Type(), e.tagMode())
 			if err != nil || plan.inlineAnchor {
-				// encodeStruct returns the error, and an inline anchor field anchors the whole mapping.
+				// encodeStruct returns the error of planOf,
+				// and builds the whole mapping when an inline field anchors it.
 				return v, streamNone
 			}
 
@@ -205,8 +210,9 @@ func (e *Encoder) streamSeq(s *ast.Stream, value reflect.Value) error {
 	return s.End()
 }
 
-// streamMap writes a Go map's entries in the order encodeMap writes them. It builds each key before its value, where
-// encodeMap builds the value first: a stream takes the key first.
+// streamMap writes a Go map's entries in the same order as encodeMap.
+// It builds each key before its value, because a stream takes the key first.
+// encodeMap builds the value first.
 func (e *Encoder) streamMap(s *ast.Stream, value reflect.Value, column int) error {
 	n := value.Len()
 	names, order := make([]string, n), make([]int, n)
@@ -238,9 +244,9 @@ func (e *Encoder) streamMap(s *ast.Stream, value reflect.Value, column int) erro
 	return s.End()
 }
 
-// streamStruct writes a struct's fields in the order encodeStruct writes them. A field the plan marks as streamed
-// writes its key and streams its value. Any other field runs structField, which encodeStruct also runs, and hands
-// each entry it returns to the stream whole.
+// streamStruct writes a struct's fields in the same order as encodeStruct.
+// For a field the plan marks as streamed, it writes the key and streams the value.
+// For any other field, it calls structField, as encodeStruct does, and passes each entry whole to the stream.
 func (e *Encoder) streamStruct(s *ast.Stream, value reflect.Value, column int) error {
 	plan, err := planOf(value.Type(), e.tagMode())
 	if err != nil {
@@ -302,8 +308,8 @@ func isCollectionNode(n ast.Node) bool {
 	}
 }
 
-// scalarScratch holds one token and one node of each scalar kind, which the scalar encoders refill instead of
-// allocating while Encoder.scratch points at it.
+// scalarScratch holds one token and one node of each scalar kind.
+// While Encoder.scratch points at it, the scalar encoders refill them instead of allocating.
 //
 // The stream keeps a value's node until Value returns, and a key's node until the entry it opens is written, which
 // may be after the entries of a nested collection. Values therefore share one set, Encoder.valueScratch, and keys take

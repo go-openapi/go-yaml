@@ -68,16 +68,13 @@ func TestGroupingHoldsLittleInBlockStyle(t *testing.T) {
 	}
 }
 
-// TestAFlowCollectionReleasesWhereItCannotBeAKey checks that the key window
-// hands a flow collection on as it reads it, wherever the collection cannot
-// close and stand as a mapping key.
+// TestAFlowCollectionReleasesWhereItCannotBeAKey checks that the key window releases the tokens of a flow collection
+// as it reads them, when the collection cannot be a mapping key.
 //
-// Nothing inside an open flow collection used to be settled until its ']'
-// arrived, because "[a, b]: v" keys on the whole sequence, so the window held
-// flow_wide's 60,000 tokens at once. Two rules decide most collections earlier:
-// one opening after a ':' on that ':'s own line is the entry's value and can
-// never be a key, and one that crosses a line break can no longer be an
-// implicit key, which 7.4.2 restricts to a single line.
+// An open flow collection may still be a key, as in "[a, b]: v", and the window then holds its tokens up to the ']'.
+// Two rules release most collections earlier.
+// A collection that opens after a ':' on the same line is the entry's value, and never a key.
+// One that crosses a line break is no implicit key, which 7.4.2 restricts to a single line.
 //
 // flow_wide is "wide: [...]" on one line, so the first rule settles it at the
 // '['. flow_nested is a sequence nested 240 deep, where each inner '[' follows

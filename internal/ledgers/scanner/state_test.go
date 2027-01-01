@@ -25,13 +25,7 @@ import (
 // stateLedger records how often two pieces of the scanner's state that look like the same number disagree, over the
 // fuzz corpus.
 //
-// It decides whether a field can go.
-// Four went: Scanner.source, sourceSize, sourcePos and offset each agreed with the Context's src, size and idx over
-// 395,323 checks without one disagreement, so they held the Context's numbers under other names.
-// The pairs below disagree, and measuring them turns that from a guess into a count.
-// A fifth went on 2026-11-20: indent.lastIndentLevel==indentLevel compared two indent levels nothing had read since
-// the token stopped carrying one, and Scanner.indentLevel, lastIndentLevel and prevLineIndentNum went with it.
-// Its last reading was 5,444 of 156,628.
+// It shows whether a field can go: a pair that never disagrees holds one number under two names.
 //
 // A ratchet in both directions, as the offset ledger is.
 // A pair that starts disagreeing more has lost an invariant; one that starts disagreeing less may have become
@@ -41,46 +35,44 @@ import (
 // corpus and with every scanner fix that changes what gets scanned, so it is logged next to the count and not compared.
 // A check the ledger names that ran zero times fails: the probe stopped being reached.
 var stateLedger = map[string]int64{ //nolint:gochecknoglobals // ok to store an immutable map as a global
-	// Outside a block scalar the mark is the buffer's length less the whitespace and the fold break it ends with,
-	// exactly, over every read.
-	// It was three until bufferedToken stopped clearing the value buffer and leaving the mark past the end of it.
+	// Outside a block scalar the mark is the buffer's length less the whitespace
+	// and the fold break it ends with, over every read.
 	//
-	// So it could be worked out at the read, a scan back over the buffer once per token, instead of a compare and a
-	// store for every character written.
-	// Inside a block scalar it could not: the two sites that rewrite the buffer set it outright, keeping the space that
-	// folds a line and dropping the tab that ends one, and no scan of the bytes tells those apart from content.
-	// The block entry read 2 of 2,738 until the scanner began to keep a block scalar's final line feed at the end of
-	// the stream, which took both disagreements away. The corpus now holds no read where the mark and the trimmed length
-	// differ inside a block scalar, so nothing here tests the paragraph above any more; a seed that brings one back
-	// raises the count.
+	// So a scan back over the buffer, once per token, could replace a compare and a store for every character written.
+	// Inside a block scalar it could not.
+	// The two sites that rewrite the buffer set the mark outright,
+	// keeping the space that folds a line and dropping the tab that ends one,
+	// and no scan of the bytes tells those apart from content.
+	// No read of the corpus shows that difference, so the block count is 0.
+	// A seed that shows it raises the count.
 	"buf.notSpaceCharPos==trimmed/plain": 0,
 	"buf.notSpaceCharPos==trimmed/block": 0,
 
-	// A mark past the end of the buffer made bufferedSrc slice a byte the last token wrote.
-	// Fixed; nothing may raise this.
+	// A mark past the end of the buffer would make bufferedSrc slice a byte the last token wrote.
+	// Nothing may raise this.
 	"buf.notSpaceCharPos<=len(buf)": 0,
 
 	// Both entries count a space opening a line where indentNum has stopped tracking the column, the second where a
 	// tab stands in the run before it. Nothing may raise either.
 	//
-	// The /tab bucket read 3 of 7 until a tab that is content, in the leading whitespace of a block scalar's line,
-	// began to count its column: the scan loop's tab arm counts one there, and scanMultiLine moved the column over it
-	// and left indentNum alone, so "  \t bar" under ">" read indentNum 2 at column 4.
+	// The /tab bucket covers a tab that is content, in the leading whitespace of a block scalar's line,
+	// as in "  \t bar" under ">".
+	// Both the scan loop's tab arm and scanMultiLine have to count its column.
 	//
-	// The /spaces bucket read 8 of 100,143 until a quoted scalar running over several lines stopped leaving the line
-	// marked as opening: past the closing quote, the space before "# lala" in "a: \"double" over "  quotes\" # lala"
-	// counted as indentation.
+	// The /spaces bucket covers a quoted scalar running over several lines.
+	// Past the closing quote, the space before "# lala" in "a: \"double" over "  quotes\" # lala" is not indentation.
 	"indent.indentNum==column-1/tab":    0,
 	"indent.indentNum==column-1/spaces": 0,
 
-	// bufferedToken assembles a token's extent from what the scanner already holds: where the origin began, how long
-	// it is, and the line the text ends on. It does not read the origin back to work the extent out.
-	// This compares that extent against token.MeasureOrigin's, which token.Make used.
+	// bufferedToken assembles a token's extent from what the scanner already holds:
+	// where the origin began, how long it is, and the line the text ends on.
+	// It does not read the origin back to work the extent out.
+	// This compares that extent against token.MeasureOrigin's.
 	// Nothing may raise it: a disagreement is a token pointing at the wrong stretch of source.
 	"token.extentMatchesTheOrigin": 0,
 }
 
-// TestStateLedger holds the scanner's state pairs to what they were measured at.
+// TestStateLedger checks the disagreements of the scanner's state pairs against stateLedger.
 //
 //	go test -tags yamlprobe -run TestStateLedger ./internal/ledgers/scanner/
 func TestStateLedger(t *testing.T) {

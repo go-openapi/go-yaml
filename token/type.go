@@ -196,7 +196,8 @@ func (t Type) String() string {
 	}
 }
 
-// CharacterType is the class of character a token is written with. See [Type.CharacterType].
+// CharacterType classifies the character that writes a token.
+// See [Type.CharacterType].
 type CharacterType int
 
 const (

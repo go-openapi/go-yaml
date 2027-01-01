@@ -16,13 +16,10 @@ import (
 	"github.com/go-openapi/go-yaml/codec"
 )
 
-// TestAWideNumberEncodesAsANumber covers a number no machine word holds, which
-// the decoder builds as a *big.Int or a *big.Float.
+// TestAWideNumberEncodesAsANumber checks that the encoder writes a *big.Int and a *big.Float as unquoted numbers.
+// The decoder builds them for a number no machine word holds.
 //
-// Both implement encoding.TextMarshaler, so the encoder wrote them as text and
-// a round trip turned a number into a string: "1e400" came back as
-// "\"1e+400\"". The type changed with it, which is what makes this a defect and
-// not a spelling.
+// Both implement encoding.TextMarshaler, and written as text, "1e400" would read back as a string.
 func TestAWideNumberEncodesAsANumber(t *testing.T) {
 	t.Parallel()
 
@@ -61,12 +58,8 @@ func aWideNumberEncodesAsANumberCases(t *testing.T) iter.Seq[aWideNumberEncodesA
 	})
 }
 
-// TestAWideNumberSurvivesARoundTrip reads a document holding numbers no machine
-// word holds and writes it back.
-//
-// The values must come back as numbers of the same type. Reading a document and
-// writing it again is the one path where the defect showed: the decoder is
-// right, the converter is right, and the encoder quoted what they built.
+// TestAWideNumberSurvivesARoundTrip decodes numbers no machine word holds, encodes them and decodes the result.
+// Each comes back as a number of the same type and value.
 func TestAWideNumberSurvivesARoundTrip(t *testing.T) {
 	t.Parallel()
 
@@ -90,11 +83,8 @@ func TestAWideNumberSurvivesARoundTrip(t *testing.T) {
 	assert.Zero(t, first["small"].(*big.Float).Cmp(second["small"].(*big.Float)))
 }
 
-// TestAWideNumberIsAJSONNumber covers the JSON style, where a quoted number is
-// a different JSON value and not a different spelling of one.
-//
-// codec.ToJSON already writes these as numbers, so the two ways of producing
-// JSON from one document disagreed.
+// TestAWideNumberIsAJSONNumber checks the JSON style, where a quoted number is another JSON value.
+// The encoder and codec.ToJSON write the same numbers.
 func TestAWideNumberIsAJSONNumber(t *testing.T) {
 	t.Parallel()
 

@@ -19,13 +19,11 @@ import (
 // TestTheVerbatimDescentFollowsTheDocument checks that the descent reaches the
 // source tokens in the order the document wrote them.
 //
-// ⚠️ The output cannot show this. Renderer.VerbatimFile copies the source
-// forward to each token's end and finishes at the end of the source, so it
-// writes the document back whatever order the tokens arrive in -- and with the
-// descent removed altogether. Only the sequence of ends says whether the descent
-// followed the document, and it is the sequence that matters: the cursor stops
-// covering for it as soon as a node the source does not reach interrupts the
-// copy.
+// The output does not show the order.
+// Renderer.VerbatimFile copies the source forward to each token's end and finishes at the end of the source,
+// so it writes the document back in any order of tokens, or with no descent at all.
+// The test therefore reads the sequence of token ends.
+// A wrong order does change the output once a node from outside the source interrupts the copy.
 func TestTheVerbatimDescentFollowsTheDocument(t *testing.T) {
 	t.Parallel()
 
@@ -63,9 +61,8 @@ func TestTheVerbatimDescentFollowsTheDocument(t *testing.T) {
 	require.Zerof(t, backwards, "%d documents go backwards", backwards)
 }
 
-// TestAnEntryWithNoColonIsReadInOrder walks entries written with no ':'. Their Start holds the key's first token,
-// which the key hands over itself, and the descent handed it a second time after the key: "{&a1 ”}" read the "&"
-// at offset 1 after the "”" ending at 7.
+// TestAnEntryWithNoColonIsReadInOrder walks entries written with no ':'.
+// The Start of such an entry is the key's first token, and the descent must read that token once, with the key.
 func TestAnEntryWithNoColonIsReadInOrder(t *testing.T) {
 	t.Parallel()
 
@@ -128,10 +125,8 @@ func TestVerbatimWritesANodeBack(t *testing.T) {
 // suiteDocumentsAccepted is how many Test Suite documents the parser accepts and the descent is measured over. It may
 // not fall.
 //
-// Every token the tree holds reaches a transform as the token it is, in every suite document and every seed. It was
-// 10 suite documents and 1,259 seeds until a ':' or a flow collection's closer stopped going out as filler in front of
-// a comment written after it, "hr: # c", and a block scalar's blank content began to cover the lines it holds. A token
-// of no width, the content of an empty block scalar, holds no byte to label and is not counted.
+// Every token that the tree holds reaches a transform labeled, in every suite document and every seed.
+// A token of no width, such as the content of an empty block scalar, holds no byte to label and is not counted.
 const suiteDocumentsAccepted = 308
 
 // TestVerbatimRebuildsEveryDocument is the verbatim census: for every document
@@ -264,8 +259,7 @@ func TestVerbatimKeepsWhatARebuildFromValuesWouldLose(t *testing.T) {
 	}
 }
 
-// TestInvalidUTF8NeverReachesTheRenderer is the fourth distortion, and the
-// parser settles it before rendering is reached.
+// TestInvalidUTF8NeverReachesTheRenderer checks that the parser rejects invalid UTF-8.
 func TestInvalidUTF8NeverReachesTheRenderer(t *testing.T) {
 	t.Parallel()
 
@@ -276,11 +270,9 @@ func TestInvalidUTF8NeverReachesTheRenderer(t *testing.T) {
 // requireWrittenThroughTheDescent renders file and requires two things of the
 // result: it is the document byte for byte, and it was written by the descent.
 //
-// The second is not implied by the first, which is the trap this package keeps
-// walking into. VerbatimFile ends on upTo(len(src)), so a run with
-// Renderer.write deleted outright hands the whole document over as one stretch
-// carrying no token, and every byte-identity check in the package passes. What
-// the descent adds is that the stretches are named, so that is what is asked.
+// The first does not imply the second.
+// VerbatimFile ends on upTo(len(src)), so without the descent it would write the document as one stretch with no token.
+// The check counts the stretches that carry a token.
 func requireWrittenThroughTheDescent(t *testing.T, src string, file *ast.File) {
 	t.Helper()
 

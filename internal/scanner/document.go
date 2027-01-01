@@ -25,8 +25,8 @@ func (s *Scanner) validateDocumentSeparatorMarker(ctx *Context, src string) erro
 	return nil
 }
 
-// foundDocumentSeparatorMarker tells when src opens with "---" or "...",
-// as standing alone and not opening a longer scalar.
+// foundDocumentSeparatorMarker reports whether src starts with a "---" or "..." marker,
+// which a blank, a line break or the end of src must follow.
 func foundDocumentSeparatorMarker(src string) bool {
 	if !strings.HasPrefix(src, startDocMarker) && !strings.HasPrefix(src, endDocMarker) {
 		return false
@@ -41,11 +41,12 @@ func foundDocumentSeparatorMarker(src string) bool {
 	return r == ' ' || r == '\t' || r == '\n' || r == '\r'
 }
 
-// scanDocumentStart reads the "---" that opens a document, and returns false for a "-" that opens no marker.
+// scanDocumentStart reads the "---" that opens a document, and returns false for a "-" that is not part of a marker.
 //
-// The three guards below stay three statements. Folding them into one "||" measured +1.25% on
-// BenchmarkScannerNextToken/nested-1000 (p=0.004, n=10), the same expression and the same short-circuit order: this is
-// called on every '-', so a sequence-heavy document runs it once per entry.
+// Keep the three guards below as three statements.
+// Joining them into one "||",
+// with the same short-circuit order, measured +1.25% on BenchmarkScannerNextToken/nested-1000 (p=0.004, n=10):
+// scan calls this on every '-', so a sequence-heavy document runs it once per entry.
 func (s *Scanner) scanDocumentStart(ctx *Context) bool {
 	if s.indentNum != 0 {
 		return false
@@ -73,16 +74,19 @@ func (s *Scanner) scanDocumentStart(ctx *Context) bool {
 	return true
 }
 
-// scanDocumentEnd reads the "..." that closes a document, and returns false for dots that open a plain scalar.
+// scanDocumentEnd reads the "..." that closes a document, and returns false for dots that start a plain scalar.
 //
-// The guards match [Scanner.scanDocumentStart]: column 1, no indentation, exactly three dots, and a space, a tab, a
-// line break or the end of the source after them. Without the last one "...x" scanned as a marker and a string, and
-// "...: 1" lost the key "...", where "---x" and "---: 1" read as plain scalars.
-// foundDocumentSeparatorMarker states the same rule for both markers.
+// The guards match [Scanner.scanDocumentStart]:
+// column 1, no indentation, exactly three dots, and a space, a tab, a line break or the end of the source after them.
+// The last guard makes "...x" and "...: 1" read as plain scalars, as "---x" and "---: 1" do.
+// Without it, "...x" scans as a marker and a string, and "...: 1" loses the key "...".
+// foundDocumentSeparatorMarker applies the same rule to both markers.
 //
-// Recognizing the marker is where the two are alike. What may follow it on the line is not: "--- x" opens a document
-// whose content is "x", and "... x" is refused, because 9.1.2 allows only comments after a suffix. The scanner reads
-// both as a marker and a string, and the parser refuses the second with "a '...' line must hold nothing after the marker".
+// The two markers differ in what may follow on the line.
+// "--- x" opens a document whose content is "x".
+// "... x" is an error, because YAML 1.2.2 section 9.1.2 allows only comments after a suffix.
+// The scanner reads both as a marker and a string,
+// and the parser rejects the second with "a '...' line must hold nothing after the marker".
 func (s *Scanner) scanDocumentEnd(ctx *Context) bool {
 	if s.indentNum != 0 {
 		return false
@@ -104,13 +108,10 @@ func (s *Scanner) scanDocumentEnd(ctx *Context) bool {
 	ctx.addTokenValue(token.MakeDocumentEnd(ctx.origin()+endDocMarker, s.pos()))
 	s.progressColumn(ctx, endDocMarkerLen)
 	ctx.clear()
-	// A "..." closes the document, so what enclosed the node before it encloses
-	// nothing after it -- the same reason scanDocumentStart clears the state for
-	// a "---". Left standing, lastDelimColumn crossed the marker and the next
-	// document's block scalar measured its content against it: "a: 1" over
-	// "..." over "&a1 |2-" over "   x" read " x" where the "---" spelling reads
-	// "  x". It showed only with a property in front of the header, since a
-	// header at column 1 zeroes lastDelimColumn on its own.
+	// A "..." closes the document, so clear the state, as scanDocumentStart does for a "---".
+	// If lastDelimColumn kept its value, the next document would measure a block scalar's content against it:
+	// "a: 1" over "..." over "&a1 |2-" over "   x" would read " x" instead of "  x".
+	// This shows only with a property before the header, since a header at column 1 sets lastDelimColumn to 0.
 	s.clearState()
 
 	return true

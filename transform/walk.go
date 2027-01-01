@@ -74,8 +74,9 @@ func WithNodePaths() Option {
 
 // WithParserOptions passes options on to the parse.
 //
-// ⚠️ Do not pass [parser.WithComments]: a comment reaches a transform as a piece of its own without it, and with
-// it a directive written after a comment reaches the transform twice.
+// Do not pass [parser.WithComments].
+// Without it, each comment reaches a transform as a piece of its own.
+// With it, a directive written after a comment reaches the transform twice.
 //
 // Use [WithNodePaths] to have the paths recorded.
 func WithParserOptions(opts ...parser.Option) Option {
@@ -84,13 +85,12 @@ func WithParserOptions(opts ...parser.Option) Option {
 
 // Walk reads src through and calls t for each piece of it, writing to w.
 //
-// The pieces tile the source, so a t that calls [Copy] for every piece writes src back byte for byte. The walk
-// holds one token between pieces, and a transform keeps whatever else it needs itself. Where t is a [Flusher], Walk
-// calls its Flush after the last piece.
+// The pieces tile the source, so a t that calls [Copy] for every piece writes src back byte for byte.
+// The walk holds one token between pieces, and a transform keeps whatever else it needs itself.
+// When t is a [Flusher], Walk calls its Flush after the last piece.
 //
-// Where the parse rejects the document, Walk returns its error and whatever was
-// written up to that point stands. Write to a buffer where a partial document
-// is worse than none.
+// When the parse fails, Walk returns its error, and w holds what was written up to that point.
+// Write to a buffer to avoid a partial document.
 func Walk(w io.Writer, src []byte, t Transformer, opts ...Option) error {
 	cfg := config{version: parser.YAML12}
 	for _, opt := range opts {
@@ -108,8 +108,9 @@ func Walk(w io.Writer, src []byte, t Transformer, opts ...Option) error {
 		// named by its own token.
 		parse = append(parse, parser.WithNodePaths())
 	}
-	// The parser comes from a pool, and goes back when the walk returns no error. A piece hands the transform
-	// slices of src and tokens the walker copied, and its node only for the call.
+	// The parser comes from a pool, and returns to it when the walk returns no error.
+	// A piece gives the transform slices of src and tokens the walker copied.
+	// Its node is valid only during the call.
 	p := parserpool.Take(parse...)
 	if _, err := p.Walk(src, wk); err != nil {
 		return err
@@ -138,8 +139,8 @@ func Walk(w io.Writer, src []byte, t Transformer, opts ...Option) error {
 // name is a plain string node and belongs to the anchor.
 type label struct {
 	node ast.Node
-	// depth and key are the cursor's answers for node, copied out: the walk moves its cursor on
-	// to the next node, and a label is read once the piece it names reaches the transform.
+	// depth and key are copied from the cursor,
+	// because the walk moves its cursor to the next node before the labeled piece reaches the transform.
 	depth int
 	key   bool
 	role  Role
@@ -151,22 +152,21 @@ type label struct {
 // The tokens tile the document, and the nodes cover only part of it, so the tokens drive the output and each
 // node labels the token it opens on.
 //
-// Both streams come from one parse: [parser.WithTokens] hands over each token the scanner cuts and
-// [parser.Parser.Walk] hands over each node. Scanning the source a second time would add a tenth to a
-// transform's cost.
+// Both streams come from one parse:
+// [parser.WithTokens] passes each token the scanner cuts, and [parser.Parser.Walk] passes each node.
+// Scanning the source a second time would add a tenth to a transform's cost.
 //
-// A node arriving at offset X flushes every token before X and leaves the one at
-// X held, because a node deeper in the document may open on the same token and
-// is the better label for it: a mapping opens on its first key, and the key
-// opens on it too.
+// When a node arrives at offset X, the walker writes every token before X and holds the one at X.
+// A deeper node may open on the same token, and labels it better:
+// a mapping opens on its first key, and so does the key.
 type walker struct {
 	src []byte
 	out io.Writer
 	t   Transformer
 
-	// queue holds the tokens the parse has handed over and the transform has not written, from qat on.
-	// The scanner runs ahead of the descent, so a token arrives before the node standing on it: over the
-	// corpus the queue reached 67 tokens, and take restarts it whenever the transform catches up.
+	// queue holds, from qat on, the tokens the parse has passed and the transform has not written.
+	// The scanner runs ahead of the descent, so a token arrives before its node.
+	// Over the corpus the queue reached 67 tokens, and take empties it whenever the transform catches up.
 	queue []token.Token
 	qat   int
 	// parsed records that the parse is over, so an empty queue is the end of the document and not a wait.
@@ -177,7 +177,7 @@ type walker struct {
 	held    token.Token
 	holding bool
 	done    bool
-	// prev is the offset the piece last written ended at.
+	// prev is the offset where the last written piece ended.
 	prev int
 	// labels holds what the parse opened at each offset not yet written.
 	labels map[int]label
@@ -196,9 +196,8 @@ func (wk *walker) Enter(node ast.Node, at parser.Cursor) error {
 	}
 	from := tk.Position.Offset()
 	if from < wk.prev {
-		// The parse reads a construct's own tokens again after everything
-		// under it, so a node may open behind where the output stands. It was
-		// written, and cannot be labeled now.
+		// The parse reads a construct's own tokens again after everything under it,
+		// so a node may open on a token that is already written, and too late to label.
 		return nil
 	}
 
@@ -211,9 +210,11 @@ func (wk *walker) Enter(node ast.Node, at parser.Cursor) error {
 
 // Leave labels what the node holds and writes the node's own piece out.
 //
-// It has two jobs. A tag opens before the node it types is parsed, so TagNode.Value is nil in Enter and set
-// here. And the parse reuses a node's cells once the walk moves past it, so a piece carrying a node must reach
-// the transform while the node is still the one the walk named; Leave is the last call where it is.
+// It does two things.
+// It labels a tag's value: a tag opens before the node it types is parsed,
+// so TagNode.Value is nil in Enter and set here.
+// It also writes the piece while its node is still valid.
+// The parse reuses a node's cells once the walk moves past it, and Leave is the last call before that.
 func (wk *walker) Leave(node ast.Node, at parser.Closing) error {
 	if wk.err != nil || node == nil {
 		return wk.err
@@ -224,24 +225,22 @@ func (wk *walker) Leave(node ast.Node, at parser.Closing) error {
 	return wk.err
 }
 
-// emitLabeled writes the piece node labeled, while node is still the one the walk named.
+// emitLabeled writes the piece that node labels, while node is still valid.
 //
-// The walk hands a node over and reclaims its cells behind the descent, so a
-// piece held past this reads whichever node the parse built over it: 610 of the
-// corpus's 88,473 labeled pieces carried a node that had moved, one of them
-// naming the string 'a: b: c' with the text of an anchor 23 bytes further on.
+// Do not write it later:
+// the walk reuses a node's cells behind the descent, so the piece would carry another node.
 //
-// It applies two guards, and neither compares nodes. The label has to still be there --
-// the deepest node at an offset leaves first and takes the label with it, so a
-// shallower one arriving here finds nothing and writes nothing. And the held
-// token has to be the one node opened on: a collection opens on its first
-// entry's token, which goes out when the entry arrives, with the collection
-// still open and so still live.
+// It writes the piece only if both conditions hold, and neither compares nodes.
+// The label must still be there:
+// the deepest node at an offset leaves first and removes the label, so a shallower one finds none and writes nothing.
+// The held token must be the one node opened on:
+// a collection opens on its first entry's token, which is written when the entry arrives,
+// while the collection is still open and its node valid.
 //
-// ⚠️ Do not add a node comparison. The walk hands its cells out again behind
-// the descent, so two nodes of one document are frequently the same pointer: an
-// invariant keyed that way reported 5,226 repeats over 12,597 documents and every one was false. The offset and
-// the label's presence are enough: over the corpus, comparing nodes changes no answer.
+// Do not add a node comparison.
+// The walk reuses its cells behind the descent, so two nodes of one document often have the same pointer:
+// a check keyed on the pointer reported 5,226 repeats over 12,597 documents, and every one was false.
+// The offset and the label are enough: over the corpus, comparing nodes changes no result.
 func (wk *walker) emitLabeled(node ast.Node) {
 	tk := node.GetToken()
 	if tk == nil {
@@ -258,17 +257,15 @@ func (wk *walker) emitLabeled(node ast.Node) {
 	wk.emit()
 }
 
-// labelParts labels the tokens of the nodes the walk holds but never hands
-// over on their own.
+// labelParts labels the tokens of the nodes that the walk holds and never passes on their own.
 //
-// An anchor and an alias each stand on two tokens, the marker and the name, and
-// only the marker opens the node. A literal holds its body as a node the parse
-// reads back through the descent rather than handing over. A tagged scalar and
-// a directive's words are two more the walk never reaches on their own.
+// An anchor and an alias each have two tokens, the marker and the name, and only the marker opens the node.
+// The parse reads the body of a literal as a node, and does not pass it to the walk.
+// The walk does not pass a tagged scalar or the words of a directive either.
 //
-// It runs on Enter and again on Leave, since a tag's value is parsed between
-// the two. labelPart takes the first label offered for an offset and skips what
-// has been written, so the second run adds and never overwrites.
+// It runs on Enter and again on Leave, since a tag's value is parsed between the two.
+// labelPart takes the first label offered for an offset and skips the tokens already written,
+// so the second run adds labels and never overwrites one.
 func (wk *walker) labelParts(node ast.Node, at parser.Cursor) {
 	switch n := node.(type) {
 	case *ast.AnchorNode:
@@ -304,11 +301,8 @@ func (wk *walker) labelPart(part ast.Node, at parser.Cursor, role Role) {
 	}
 	wk.labels[from] = label{node: part, depth: at.Depth(), key: at.IsKey(), role: role, fixed: true}
 
-	// A part is nobody's Enter and nobody's Leave, so nothing later writes it
-	// out while it is still the node the walk named -- the arena reclaims a
-	// scalar's cells whether or not the anchor around it is still open. It goes
-	// out here, from inside the parent's own handover, along with whatever
-	// stands before it.
+	// The walk calls neither Enter nor Leave for a part, so write it now, with everything before it.
+	// Later, the arena may have reused the cells of a scalar, even while the anchor around it is still open.
 	wk.emitThrough(from)
 }
 
@@ -334,8 +328,7 @@ func (wk *walker) flush(upTo int) {
 	}
 }
 
-// finish writes what is left: the tokens still to come, and the text after the
-// last of them.
+// finish writes the remaining tokens, and the text after the last of them.
 func (wk *walker) finish() error {
 	for wk.err == nil {
 		if _, ok := wk.peek(); !ok {
@@ -350,9 +343,8 @@ func (wk *walker) finish() error {
 		return nil
 	}
 
-	// A document ending in a line break closes the stream rather than opening a
-	// token on it, so the last stretch reaches the transform as a piece with no
-	// token under it.
+	// The scanner opens no token on the line break that ends a document,
+	// so this last stretch reaches the transform as a piece with no token.
 	return wk.t.Piece(wk.out, Piece{
 		Lead: wk.src[wk.prev:wk.prev],
 		Text: wk.src[wk.prev:],
@@ -361,8 +353,7 @@ func (wk *walker) finish() error {
 	})
 }
 
-// implicitNull reports whether a null node stands on a token the document wrote
-// as something else.
+// implicitNull reports whether n is a null node on a token of another type, such as a ":".
 func implicitNull(n ast.Node, tk *token.Token) bool {
 	if _, isNull := n.(*ast.NullNode); !isNull {
 		return false
@@ -382,7 +373,7 @@ func implicitNull(n ast.Node, tk *token.Token) bool {
 // The scanner's extents tile the source: a token starts where the text written so far ends, or after it, and
 // ends inside the document. One that does not is a scanner fault, and extent fails the walk on it. Clamping it
 // into place would write the document back byte for byte and hide the fault: "- single multiline\n - sequence
-// entry\n" is 37 bytes, and a scanner fault once had its scalar end at 56. extentLedger in
+// entry\n" is 37 bytes, and a scalar that ends at offset 56 would go unnoticed. extentLedger in
 // internal/ledgers/scanner/extent_test.go records any document that breaks the tiling.
 func (wk *walker) extent(tk *token.Token) (int, int, bool) {
 	from, end := tk.Position.Offset(), tk.EndOffset()
@@ -398,9 +389,9 @@ func (wk *walker) extent(tk *token.Token) (int, int, bool) {
 
 // compactAt is how many written tokens the queue holds before it moves the rest to the front.
 //
-// Restarting only where the transform has caught up exactly is not enough: it runs a few tokens behind almost
-// always -- 5 at the high-water mark over a flat 10,000-key document -- so the restart would never run and the
-// slice would grow to hold every token of the document.
+// Emptying the queue only when the transform has caught up is not enough,
+// because it is almost always a few tokens behind: 5 at the high-water mark over a flat 10,000-key document.
+// The queue would never empty, and would grow to hold every token of the document.
 const compactAt = 32
 
 // take receives one token from the parse. It is [parser.WithTokens]'s hook.
@@ -417,8 +408,9 @@ func (wk *walker) take(tk token.Token) {
 
 // peek reads the next token, holding it until emit writes it.
 //
-// An empty queue during the parse is not the end: the transform only ever asks for a token inside a node
-// the walk has already handed over, and the parse read that token before it built the node.
+// An empty queue during the parse does not mean the end of the document.
+// The transform only asks for a token inside a node the walk has already passed,
+// and the parse read that token before it built the node.
 func (wk *walker) peek() (*token.Token, bool) {
 	if wk.holding {
 		return &wk.held, true
@@ -461,9 +453,9 @@ func (wk *walker) emit() {
 		case l.fixed:
 			p.Role = l.role
 		case implicitNull(l.node, tk):
-			// A key with no value gets a null node pointing at the ":" that
-			// closed the key, since the null has no text of its own. The piece
-			// is the ":" the document wrote, so it stays an indicator.
+			// A key with no value gets a null node on the ":" that closed the key,
+			// since the null has no text of its own.
+			// The piece holds that ":", so it stays an indicator.
 			p.Role = RoleIndicator
 		default:
 			p.Role = roleOfNode(l.node, l.key)

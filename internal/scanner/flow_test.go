@@ -188,9 +188,9 @@ func flowCollectionTestCases() iter.Seq[testscanner.Case] {
 
 // TestAFlowCloserMustCloseTheInnermostCollection covers a ']' or a '}' that closes a flow collection of the other kind.
 //
-// The scanner counted the open sequences and mappings apart, so "[{]}" handed the ']' over while a mapping was the
-// innermost collection, and the parser refused the document with "unexpected scalar value type" at the ']'.
-// libfyaml names the fault "mismatched flow sequence end". The scanner now holds the open collections in order.
+// The scanner keeps the open collections in order,
+// so it rejects the ']' of "[{]}", where a mapping is the innermost collection.
+// libfyaml calls the fault "mismatched flow sequence end".
 func TestAFlowCloserMustCloseTheInnermostCollection(t *testing.T) {
 	for src, want := range map[string]string{
 		"[{]}":      "found ']' where '}' closes a flow mapping",
@@ -205,8 +205,8 @@ func TestAFlowCloserMustCloseTheInnermostCollection(t *testing.T) {
 		assert.Containsf(t, err.Error(), want, "%q", src)
 	}
 
-	// A plain scalar in a flow collection holds no flow indicator, so the closer still ends it before the refusal: it
-	// read as the scalar "b}" and "b]" once.
+	// A plain scalar in a flow collection holds no flow indicator,
+	// so the closer ends the scalar before the scanner rejects it: the value is "b", and not "b}" or "b]".
 	for _, src := range []string{"[b}]", "{a: b]}"} {
 		tokens, err := scanTokens(src)
 		require.Errorf(t, err, "%q", src)

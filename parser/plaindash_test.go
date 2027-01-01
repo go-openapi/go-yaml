@@ -16,11 +16,9 @@ import (
 // TestAPlainScalarContinuedByADashIsStillPlain holds a multi-line plain scalar whose continuation line, indented past
 // the line above, opens with a '-'.
 //
-// The '-' is an ns-plain-char there, and the lines after it are plain continuation lines, held to the same rules. The
-// scan read the rest as a folded block scalar with no header, which kept no plain scalar rule: a ": " further down was
-// taken as text, so "a:" over "  k x" over "  -" over "    d: 1" read as {a: "k x -\n  d: 1"}, a line break and an
-// indent inside a plain scalar. A ": " on a continuation line makes the scalar a multi-line implicit key, which YAML
-// does not admit. yaml/yaml-reference-parser, libfyaml and go.yaml.in/yaml/v3 refuse each document below.
+// The '-' is an ns-plain-char there, and the lines after it are plain continuation lines, held to the same rules.
+// A ": " on a continuation line makes the scalar a multi-line implicit key, which YAML does not admit.
+// yaml/yaml-reference-parser, libfyaml and go.yaml.in/yaml/v3 reject each document of the first subtest.
 func TestAPlainScalarContinuedByADashIsStillPlain(t *testing.T) {
 	t.Run("a key below the dash is refused", func(t *testing.T) {
 		for _, source := range []string{

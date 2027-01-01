@@ -23,11 +23,8 @@ import (
 // reads reports whether the library reads a whole stream, which is the question
 // the corpus asks at construct.
 //
-// A stream and not a document: yaml.Unmarshal into one value stops at the first
-// document and reports success, so it would have said nothing at all about the
-// pattern that puts an anchor in one document and an alias in the next. That
-// mistake was made once here before the ledger below was written, which is why
-// it is spelled out rather than left to whoever reads this next.
+// A stream and not a document: yaml.Unmarshal into one value stops at the first document and reports success.
+// It would miss the pattern that puts an anchor in one document and an alias in the next.
 func reads(src []byte) error {
 	dec := codec.NewDecoder(bytes.NewReader(src))
 
@@ -48,10 +45,8 @@ func reads(src []byte) error {
 // TestTheLibraryMatchesItsDeclaredStance runs every pattern through the library
 // and holds the result to what the rules require and the stance declares.
 //
-// This is the measurement the stance table exists to be checked against. A
-// table nobody re-measures is a claim about a library as it once was, and the
-// whole point of writing it down was that a corpus scored against a wish
-// reports the wish's failures as the library's.
+// It checks the stance table against the library.
+// A corpus scored against a wrong table would report the table's errors as the library's.
 func TestTheLibraryMatchesItsDeclaredStance(t *testing.T) {
 	known := map[string]yamlcorpus.Departure{}
 
@@ -92,8 +87,7 @@ func TestTheLibraryMatchesItsDeclaredStance(t *testing.T) {
 		}
 	}
 
-	// A departure that has stopped departing is a stale entry, and a stale
-	// entry describes a defect somebody has already fixed.
+	// An entry whose pattern agrees with the stance is stale: its defect is fixed.
 	for _, name := range agreed {
 		t.Errorf("no longer departs, so its ledger entry is stale: %s", name)
 	}
@@ -102,12 +96,10 @@ func TestTheLibraryMatchesItsDeclaredStance(t *testing.T) {
 // TestTheParserAgreesWithEveryPattern holds the parser to the label each
 // pattern carries.
 //
-// The parser resolves aliases, so it answers the one rule a grammar cannot: an
-// alias names the anchor its own document declared before it. The three
-// patterns marked invalid break exactly that rule -- an alias to no anchor, to
-// an anchor written later, and to one in an earlier document -- and the parser
-// refuses all three where it once read them and left the complaint to the
-// decoder.
+// The parser resolves aliases, so it answers the one rule a grammar cannot:
+// an alias names the anchor its own document declared before it.
+// The three patterns marked invalid break exactly that rule -- an alias to no anchor, to an anchor written later,
+// and to one in an earlier document -- and the parser rejects all three.
 //
 // Everything else is a document and the parser reads it, cycles included. An
 // anchor names its node from where the node starts, so "&x [ *x ]" resolves and
@@ -129,20 +121,14 @@ func TestTheParserAgreesWithEveryPattern(t *testing.T) {
 	}
 }
 
-// TestTheCycleIsRefusedRatherThanNilled holds the fix that closed the one
-// departure a verdict could not see.
+// TestTheCycleIsRefusedRatherThanNilled checks that the decoder rejects a cycle, and does not put nil in its place.
 //
-// A cycle used to be read without complaint and come back with nil where the
-// cycle was: the verdict was right -- the document is valid and the parser
-// still accepts it -- and the value was wrong, so no corpus of accept-or-refuse
-// would ever have found it. It was measured directly, and the measurement is
-// what made the fix possible.
+// The document is valid and the parser accepts it, so a corpus of verdicts does not show this:
+// only the value would be wrong.
 //
-// The decoder now refuses, which is a position rather than a reading of the
-// specification: the representation is a graph and the alias does resolve, but a
-// Go value built by this decoder cannot hold the cycle, and saying so beats
-// substituting a value the document never had. libfyaml 1.0.0b1 and
-// go.yaml.in/yaml/v3 refuse it too; PyYAML 6.0.1 accepts and builds the cycle.
+// The refusal is a choice of this library, and not a rule of the specification.
+// The representation is a graph and the alias resolves, but a Go value built by this decoder cannot hold the cycle.
+// libfyaml 1.0.0b1 and go.yaml.in/yaml/v3 reject it too; PyYAML 6.0.1 accepts and builds the cycle.
 // Declared as TagCyclicMeaning: stance.Refuses.
 func TestTheCycleIsRefusedRatherThanNilled(t *testing.T) {
 	for _, src := range []string{
@@ -172,8 +158,7 @@ func TestEveryDepartureNamesAShape(t *testing.T) {
 		names[p.Name] = true
 	}
 
-	// Any family may expose a departure, not only the anchors that exposed the
-	// first two.
+	// Any family may expose a departure, not only the anchors.
 	for _, group := range shapeFamilies() {
 		for _, s := range group {
 			names[s.Name] = true
@@ -191,16 +176,10 @@ func TestEveryDepartureNamesAShape(t *testing.T) {
 // holds the library to what the entry says it does.
 //
 // TestEveryDepartureNamesAShape checks that the pattern exists;
-// TestTheLibraryMatchesItsDeclaredStance re-measures the Verdict entries. Until
-// this test the Value entries fell between the two and were prose: "a local tag
-// on an empty value, with the mapping carrying on" stopped departing and
-// nothing went red.
+// TestTheLibraryMatchesItsDeclaredStance measures the Verdict entries, and this test the Value entries.
 //
-// A failure here is usually good news. A departure that closes is a defect
-// fixed, and the entry moves out of this register rather than being left to
-// describe a library that has moved on. Read the Observed sentence before
-// deleting anything: two entries named a pattern that did not exhibit them at
-// all, and repointing those is what made this test possible.
+// A failure here usually means that a defect is fixed: delete the entry.
+// Read its Observed sentence first, and check that the pattern exhibits what it says.
 func TestEveryValueDepartureStillDeparts(t *testing.T) {
 	for _, d := range yamlcorpus.Departures {
 		if d.Kind != yamlcorpus.Value {
@@ -272,9 +251,8 @@ func TestTheLibraryHonoursTheTagRule(t *testing.T) {
 
 		want, why := yamlcorpus.GoYAML.Expect(doc)
 
-		// Undecided would let this test pass by saying nothing, which is the
-		// failure mode a stance is most prone to: a tag nobody ruled on scores
-		// every document carrying it as no evidence.
+		// Undecided would let this test pass by saying nothing, which is the failure mode a stance is most prone to:
+		// a tag with no declared stance scores every document carrying it as no evidence.
 		if want == stance.Undecided {
 			t.Errorf("%s cannot be scored: %s", s.Name, why)
 

@@ -15,10 +15,9 @@ import (
 // TestAPropertyKeepsAnExplicitKeyOffItsLine covers a node property written before an explicit key's "?" on the same
 // line.
 //
-// The properties of a block mapping stand on a line of their own, as those of a block sequence do: "&m" over "? a"
-// anchors the mapping, and "&m ? a" is no document. The grouping refused a "-" after a property and let a "?" through,
-// so "!!null ?" was read as a tagged mapping and "k: &m ? a" as {k: {a: null}}. Inside a flow collection the "?"
-// after a property is refused the same way.
+// The properties of a block mapping go on a line of their own, as those of a block sequence do:
+// "&m" over "? a" anchors the mapping, and "&m ? a" is no document.
+// Inside a flow collection the parser rejects a "?" after a property too.
 //
 // Every verdict here is yaml/yaml-reference-parser's and libfyaml's.
 func TestAPropertyKeepsAnExplicitKeyOffItsLine(t *testing.T) {

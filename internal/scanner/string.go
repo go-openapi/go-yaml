@@ -11,8 +11,8 @@ import (
 	"github.com/go-openapi/go-yaml/token"
 )
 
-// scanSingleQuoted scans a single-quoted scalar from the opening quote, unless the quote belongs to a plain scalar or
-// an anchor name.
+// scanSingleQuoted reads a single-quoted scalar.
+// It returns false when the quote belongs to a plain scalar or an anchor name.
 func (s *Scanner) scanSingleQuoted(ctx *Context) (bool, error) {
 	if ctx.existsBuffer() || s.inAnchorName('\'') {
 		return false, nil
@@ -26,8 +26,8 @@ func (s *Scanner) scanSingleQuoted(ctx *Context) (bool, error) {
 	return true, nil
 }
 
-// scanDoubleQuoted scans a double-quoted scalar from the opening quote, unless the quote belongs to a plain scalar or
-// an anchor name.
+// scanDoubleQuoted reads a double-quoted scalar.
+// It returns false when the quote belongs to a plain scalar or an anchor name.
 func (s *Scanner) scanDoubleQuoted(ctx *Context) (bool, error) {
 	if ctx.existsBuffer() || s.inAnchorName('"') {
 		return false, nil
@@ -41,20 +41,20 @@ func (s *Scanner) scanDoubleQuoted(ctx *Context) (bool, error) {
 	return true, nil
 }
 
-// endQuoted hands over a quoted scalar's token and settles the line state after it.
+// endQuoted emits the token of a quoted scalar and corrects the line state after it.
 func (s *Scanner) endQuoted(ctx *Context, tk token.Token) {
 	ctx.addTokenValue(tk)
 	ctx.clear()
 	s.leaveQuotedLines(ctx)
 }
 
-// leaveQuotedLines settles the line state after a quoted scalar that ran over more than one line.
+// leaveQuotedLines corrects the line state after a quoted scalar that spans several lines.
 //
-// At each break inside the scalar, progressLine marks the next character as opening a line, and the scan reads the
-// rest of that line with progressColumn, which leaves the mark standing and counts no indentation. Past the closing
-// quote the scan stood mid-line taking itself for the start of one: the space before "# lala" in "a: \"double" over
-// "  quotes\" # lala" counted as indentation. The closing quote is a character of the line, so the mark goes, and the
-// line's indentation is the spaces it opens with.
+// At each break inside the scalar, progressLine sets isFirstCharAtLine.
+// The scan then reads the rest of the line with progressColumn, which does not clear it and counts no indentation.
+// After the closing quote the scan is in the middle of a line,
+// so leaveQuotedLines clears isFirstCharAtLine and sets indentNum to the number of spaces at the start of the line.
+// Without this, in "a: \"double" over "  quotes\" # lala", the space before "# lala" would count as indentation.
 func (s *Scanner) leaveQuotedLines(ctx *Context) {
 	if !s.isFirstCharAtLine || s.column == 1 {
 		return
@@ -81,12 +81,11 @@ func (s *Scanner) scanSingleQuote(ctx *Context) (token.Token, error) {
 	src := ctx.src
 	size := len(src)
 
-	// A single-quoted scalar reads back as the source between its quotes unless a line break is folded or
-	// a "''" stands for one quote.
-	// Until one of those happens the value is a window on src and nothing is built: value stays nil and copied stays
-	// false.
+	// The value of a single-quoted scalar is the source between its quotes,
+	// unless a line break is folded or a "''" stands for one quote.
+	// Until then the value is a slice of src and nothing is built: value stays empty and copied stays false.
 	//
-	// The first rewrite copies what has been passed over so far, and the rest of the scalar is appended as before.
+	// The first rewrite copies the text read so far, and the rest of the scalar is appended to it.
 	value := s.quoted[:0]
 	copied := false
 	keep := func(upto int) {
@@ -114,8 +113,9 @@ func (s *Scanner) scanSingleQuote(ctx *Context) (token.Token, error) {
 		case isNewLineChar(c):
 			keep(idx)
 			if c == '\r' && idx+1 < size && src[idx+1] == '\n' {
-				// A "\r\n" is one line break. Read as two, it folded to "\n" for the " " a "\n" folds to, and every token
-				// after the scalar stood one line too low.
+				// A "\r\n" is one line break.
+				// Read as two, it would fold to "\n" where a "\n" folds to " ",
+				// and every token after the scalar would be one line too low.
 				ctx.addOriginBuf('\n')
 				s.progress(ctx, 1)
 				width++
@@ -144,7 +144,7 @@ func (s *Scanner) scanSingleQuote(ctx *Context) (token.Token, error) {
 
 			continue
 		case idx+width < len(ctx.src) && ctx.src[idx+width] == '\'':
-			// '' handle as ' character
+			// '' stands for one ' character.
 			keep(idx)
 			value = utf8.AppendRune(value, c)
 			ctx.addOriginBuf(c)
@@ -153,7 +153,7 @@ func (s *Scanner) scanSingleQuote(ctx *Context) (token.Token, error) {
 
 			continue
 		default:
-			// pick token
+			// This is the closing quote.
 
 			s.progressColumn(ctx, 1)
 			text := src[startIndex:idx]
@@ -173,9 +173,10 @@ func (s *Scanner) scanSingleQuote(ctx *Context) (token.Token, error) {
 	return token.Token{}, ErrInvalidToken("a single-quoted scalar is not closed by a single quote", token.Invalid(ctx.origin(), srcpos))
 }
 
-// foldQuotedLineBreak folds the line break a quoted scalar reads into value: it drops the spaces ending the line,
-// and appends a space, or a line feed where the line held nothing but the break. It then checks rest, the text after
-// the break, for a document marker and for a continuation line not indented past baseIndent.
+// foldQuotedLineBreak folds a line break of a quoted scalar into value.
+// It drops the spaces at the end of the line and appends a space, or a line feed if the line was empty.
+// It then returns an error if rest, the text after the break,
+// starts with a document marker or with a continuation line not indented past baseIndent.
 func (s *Scanner) foldQuotedLineBreak(ctx *Context, value []byte, emptyLine bool, rest string, baseIndent int) ([]byte, error) {
 	value = bytes.TrimRight(value, " ")
 	if emptyLine {
@@ -207,10 +208,10 @@ func (s *Scanner) scanDoubleQuote(ctx *Context) (token.Token, error) {
 	startIndex := ctx.idx + 1
 	src := ctx.src
 	size := len(src)
-	// As in scanSingleQuote: the value stays a window on src until a folded line break, an escape, or a tab dropped
-	// before one rewrites it.
-	// The first time that happens, keep copies everything passed over so far, and the rest appends as before.
-	// A scalar holding none of the three, which is most of them, is never built.
+	// As in scanSingleQuote, the value is a slice of src until something rewrites it:
+	// a folded line break, an escape, or a tab dropped before a line break.
+	// The first time, keep copies the text read so far, and the rest is appended to it.
+	// Most scalars have none of the three, and need no copy.
 	value := s.quoted[:0]
 	copied := false
 	keep := func(upto int) {
@@ -236,8 +237,9 @@ func (s *Scanner) scanDoubleQuote(ctx *Context) (token.Token, error) {
 		case isNewLineChar(c):
 			keep(idx)
 			if c == '\r' && idx+1 < size && src[idx+1] == '\n' {
-				// A "\r\n" is one line break, as the escaped break below reads it. Read as two, it folded to "\n" for the
-				// " " a "\n" folds to, and every token after the scalar stood one line too low.
+				// A "\r\n" is one line break, as in the escaped break below.
+				// Read as two, it would fold to "\n" where a "\n" folds to " ",
+				// and every token after the scalar would be one line too low.
 				ctx.addOriginBuf('\n')
 				s.progress(ctx, 1)
 				width++
@@ -267,14 +269,16 @@ func (s *Scanner) scanDoubleQuote(ctx *Context) (token.Token, error) {
 			}
 			nextChar, _ := utf8.DecodeRuneInString(src[idx+1:])
 			var progress int
-			// Each escape standing for one character repeats the same three statements. That reads badly, and it is the
-			// fastest shape measured: this switch compiles to a jump table whose constants sit in the instruction stream.
+			// Each escape for one character repeats the same three statements.
+			// Keep them: this is the fastest version measured.
+			// The switch compiles to a jump table whose constants are in the instruction stream.
 			//
-			// Two rewrites were tried against BenchmarkScannerNextToken, interleaved in one window, and both cost. A
-			// [utf8.RuneSelf]-wide lookup table behind a five-case switch is +3.1% per token on escaped-dense-1000
-			// (p=0.047, n=12), an indexed load where there was none.
-			// One switch whose arms set only the character, with the three statements after it, is +1.2% geomean and
-			// +4.6% on escaped-100 (p=0.003, n=10), a branch where there was none.
+			// Two rewrites were measured with BenchmarkScannerNextToken, interleaved in one window,
+			// and both were slower.
+			// A [utf8.RuneSelf]-wide lookup table behind a five-case switch adds an indexed load:
+			// +3.1% per token on escaped-dense-1000 (p=0.047, n=12).
+			// One switch whose cases set only the character, with the three statements after it, adds a branch:
+			// +1.2% geomean and +4.6% on escaped-100 (p=0.003, n=10).
 			switch nextChar {
 			case '0':
 				progress = 1
@@ -345,7 +349,7 @@ func (s *Scanner) scanDoubleQuote(ctx *Context) (token.Token, error) {
 				ctx.addOriginBuf(nextChar)
 				value = utf8.AppendRune(value, 0x2029)
 			case 'x':
-				// \x00 style must have 3 characters at least.
+				// \x00 needs at least 3 characters after the backslash.
 				if idx+3 >= size {
 					return token.Token{}, ErrInvalidToken("\\x takes two hexadecimal digits", token.Invalid(ctx.origin(), s.pos()))
 				}
@@ -354,10 +358,10 @@ func (s *Scanner) scanDoubleQuote(ctx *Context) (token.Token, error) {
 				if !isHex {
 					return token.Token{}, ErrInvalidToken("\\x takes two hexadecimal digits", token.Invalid(ctx.origin(), s.pos()))
 				}
-				// Two hex digits, so codeNum is at most 0xFF and the narrowing cannot wrap.
+				// Two hex digits give at most 0xFF, so the conversion to rune cannot wrap.
 				value = utf8.AppendRune(value, rune(codeNum))
 			case 'u':
-				// \u0000 style must have 5 characters at least.
+				// \u0000 needs at least 5 characters after the backslash.
 				if idx+5 >= size {
 					return token.Token{}, ErrInvalidToken("\\u takes four hexadecimal digits", token.Invalid(ctx.origin(), s.pos()))
 				}
@@ -367,11 +371,11 @@ func (s *Scanner) scanDoubleQuote(ctx *Context) (token.Token, error) {
 					return token.Token{}, ErrInvalidToken("\\u takes four hexadecimal digits", token.Invalid(ctx.origin(), s.pos()))
 				}
 
-				// handle surrogate pairs.
+				// Combine a surrogate pair into one code point.
 				if codeNum >= 0xD800 && codeNum <= 0xDBFF {
 					high := codeNum
 
-					// \u0000\u0000 style must have 11 characters at least.
+					// \u0000\u0000 needs at least 11 characters after the first backslash.
 					if idx+11 >= size {
 						return token.Token{}, ErrInvalidToken("a high surrogate must be followed by a \\u low surrogate", token.Invalid(ctx.origin(), s.pos()))
 					}
@@ -396,7 +400,7 @@ func (s *Scanner) scanDoubleQuote(ctx *Context) (token.Token, error) {
 				}
 				value = utf8.AppendRune(value, escaped)
 			case 'U':
-				// \U00000000 style must have 9 characters at least.
+				// \U00000000 needs at least 9 characters after the backslash.
 				if idx+9 >= size {
 					return token.Token{}, ErrInvalidToken("\\U takes eight hexadecimal digits", token.Invalid(ctx.origin(), s.pos()))
 				}
@@ -424,7 +428,7 @@ func (s *Scanner) scanDoubleQuote(ctx *Context) (token.Token, error) {
 				ctx.addOriginBuf(nextChar)
 				s.progressLine(ctx)
 				progress = 1
-				// Skip \n after \r in CRLF sequences
+				// Skip the \n of a CR LF.
 				if idx+2 < size && src[idx+2] == '\n' {
 					ctx.addOriginBuf('\n')
 					progress = 2
@@ -437,10 +441,9 @@ func (s *Scanner) scanDoubleQuote(ctx *Context) (token.Token, error) {
 				s.progressColumn(ctx, 1)
 				return token.Token{}, ErrInvalidToken(fmt.Sprintf("found unknown escape character %q", nextChar), token.Invalid(ctx.origin(), s.pos()))
 			}
-			// The escapes naming a code point, \xXX, \uXXXX and \UXXXXXXXX, leave the marker and its digits to be
-			// recorded here.
-			// Every other case records what it consumed as it goes.
-			// These three cannot: a surrogate pair settles how far it reaches only once the low half is read.
+			// Record the marker and the digits of \xXX, \uXXXX and \UXXXXXXXX here.
+			// Every other case records what it reads.
+			// These three cannot: with a surrogate pair, the length is known only once the low half is read.
 			if isCodePointEscape(nextChar) {
 				for i := idx + 1; i <= idx+progress && i < size; i++ {
 					ctx.addOriginBuf(rune(src[i]))
@@ -467,16 +470,18 @@ func (s *Scanner) scanDoubleQuote(ctx *Context) (token.Token, error) {
 				break
 			}
 			if foundNotSpaceChar {
-				// The tab stands in the text, so it is the source's own byte and the window still holds.
-				// The loop has moved the column over it already; a second step put the cursor a byte ahead of idx, and
-				// the scan after the closing quote then stepped over the line break without counting the line.
+				// The tab is inside the text, so it is part of the value, which is still a slice of the source.
+				// The loop has already moved the column over it.
+				// Do not move it again: the cursor would be a byte ahead of idx,
+				// and the scan after the closing quote would step over the line break without counting the line.
 				if copied {
 					value = utf8.AppendRune(value, c)
 				}
 			} else {
-				// Dropped, with the whitespace after it, so the value parts company with the source here.
-				// The origin still takes that whitespace: the document wrote it, and the token's end is counted from
-				// the origin. Left out, the end fell short by it and a verbatim copy cut the closing quote.
+				// The tab and the whitespace after it are dropped, so the value differs from the source from here on.
+				// Add that whitespace to the origin:
+				// it is in the document, and the token's end is counted from the origin.
+				// Without it the end would fall short, and a verbatim copy would cut the closing quote.
 				keep(idx)
 				for i := idx + 1; i <= idx+progress; i++ {
 					ctx.addOriginBuf(rune(src[i]))
@@ -492,7 +497,7 @@ func (s *Scanner) scanDoubleQuote(ctx *Context) (token.Token, error) {
 			isFirstLineChar = false
 			continue
 		default:
-			// The '"' that closes the scalar.
+			// This is the closing quote.
 			s.progressColumn(ctx, 1)
 			text := src[startIndex:idx]
 			if copied {
@@ -510,16 +515,17 @@ func (s *Scanner) scanDoubleQuote(ctx *Context) (token.Token, error) {
 	return token.Token{}, ErrInvalidToken("a double-quoted scalar is not closed by '\"'", token.Invalid(ctx.origin(), srcpos))
 }
 
-// isCodePointEscape reports whether an escape names a code point by its digits, and so consumes more of the source than
-// the backslash and one marker.
+// isCodePointEscape reports whether marker starts an escape with the digits of a code point.
+// Such an escape takes more of the source than the backslash and the marker.
 func isCodePointEscape(marker rune) bool {
 	return marker == 'x' || marker == 'u' || marker == 'U'
 }
 
-// hexToInt returns the value of one hexadecimal digit, and whether the rune is one at all.
+// hexToInt returns the value of a hexadecimal digit, and false if b is not one.
 //
-// Answering that is the point: subtracting '0' from whatever turned up gave a number for every rune, so an escape whose
-// digits were not digits decoded to some other character instead of being refused.
+// Callers must check the second result.
+// Subtracting '0' from any rune gives a number,
+// so without the check an escape with invalid digits would decode to some other character and not return an error.
 func hexToInt(b rune) (int, bool) {
 	switch {
 	case b >= '0' && b <= '9':
@@ -533,8 +539,7 @@ func hexToInt(b rune) (int, bool) {
 	}
 }
 
-// hexRunesToInt returns the value a run of hexadecimal digits spells, and whether every rune in it was a digit.
-// hexDigitsToInt reads b as hexadecimal digits, and reports whether every one of them is a digit at all.
+// hexDigitsToInt returns the value of b read as hexadecimal digits, and false if one of its bytes is not a digit.
 func hexDigitsToInt(b string) (int, bool) {
 	sum := 0
 	for i := range len(b) {
@@ -548,20 +553,20 @@ func hexDigitsToInt(b string) (int, bool) {
 	return sum, true
 }
 
-// escapeNamesNoCharacter refuses a "\uXXXX" or "\UXXXXXXXX" whose digits name no character.
+// escapeNamesNoCharacter is the error message for a "\uXXXX" or "\UXXXXXXXX" whose code point is not a character.
 const escapeNamesNoCharacter = "found an escaped code point that is not a character"
 
-// escapedRune returns the character an escape's digits name, and false where they name none.
+// escapedRune returns the character for the code point of an escape, and false if there is none.
 //
-// "\U" takes eight hexadecimal digits, reaching 0xFFFFFFFF, past the largest code point and past what an int32 holds.
-// rune is int32, so "\UFFFFFFFF" converted to -1, and utf8.AppendRune writes U+FFFD for any rune it cannot encode.
-// The scalar then came back carrying a replacement character the document never wrote, and nothing reported it.
+// "\U" takes eight hexadecimal digits, up to 0xFFFFFFFF.
+// That is past the largest code point, and past the int32 of a rune: "\UFFFFFFFF" converts to -1.
+// utf8.AppendRune writes U+FFFD for any rune it cannot encode,
+// so without this check the scalar would hold a replacement character the document never wrote, with no error.
 //
-// D800 to DFFF are the other half.
-// Each is one half of a UTF-16 pair and denotes no character alone, so utf8.ValidRune refuses them.
-// A pair written as "\uD83D\uDE00" is combined before escapedRune sees it.
+// utf8.ValidRune also rejects D800 to DFFF: each is one half of a UTF-16 pair and is not a character alone.
+// The caller combines a pair such as "\uD83D\uDE00" before it calls escapedRune.
 //
-// The range is tested before the conversion, not after, so the narrowing below cannot be the thing that decides.
+// Test the range before converting to rune, because the conversion can wrap.
 func escapedRune(codeNum int) (rune, bool) {
 	if codeNum < 0 || codeNum > utf8.MaxRune {
 		return 0, false

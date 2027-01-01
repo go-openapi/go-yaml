@@ -14,12 +14,12 @@ import (
 
 // TestAFlowValueRunsOntoTheNextLine covers a plain scalar inside a flow collection that continues on the lines below.
 //
-// Inside a flow collection a continuation line folds whatever its column, provided it stands past the enclosing
-// block's indent: s-flow-line-prefix reads its leading spaces and tabs as separation. The scanner cut the scalar
-// where the line stood left of the last ':', so "{a: b" over " c}" was refused, and a tab in front of "c" was kept
-// in the value.
+// Inside a flow collection a continuation line folds whatever its column,
+// provided it stands past the enclosing block's indent:
+// s-flow-line-prefix reads its leading spaces and tabs as separation.
+// The line may stand left of the last ':', as in "{a: b" over " c}", and a tab in front of "c" stays out of the value.
 //
-// Every expectation here is what yaml/yaml-reference-parser, generated from the YAML 1.2 grammar, reads.
+// yaml/yaml-reference-parser, generated from the YAML 1.2 grammar, gives every expected value here.
 func TestAFlowValueRunsOntoTheNextLine(t *testing.T) {
 	t.Parallel()
 
@@ -60,13 +60,15 @@ func TestAFlowValueRunsOntoTheNextLine(t *testing.T) {
 	}
 }
 
-// TestAFlowEntryHoldsOnePair covers what a flow collection refuses around a continued value.
+// TestAFlowEntryHoldsOnePair covers the documents a flow collection rejects around a continued value.
 //
-// A flow mapping entry is one pair, and a ": " after its value starts no second one: "{a: b c: d}" was read as
-// {a: "b c: d"}, and "{a: b: c}" followed by another entry as a nested pair. A pair written as a flow sequence entry
-// is an implicit key, which stays on one line, and holds one entry: a key standing below it is the next element and
-// needs a ',' in front of it, where "[a: b # x" over " x: 1, c]" was read as the one mapping {a: b, x: 1}. The fixture flow-mapping-missing-a-separating-comma of the YAML Test
-// Suite is the case of a comma left out between two lines.
+// A flow mapping entry is one pair, and a ": " after its value starts no second one,
+// so "{a: b c: d}" and "{a: b: c}" are errors.
+//
+// A pair written as a flow sequence entry is an implicit key, which stays on one line, and it holds one entry.
+// A key below it is the next element and needs a ',' in front of it:
+// "[a: b # x" over " x: 1, c]" is an error, and not the mapping {a: b, x: 1}.
+// The fixture flow-mapping-missing-a-separating-comma of the YAML Test Suite leaves out a comma between two lines.
 func TestAFlowEntryHoldsOnePair(t *testing.T) {
 	t.Parallel()
 
@@ -99,10 +101,10 @@ func TestAFlowEntryHoldsOnePair(t *testing.T) {
 	}
 }
 
-// TestAMissingCommaNamesTheColonThatEndsTheEntry covers the complaint for a ": " after a flow mapping's value.
+// TestAMissingCommaNamesTheColonThatEndsTheEntry covers the error for a ": " after a flow mapping's value.
 //
-// The usual cause is a comma left out between two entries, and the entry ends where the second ':' stands, so the
-// complaint asks for a ',' or a '}' there. It was "a mapping value cannot open a mapping on the line of its key", at the value.
+// The usual cause is a comma left out between two entries, and the entry ends where the second ':' stands,
+// so the error asks for a ',' or a '}' there, and not at the value.
 func TestAMissingCommaNamesTheColonThatEndsTheEntry(t *testing.T) {
 	t.Parallel()
 

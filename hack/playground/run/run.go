@@ -40,7 +40,7 @@ import (
 	_ "github.com/go-openapi/go-yaml/hack/playground/stdlib"
 )
 
-// Mode names how a file was run.
+// ModeExamples and ModeMain are the values of Envelope.Mode: the file ran its examples, or its main function.
 const (
 	ModeExamples = "examples"
 	ModeMain     = "main"
@@ -273,8 +273,7 @@ func syntaxProblem(err error) *Problem {
 	return &Problem{Message: err.Error()}
 }
 
-// positioned matches "name.go:12:3: message", the shape of go/types errors,
-// which ixgo passes on as text.
+// positioned matches "name.go:12:3: message", the format of go/types errors, which ixgo returns as text.
 var positioned = regexp.MustCompile(`(?m)^(?:[^\s:]+\.go):(\d+):(\d+):\s*(.*)$`)
 
 func loadProblem(err error) *Problem {

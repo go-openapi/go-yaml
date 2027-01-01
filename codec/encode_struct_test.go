@@ -29,17 +29,12 @@ func keysOf(t *testing.T, doc []byte) map[string]any {
 	return m
 }
 
-// TestTheEncoderWritesTheNamesTheDecoderReads covers a name more than one field
-// answers to, on the way out.
+// TestTheEncoderWritesTheNamesTheDecoderReads checks the names the encoder writes when several fields have one name.
 //
-// The encoder used to write every field of every embedded struct and skip only
-// a name the outer struct declared itself. So a name shadowed two levels down
-// was written twice, and a name the conflict rule left reaching nothing was
-// written by both fields that tied for it -- a document with a repeated key,
-// which reading it back refuses.
-//
-// It consults the same table the decoder does now, so what comes out is what
-// goes back in. encoding/json writes the same names from the same types.
+// The encoder and the decoder read the same field table.
+// So a shadowed name is written once, and a name that reaches no field is not written.
+// Written by each field, the name would repeat in the document and the decoder would reject it.
+// encoding/json writes the same names from the same types.
 func TestTheEncoderWritesTheNamesTheDecoderReads(t *testing.T) {
 	for c := range theEncoderWritesTheNamesTheDecoderReadsCases() {
 		t.Run(c.name, func(t *testing.T) {
@@ -741,13 +736,8 @@ type (
 	}
 )
 
-// TestWriteJSONTagsWritesTheNamesUseJSONTagsReads covers the encoder mirror of
-// the two decode options.
-//
-// The encoder read the `yaml` tag alone whatever the decoder had been told, so
-// a value read under UseJSONTags came back out under names no document had
-// written: `json:"swagger"` was written "specprops" and the embedded struct
-// went under a key of its own.
+// TestWriteJSONTagsWritesTheNamesUseJSONTagsReads checks that WriteJSONTags writes the names UseJSONTags reads,
+// and puts the fields of an untagged anonymous struct in the mapping around it.
 func TestWriteJSONTagsWritesTheNamesUseJSONTagsReads(t *testing.T) {
 	t.Run("the json tag names the field", func(t *testing.T) {
 		out, err := codec.Marshal(
@@ -784,10 +774,9 @@ func TestWriteJSONTagsWritesTheNamesUseJSONTagsReads(t *testing.T) {
 	})
 }
 
-// TestWriteInferredNamesWritesTheGoNameVerbatim covers the second option, which
-// is the only place it still shows: on a decode, case-insensitive matching
-// reaches a field under either spelling, so which one is exact only matters
-// where a name is written.
+// TestWriteInferredNamesWritesTheGoNameVerbatim checks
+// that WriteInferredNames writes the Go name of an untagged field verbatim,
+// and that the encoder lowercases it otherwise.
 func TestWriteInferredNamesWritesTheGoNameVerbatim(t *testing.T) {
 	t.Run("the verbatim Go name", func(t *testing.T) {
 		out, err := codec.Marshal(

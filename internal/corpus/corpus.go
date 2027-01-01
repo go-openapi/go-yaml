@@ -3,20 +3,17 @@
 
 // Package corpus generates the synthetic documents the benchmarks run on.
 //
-// It lives under testdata so that it is not part of the published module, and
-// it is shared so that a number measured in one package means the same thing as
-// a number measured in another.
+// It lives under internal, so nothing outside this module can import it.
+// The packages share it so that their benchmark numbers can be compared.
 //
-// The shapes are chosen for what they expose, not for realism:
+// Each shape exposes one behavior, and is not meant to be realistic:
 //
-//   - FlatMap is wide and shallow. Sibling count at one level is the axis that
-//     super-linear parsing shows up on, and a depth guard does not bound it.
-//   - NestedDoc is the shape of a real OpenAPI specification. It understates
-//     the width effect -- the sibling count at any one level stays low -- which
-//     is exactly why both shapes are needed.
-//   - Anchored and BlockScalars cover the two constructs that constrain
-//     streaming: anchors must be retained until the document ends, and block
-//     scalars are where the scanner does its least regular work.
+//   - FlatMap is wide and shallow. Super-linear parsing shows up as the number of siblings at one level grows,
+//     and a depth guard does not bound it.
+//   - NestedDoc has the shape of a real OpenAPI specification. The number of siblings at any one level stays low,
+//     so it understates the effect of width, and both shapes are needed.
+//   - Anchored and BlockScalars cover the two constructs that constrain streaming:
+//     anchors must be kept until the document ends, and the scanner does its least regular work on block scalars.
 package corpus
 
 import (
@@ -39,8 +36,7 @@ func FlatMap(n int) string {
 	return b.String()
 }
 
-// FlatSequence builds a sequence of n entries at one level, the sequence
-// counterpart of FlatMap.
+// FlatSequence builds a sequence of n entries at one level, the counterpart of FlatMap.
 func FlatSequence(n int) string {
 	var b strings.Builder
 	const entryBytes = 16 // the bytes one entry writes, rounded up
@@ -89,8 +85,7 @@ func FlatFlowSequence(n int) string {
 	return b.String()
 }
 
-// NestedDoc builds an OpenAPI-shaped document with n sibling paths, each a
-// small nested mapping.
+// NestedDoc builds an OpenAPI-shaped document with n sibling paths, each holding a small nested mapping.
 func NestedDoc(n int) string {
 	var b strings.Builder
 	const entryBytes = 160 // the bytes one entry writes, rounded up
@@ -107,8 +102,8 @@ func NestedDoc(n int) string {
 	return b.String()
 }
 
-// Anchored builds a document defining one anchor and referring to it n times,
-// which is the shape that pins content in memory for a streaming parser.
+// Anchored builds a document that defines one anchor and refers to it n times.
+// A streaming parser must keep the anchored content in memory.
 func Anchored(n int) string {
 	var b strings.Builder
 	const entryBytes = 32 // the bytes one entry writes, rounded up
@@ -122,7 +117,7 @@ func Anchored(n int) string {
 	return b.String()
 }
 
-// BlockScalars builds a document of n literal block scalars, each a few lines.
+// BlockScalars builds a mapping of n literal block scalars of three lines each.
 func BlockScalars(n int) string {
 	var b strings.Builder
 	const entryBytes = 96 // the bytes one entry writes, rounded up
@@ -135,11 +130,10 @@ func BlockScalars(n int) string {
 	return b.String()
 }
 
-// Quoted builds a mapping of n double-quoted values holding nothing to unescape.
+// Quoted builds a mapping of n double-quoted values with no escape.
 //
-// The scanner may hand a quoted scalar back as a window on the source when the
-// text between the quotes is the value; this is the shape that says what that
-// is worth.
+// When the text between the quotes is the value, the scanner can return a window on the source.
+// This shape measures the gain.
 func Quoted(n int) string {
 	var b strings.Builder
 	const entryBytes = 40 // the bytes one entry writes, rounded up
@@ -152,12 +146,10 @@ func Quoted(n int) string {
 	return b.String()
 }
 
-// Escaped builds a mapping of n double-quoted values carrying escapes, one of
-// them naming a code point.
+// Escaped builds a mapping of n double-quoted values with escapes, one of them naming a code point.
 //
-// scanDoubleQuote walks these a character at a time and builds the value in a
-// buffer, so this is the counterpart to Quoted: the difference between the two
-// is what escaping costs.
+// scanDoubleQuote reads these one character at a time and builds the value in a buffer.
+// Compare with Quoted to get the cost of escaping.
 func Escaped(n int) string {
 	var b strings.Builder
 	const entryBytes = 56 // the bytes one entry writes, rounded up
@@ -170,8 +162,8 @@ func Escaped(n int) string {
 	return b.String()
 }
 
-// Commented builds a mapping of n entries with a comment above each and after
-// each, the shape a hand-written configuration file has.
+// Commented builds a mapping of n entries,
+// each with a comment line above it and a comment at the end of its line, like a handwritten configuration file.
 func Commented(n int) string {
 	var b strings.Builder
 	const entryBytes = 72 // the bytes one entry writes, rounded up
@@ -184,8 +176,8 @@ func Commented(n int) string {
 	return b.String()
 }
 
-// Flow builds a mapping of n entries whose values are flow collections, which
-// the scanner counts brackets through rather than reading indentation.
+// Flow builds a mapping of n entries whose values are flow collections.
+// The scanner counts brackets in them instead of reading the indentation.
 func Flow(n int) string {
 	var b strings.Builder
 	const entryBytes = 56 // the bytes one entry writes, rounded up
@@ -198,18 +190,18 @@ func Flow(n int) string {
 	return b.String()
 }
 
-// CRLF is FlatMap written with the line endings a Windows editor leaves, which
-// the scanner steps over as one break rather than two.
+// CRLF builds the FlatMap document with Windows line endings.
+// The scanner reads each "\r\n" as one line break.
 func CRLF(n int) string {
 	return strings.ReplaceAll(FlatMap(n), "\n", "\r\n")
 }
 
-// EscapedDense builds a mapping of n double-quoted values that are mostly
-// escapes -- eight in a scalar of about forty characters.
+// EscapedDense builds a mapping of n double-quoted values made mostly of escapes:
+// eight in a scalar of about forty characters.
 //
-// A scalar holding one escape is written from the source up to it and rewritten
-// after; one holding many is rewritten almost entirely. The two say different
-// things about what an escape costs, so both are measured.
+// The scanner copies a scalar with one escape from the source up to the escape, and rewrites only the rest.
+// It rewrites a scalar with many escapes almost entirely.
+// The two costs differ, so both shapes are measured.
 func EscapedDense(n int) string {
 	var b strings.Builder
 	const entryBytes = 64 // the bytes one entry writes, rounded up
@@ -222,11 +214,10 @@ func EscapedDense(n int) string {
 	return b.String()
 }
 
-// EscapedSparse builds a mapping of n long double-quoted values carrying one
-// escape each, near the end.
+// EscapedSparse builds a mapping of n long double-quoted values with one escape each, near the end.
 //
-// The value is a window on the source until the escape is read, so this is what
-// says whether the lazy copy is reached late or early.
+// The value stays a window on the source until the scanner reads the escape,
+// so this shape shows whether the copy starts late enough.
 func EscapedSparse(n int) string {
 	var b strings.Builder
 	const entryBytes = 96 // the bytes one entry writes, rounded up
@@ -239,12 +230,11 @@ func EscapedSparse(n int) string {
 	return b.String()
 }
 
-// EscapedUnicode builds a mapping of n double-quoted values holding the escapes
-// that name a code point by its digits: \xXX, \uXXXX, \UXXXXXXXX and a UTF-16
-// surrogate pair.
+// EscapedUnicode builds a mapping of n double-quoted values with the escapes that name a code point by its digits:
+// \xXX, \uXXXX, \UXXXXXXXX and a UTF-16 surrogate pair.
 //
-// These are the ones scanDoubleQuote reads furthest ahead for, a surrogate pair
-// settling how far it reaches only once its low half is read.
+// scanDoubleQuote reads furthest ahead for these escapes:
+// it knows the length of a surrogate pair only once it has read the low half.
 func EscapedUnicode(n int) string {
 	var b strings.Builder
 	const entryBytes = 72 // the bytes one entry writes, rounded up
@@ -257,14 +247,13 @@ func EscapedUnicode(n int) string {
 	return b.String()
 }
 
-// DeepIndent builds a document nested six levels deep, so that most lines open
-// with a run of spaces long enough to be worth stepping over in bulk.
+// DeepIndent builds a document nested six levels deep,
+// so that most lines open with a run of spaces long enough to skip in bulk.
 //
-// The other shapes are shallow and their indentation runs are one to three
-// spaces, which is not what a document people write looks like: over the
-// analysis workloads the mean run is 2.4 to 10.8 spaces, and golang_source
-// spends 52% of its bytes in runs of eight or more. A scanner change that pays
-// only on a long run is invisible to every other shape here.
+// The other shapes are shallow, with indentation runs of one to three spaces, which real documents exceed.
+// Over the analysis workloads the mean run is 2.4 to 10.8 spaces,
+// and golang_source spends 52% of its bytes in runs of eight or more.
+// Only this shape shows a scanner change that gains on long runs.
 func DeepIndent(n int) string {
 	var b strings.Builder
 	const entryBytes = 128 // the bytes one entry writes, rounded up
@@ -280,8 +269,8 @@ func DeepIndent(n int) string {
 	return b.String()
 }
 
-// Shapes names the document shapes worth measuring separately. The order is
-// fixed so that benchmark output lines up run to run.
+// Shapes lists the document shapes to measure separately.
+// The order is fixed, so that benchmark outputs line up from run to run.
 var Shapes = []struct {
 	Name     string
 	Generate func(int) string
@@ -293,20 +282,17 @@ var Shapes = []struct {
 	{"blockscalars", BlockScalars},
 }
 
-// Sizes are held small enough that a full benchmark set runs in seconds. The
-// super-linear behavior of wide mappings is charted in the analysis module,
-// which is free to be slow; this set exists to notice a change, not to draw a
-// curve.
+// Sizes lists the document sizes, small enough for a full benchmark set to run in seconds.
+// This set detects a change.
+// The analysis module may run slowly, and charts the super-linear behavior of wide mappings.
 var Sizes = []int{100, 1000}
 
-// ScanShapes names the shapes that separate one part of the scanner from
-// another. They are kept apart from Shapes so that a number measured against
-// Shapes still means what it meant before this list existed.
+// ScanShapes lists the shapes that each exercise one part of the scanner.
+// They are separate from Shapes, so that results measured on Shapes stay comparable over time.
 //
-// Shapes asks what a document costs; these ask what a construct costs. Quoted
-// against Escaped is the price of an escape, Commented the price of a comment,
-// Flow the price of counting brackets instead of columns, and CRLF the price of
-// a two-byte line break.
+// Shapes measures the cost of a document, and ScanShapes the cost of a construct.
+// Compare Escaped with Quoted for an escape, Commented for a comment, Flow for counting brackets instead of columns,
+// and CRLF for a two-byte line break.
 var ScanShapes = []struct {
 	Name     string
 	Generate func(int) string
@@ -321,16 +307,15 @@ var ScanShapes = []struct {
 	{"crlf", CRLF},
 }
 
-// ForEachDocument runs fn over every shape in Shapes and every size, naming each
-// sub-benchmark and reporting throughput and allocations for it.
+// ForEachDocument runs fn on every shape in Shapes at every size.
+// It names each sub-benchmark, and reports its throughput and allocations.
 func ForEachDocument(b *testing.B, fn func(*testing.B, []byte)) {
 	b.Helper()
 	forEach(b, Shapes, fn)
 }
 
-// ForEachScanDocument runs fn over Shapes and ScanShapes both. It is what the
-// scanner's own benchmarks use: they want the document shapes for continuity
-// and the construct shapes to tell one change from another.
+// ForEachScanDocument runs fn on both Shapes and ScanShapes.
+// The scanner's benchmarks use it: Shapes for continuity, and ScanShapes to tell one change from another.
 func ForEachScanDocument(b *testing.B, fn func(*testing.B, []byte)) {
 	b.Helper()
 	forEach(b, Shapes, fn)

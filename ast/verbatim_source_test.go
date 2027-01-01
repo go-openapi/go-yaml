@@ -38,10 +38,9 @@ func verbatim(t *testing.T, src string, f *ast.File) (string, error) {
 
 // TestFixedATokenPastTheSourceIsAnError renders trees holding a token from another document.
 //
-// A token records the offsets a scanner cut it at, not which document it came from. The verbatim copy indexed the
-// source at those offsets, so a node grafted from a longer parse, or a whole file rendered with the wrong source,
-// panicked with "index out of range"; a source shorter than the document cut the output short with no error. Each
-// now returns ErrNotInSource before writing anything.
+// A token records its offsets, and not the document they belong to.
+// VerbatimFile returns ErrNotInSource when an offset is past the end of the source,
+// as for a node from a longer parse, a file rendered with the wrong source, or a source shorter than the document.
 func TestFixedATokenPastTheSourceIsAnError(t *testing.T) {
 	const (
 		first  = "a: 1\nb: 2\n"
@@ -102,11 +101,14 @@ func TestFixedATokenPastTheSourceIsAnError(t *testing.T) {
 	})
 }
 
-// TestANodeFromAnotherParseInsideTheSourceIsLost pins the case the bounds check cannot see, accepted as it stands
-// (2026-11-27): a node from another parse whose offsets fall inside the source is read as this document's text, and
-// the copy passes over it with no error. What comes out depends on the bytes those offsets cover: here "hello" stands
-// at 3..8 in both parses, and the value it replaced is lost with it or kept. ast.Clone is the remedy WithSource
-// documents. A change to either answer should be a decision.
+// TestANodeFromAnotherParseInsideTheSourceIsLost pins a case that the bounds check does not detect.
+//
+// When the offsets of a node from another parse fall inside the source,
+// the renderer reads the node as text of this document, and the copy passes over it with no error.
+// The output depends on the bytes at those offsets:
+// here "hello" covers 3..8 in both parses, and the value it replaces is either lost or kept.
+// To move a node between documents, use ast.Clone: see WithSource.
+// Do not change either output by accident.
 func TestANodeFromAnotherParseInsideTheSourceIsLost(t *testing.T) {
 	const first = "a: 1\nb: 2\n"
 

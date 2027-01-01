@@ -15,9 +15,9 @@ import (
 // TestATabCannotIndentAnExplicitKey covers a tab standing where a block mapping entry opened by "?" needs its
 // indentation.
 //
-// s-indent(n) is spaces, and scanMapDelim already refused a tab there in front of an implicit key's ':'. scanMapKey did
-// not, so "\t?" and " \t? a" were read as entries. A tab after the "?", or inside a flow collection, separates and
-// reads. Every verdict here is yaml/yaml-reference-parser's.
+// s-indent(n) is spaces, so "\t?" and " \t? a" are errors, as a tab in front of an implicit key is.
+// A tab after the "?", or inside a flow collection, separates and is valid.
+// yaml/yaml-reference-parser gives every verdict here.
 func TestATabCannotIndentAnExplicitKey(t *testing.T) {
 	t.Parallel()
 

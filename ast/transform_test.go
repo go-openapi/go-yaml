@@ -19,16 +19,12 @@ import (
 // TestATransformThatWritesEverythingChangesNothing runs the whole corpus through
 // a transform that passes every stretch straight to the writer.
 //
-// A rendering is a run of stretches and nothing else, so writing each one back
-// has to give the document. It holds the hook to that: a stretch dropped, handed
-// over twice, or handed over in the wrong order shows up here as a document that
-// does not come back.
+// A rendering is a run of stretches, so writing each one back gives the document.
+// A stretch that is dropped, passed twice, or passed in the wrong order changes the output.
 //
-// The document coming back is not on its own evidence that the hook was called.
-// VerbatimFile ends on upTo(len(src)), so a run with Renderer.write deleted
-// hands the whole document over as one stretch and rebuilds it. So the count of
-// stretches carrying a token is checked as well: nothing labels anything when
-// the descent is gone.
+// The equality does not prove that the renderer labels the stretches.
+// VerbatimFile ends on upTo(len(src)), so it would rebuild the document from one unlabeled stretch.
+// The test therefore also counts the stretches that carry a token.
 func TestATransformThatWritesEverythingChangesNothing(t *testing.T) {
 	t.Parallel()
 
@@ -138,9 +134,9 @@ func tokensTheTreeHolds(file *ast.File) int {
 
 // TestATransformIsHandedTheCommentBesideAnAlias covers a comment written after an alias.
 //
-// The parser hangs it on the alias's name, and the renderer writes that name as a token, so the comment was never
-// handed over: it reached the hook inside the text after the name, with no node, and a colorizer left it uncolored.
-// The anchor's name had the same arrangement and was already handled; the alias now is too.
+// The parser sets the comment on the alias's name, which the renderer writes as a token.
+// The hook must still receive the comment as a stretch of its own, with its node: a colorizer needs it.
+// The same holds for a comment beside an anchor.
 func TestATransformIsHandedTheCommentBesideAnAlias(t *testing.T) {
 	t.Parallel()
 

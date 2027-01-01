@@ -18,10 +18,8 @@ import (
 )
 
 func TestDecodeWithMergeKey(t *testing.T) {
-	// Read under YAML 1.1, where "<<" is the merge key. It is a 1.1 type, so
-	// under the core schema this document holds a key named "<<" and merges
-	// nothing -- which TestABareMergeKeyIsAnOrdinaryKeyUnderTheCoreSchema
-	// asserts.
+	// Read under YAML 1.1, where "<<" is the merge key.
+	// Under the 1.2 core schema this document holds a key named "<<" and merges nothing.
 	yml := `%YAML 1.1
 ---
 a: &a
@@ -81,36 +79,15 @@ items:
 	})
 }
 
-// A merge key whose value is written where it stands makes ToJSON write JSON
-// that will not parse.
+// TestMergeWrittenInPlaceConvertsToJSON checks that ToJSON converts a "<<" whose value is written in place,
+// as it converts one whose value is an alias.
 //
-// The 1.1 merge type says "<<" takes a mapping or a sequence of mappings and
-// says nothing about how the value got there, so "<<: {a: 1}" asks for the same
-// merge that "<<: *b" does. The decoder performs both correctly. ToJSON
-// performs the merge and then writes the "<<" entry's own slot as well, so the
-// output carries a member with no key, or a whole mapping where a key belongs.
+// The merge type takes a mapping or a sequence of mappings, however the value is written,
+// so "<<: {a: 1}" merges as "<<: *b" does.
+// The "<<" itself writes no member: no key, no ":" and no comma.
 //
-// Found on 2026-09-11: every shape in yamlcorpus.MergeShapes wrote its merge as
-// an alias, and adding the two that do not exposed it.
-
-// TestMergeWrittenInPlaceConvertsToJSON: a "<<" whose value is written out
-// rather than aliased converts like every other merge.
-//
-// "<<: {a: 1}" wrote {:"a":1}, and the shapes around it were worse. A "<<"
-// names no key of its own, so nothing goes over as it is entered -- not even
-// the comma an entry would take -- and the mapping it brings in is written
-// where it stands and cut back out at its close, to go in with the rest at the
-// end. collectMerge separated it from a key that was never written, so the ":"
-// stood before the mark the text is cut from and stayed behind. Where the
-// mapping already held an entry it was worse than invalid: separate reads a
-// second value for one key and truncates, so "z: 9" over "<<: {a: 1}" came out
-// as {"z":,"a":1} -- a value short as well.
-//
-// A sequence of them lost the flag on its first element, so every element after
-// the first was written where it stood.
 // Every document here is read under YAML 1.1, where "<<" is the merge key.
-// TestABareMergeKeyIsAnOrdinaryKeyUnderTheCoreSchema asserts the other half:
-// what the same documents mean as written.
+// TestAMergeResolvesTheSameWayOnEveryPath reads such documents under 1.2 too.
 func TestMergeWrittenInPlaceConvertsToJSON(t *testing.T) {
 	t.Run("the shapes that were broken", func(t *testing.T) {
 		for tc := range mergeWrittenInPlaceBrokenCases() {
@@ -151,9 +128,8 @@ func TestMergeWrittenInPlaceConvertsToJSON(t *testing.T) {
 			var fromJSON map[string]any
 			require.NoErrorf(t, json.Unmarshal(out, &fromJSON), "%q: %s", src, out)
 
-			// Against the `any` read, which is the yardstick everywhere else
-			// here. A map[string]any destination is a third answer and a
-			// defect of its own -- see TestDefectATypedMapMergesTheWrongWay.
+			// Compared with a decode into an any.
+			// TestFixedATypedMapMergesLikeEveryOtherDestination covers a map[string]any.
 			var decoded any
 			require.NoErrorf(t, codec.Unmarshal([]byte(underEleven(src)), &decoded), "%q", src)
 
@@ -197,35 +173,16 @@ func mergeWrittenInPlaceOwnKeyCases() iter.Seq[mergeWrittenInPlaceCase] {
 	})
 }
 
-// TestFixedATypedMapMergesLikeEveryOtherDestination: a "<<" read into a
-// map[string]any was wrong two ways, where the same document into an `any` and
-// into a struct was right both times.
+// TestFixedATypedMapMergesLikeEveryOtherDestination checks
+// that a "<<" read into a map[string]any gives the value it gives in an any,
+// in a struct and in JSON, at the root and in a nested mapping.
 //
-// Decoder.decodeMap is the reflection path and was a **fourth** place a merge
-// is resolved, beside decode.go's nodeToValue setters, walkstruct.go and
-// tojson.go. 825fb62 fixed the two setters, so the precedence rule held for an
-// `any` and a MapSlice and not for a map[string]any -- and only at the root,
-// since a nested mapping reaches the setters instead. Both faults lived here:
+// The merge type sets the precedence:
 //
-//   - it walked the entries in document order and let a merged key overwrite
-//     one the mapping wrote itself, so "a: 1" over "<<: {a: 9, b: 2}" came back
-//     with a=9 against the merge type's "unless the key already exists in it";
-//   - it asked validateDuplicateKey for every merged key, so a merge sequence
-//     whose mappings share a key -- which is what a merge sequence is for --
-//     was refused with `duplicate key "a"`.
+//   - a mapping's own key wins over a merged one, wherever the "<<" is written;
+//   - the earlier mapping of a merge sequence wins over a later one, and the key they share is no duplicate.
 //
-// mapEntriesOwnFirst orders the entries own-before-merged and the merge branch
-// writes only where nothing stands, so both rules fall out of the order. A
-// mapping read under a merge is getMapNode's fold of the sequence, so a repeat
-// inside it is the earlier mapping winning and is skipped rather than refused.
-//
-// A repeated key that is not a merge is still refused, at the root, nested, and
-// inside a single merged mapping: "<<: {a: 1, a: 2}" is one mapping with one
-// key written twice and has nothing to do with the sequence rule.
-//
-// Found on 2026-09-12 while closing the ToJSON half, by comparing the
-// converter against a decode and picking the wrong destination to compare it
-// with.
+// A key written twice in one mapping is an error, inside a merged mapping too: "<<: {a: 1, a: 2}".
 func TestFixedATypedMapMergesLikeEveryOtherDestination(t *testing.T) {
 	t.Run("a merge sequence sharing a key reads, and the earlier mapping wins", func(t *testing.T) {
 		for tc := range fixedATypedMapMergesLikeEveryOtherDestinationCases() {
@@ -327,29 +284,17 @@ func fixedATypedMapMergesReadAlikeCases() iter.Seq[fixedATypedMapMergesReadAlike
 
 // underEleven is src read under YAML 1.1, where "<<" is the merge key.
 //
-// The merge key is tag:yaml.org,2002:merge, a 1.1 type, so the version decides
-// whether a bare "<<" merges at all. Every test of what a merge means asks both
-// versions: the bare document is the library's default answer and this is the
-// other one.
+// The merge key is tag:yaml.org,2002:merge, a 1.1 type, so a bare "<<" merges under 1.1 only.
 func underEleven(src string) string { return "%YAML 1.1\n---\n" + src }
 
-// TestAMergeResolvesTheSameWayOnEveryPath holds the four readers of a document
-// to one answer about "<<".
+// TestAMergeResolvesTheSameWayOnEveryPath checks that the walk, a map[string]any and UseOrderedMap read a "<<" alike.
 //
-// The merge type says a mapping's own keys win over the ones it merges in, and
-// that an earlier mapping of a "<<" sequence wins over a later one. The walking
-// path and ToJSON applied both; the map and ordered-map paths wrote entries in
-// document order and let the last writer win, so:
+// A mapping's own keys win over the merged ones, wherever the "<<" is written,
+// and the earlier mapping of a "<<" sequence wins over a later one.
+// A MapSlice holds the mapping's own keys first, then the merged ones, and each key once.
 //
-//   - "x: 9" over "<<: *a" read the merged x, losing the key the mapping wrote
-//     itself -- the "<<" came second and overwrote it;
-//   - "<<: [*a, *b]" read b's x where the spec gives it to a;
-//   - UseOrderedMap appended every merged entry, so the MapSlice held x twice
-//     and json.Marshal wrote a repeated member name.
-//
-// go.yaml.in/yaml/v3 v3.0.5 agrees with the answers below on all four. libfyaml
-// 1.0.0b1 is no oracle here: it does not resolve a merge at all and writes the
-// "<<" out as a member name of its own.
+// go.yaml.in/yaml/v3 v3.0.5 gives the same results.
+// libfyaml 1.0.0b1 does not resolve a merge: it writes the "<<" as a member name.
 func TestAMergeResolvesTheSameWayOnEveryPath(t *testing.T) {
 	for tc := range aMergeResolvesTheSameWayOnEveryPathCases() {
 		t.Run(tc.name, func(t *testing.T) {
@@ -433,12 +378,11 @@ func aMergeResolvesTheSameWayOnEveryPathCases() iter.Seq[aMergeResolvesTheSameWa
 	})
 }
 
-// TestAMergedKeyIsWrittenOnceIntoAMapSlice is the half a map cannot show.
+// TestAMergedKeyIsWrittenOnceIntoAMapSlice checks that a MapSlice holds a key once
+// when the mapping overrides a merged key.
 //
-// A MapSlice keeps what the document wrote in order, and nothing deduplicated
-// it: every merged entry was appended, so a mapping that overrode a merged key
-// came back holding that key twice. A caller ranging over it saw both, and
-// json.Marshal wrote a JSON object with the member name repeated.
+// A MapSlice keeps its entries in order and could hold both,
+// and json.Marshal would then write an object with a repeated member name.
 func TestAMergedKeyIsWrittenOnceIntoAMapSlice(t *testing.T) {
 	for _, plain := range []string{
 		"m:\n  <<: &a {x: 1}\n  x: 9\n",
@@ -492,17 +436,11 @@ func orderedKeysOf(t *testing.T, doc any, key string) []string {
 	return keys
 }
 
-// TestFixedATypedMapSliceMergesLikeTheOrderedAny holds the fifth place a merge
-// is resolved to the answer the other four give.
+// TestFixedATypedMapSliceMergesLikeTheOrderedAny checks
+// that a codec.MapSlice field merges as an any does under UseOrderedMap.
 //
-// decodeMapSlice walked the entries in document order, appended each one, and
-// asked validateDuplicateKey whether the key had been seen -- which is true of
-// every key a "<<" overrides. So a mapping writing x under a "<<" that also
-// writes x was refused as *duplicate key "x"* into a codec.MapSlice field and
-// read as 9 into an any under UseOrderedMap, and a merge sequence whose
-// mappings share a key was refused on the name of the anchored mapping, two
-// lines away from the merge. It reads through setToOrderedMapValue now, so both
-// destinations answer from one implementation.
+// A mapping may write a key that its "<<" also brings in, and the mappings of a merge sequence may share a key.
+// Neither is a duplicate.
 func TestFixedATypedMapSliceMergesLikeTheOrderedAny(t *testing.T) {
 	for tc := range fixedATypedMapSliceMergesLikeTheOrderedAnyCases() {
 		src := underEleven(tc.src)
@@ -534,10 +472,8 @@ func fixedATypedMapSliceMergesLikeTheOrderedAnyCases() iter.Seq[fixedATypedMapSl
 	})
 }
 
-// TestAMergeWritesOverTheCallersMapEntries holds both decode paths to the
-// precedence a "<<" takes in a map the caller filled: the mapping's own keys
-// first, then the merge, then the caller's entries. A caller's entry no longer
-// stops a merged key, as a struct field's default never did.
+// TestAMergeWritesOverTheCallersMapEntries checks the precedence of a "<<" in a map the caller filled,
+// on both decode paths: the mapping's own keys first, then the merged ones, then the caller's entries.
 func TestAMergeWritesOverTheCallersMapEntries(t *testing.T) {
 	type doc struct {
 		Plain map[string]string `yaml:"plain"`
@@ -554,14 +490,12 @@ func TestAMergeWritesOverTheCallersMapEntries(t *testing.T) {
 	}
 }
 
-// TestAMergeSequenceReadsEachMappingWhole holds every reader to the precedence
-// of "<<: [a, b]" where a mapping of the sequence has a "<<" of its own: each
-// mapping is read whole -- its own keys, then its own merge -- before the next,
-// and the earlier mapping wins.
+// TestAMergeSequenceReadsEachMappingWhole checks every reader on "<<: [a, b]"
+// where a mapping of the sequence has a "<<" of its own.
+// Each mapping is read whole, its own keys and then its own merge, before the next one, and the earlier mapping wins.
 //
-// The tree folded the sequence into one mapping and lost where each ended. Its
-// any, MapSlice and inline-map readers then let a's merged key beat a's own,
-// and its struct reader let b's own key beat the key a merges in.
+// A reader that folds the sequence into one mapping loses where each one ends,
+// and lets b's own key win over a key that a merges in.
 func TestAMergeSequenceReadsEachMappingWhole(t *testing.T) {
 	type leaf struct {
 		K string `json:"k" yaml:"k"`
@@ -653,10 +587,10 @@ func aMergeSequenceReadsEachMappingWholeCases() iter.Seq[aMergeSequenceReadsEach
 	})
 }
 
-// TestAnAnchoredMergeKeyMergesOnEveryReader reads "<<" under an anchor written as its key, plain and tagged, in block
-// and flow, on the walk, the tree, the typed walk and ToJSON. Each merges. The walk hands the anchor over before the
-// "<<" under it: the value walk wrote "<<" as a key, and ToJSON named the entry after a tagged "!!merge <<" and
-// refused the tag.
+// TestAnAnchoredMergeKeyMergesOnEveryReader reads "<<" under an anchor written as its key,
+// plain and tagged, in block and flow, on the walk, the tree, the typed walk and ToJSON.
+// Each merges.
+// The walk receives the anchor before the "<<" under it.
 func TestAnAnchoredMergeKeyMergesOnEveryReader(t *testing.T) {
 	type inner struct {
 		K   int `yaml:"k"`
@@ -713,12 +647,13 @@ func anAnchoredMergeKeyMergesOnEveryReaderCases() iter.Seq[anAnchoredMergeKeyMer
 	})
 }
 
-// TestATagOnAMergeValueIsHonoured decodes a "<<" whose value carries a tag, on the walk and on the tree, into an
-// any, under UseOrderedMap and into a struct. A tag written on the value is validated, as on any other value: "!!seq"
-// on a mapping is an error, and so is an "!!omap" that is not a sequence of one-entry mappings with no key repeated.
-// A valid "!!omap" merges as the sequence of mappings it is written as, each entry in turn.
+// TestATagOnAMergeValueIsHonoured decodes a "<<"
+// whose value carries a tag, on the walk and on the tree, into an any, under UseOrderedMap and into a struct.
 //
-// The tree merged the node under any tag, and the walk rejected an "!!omap" that the tree merged.
+// The tag is validated, as on any other value:
+// "!!seq" on a mapping is an error,
+// and so is an "!!omap" that is not a sequence of one-entry mappings with no key repeated.
+// A valid "!!omap" merges as the sequence of mappings it is written as, each entry in turn.
 func TestATagOnAMergeValueIsHonoured(t *testing.T) {
 	type entries struct {
 		A int `yaml:"a"`

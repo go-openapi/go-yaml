@@ -74,7 +74,7 @@ parser accepts.
 
 The pieces come from the scanner's tokens and not from the nodes, because the
 nodes do not cover the source. Over a real file, a fifth to nearly half of the
-bytes stand outside every node: comments, the `-` and `:` indicators,
+bytes are outside every node: comments, the `-` and `:` indicators,
 indentation, `---`, a directive's words and a block scalar's body.
 
 | field | holds |
@@ -108,7 +108,7 @@ for a plain `1`, `ast.StringType` for a quoted one.
 
 ## What a transform cannot see
 
-The walk holds one token at a time and hands nothing else over. A transformer
+The walk passes one token at a time and nothing else. A transformer
 cannot look ahead, look up at a parent, or reach the node an alias names, so it
 keeps whatever state it needs itself, as `next` does above.
 
@@ -121,8 +121,8 @@ and parse that with `parser.ParseBytes`.
 ## Errors
 
 When the parse rejects the document, `Walk` returns the error, and the pieces
-written up to that point stay written. Write to a `bytes.Buffer` where a partial
-document is worse than none.
+written up to that point stay written. Write to a `bytes.Buffer` if you must not
+leave a partial document.
 
 ## Options
 

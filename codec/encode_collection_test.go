@@ -160,8 +160,8 @@ func TestEncodeDefinedTypeKeyMap(t *testing.T) {
 	require.Equal(t, expect, actual)
 }
 
-// TestMarshalWritesANilInterfaceKeyAsNull covers a nil key in a map[any]any, which panicked: the
-// encoder looked the value up through reflect.ValueOf(nil), the zero Value.
+// TestMarshalWritesANilInterfaceKeyAsNull checks a nil key in a map[any]any.
+// reflect.ValueOf(nil) is the zero Value, so the encoder cannot use it to look the value up.
 func TestMarshalWritesANilInterfaceKeyAsNull(t *testing.T) {
 	t.Parallel()
 
@@ -187,11 +187,10 @@ func TestMarshalWritesANilInterfaceKeyAsNull(t *testing.T) {
 // TestTheEncoderRefusesTwoKeysThatAreOneYAMLKey covers a Go map whose keys are
 // two Go values and one YAML key.
 //
-// Go's == tells int(1) from uint64(1), one NaN from another and one instant in
-// two zones from itself; YAML does not. Written as they stand, such a map
-// gave a document with a key twice, which the decoder then refused. The
-// encoder refuses it first, as the decoder does, unless SkipDuplicateMapKey
-// asks it to write the first and drop the rest.
+// Go's == tells int(1) from uint64(1), one NaN from another, and the two forms of one instant in two zones.
+// YAML does not.
+// The encoder rejects such a map, because the document would hold one key twice and the decoder would reject it.
+// Under SkipDuplicateMapKey, it writes the first entry and drops the others.
 func TestTheEncoderRefusesTwoKeysThatAreOneYAMLKey(t *testing.T) {
 	t.Parallel()
 

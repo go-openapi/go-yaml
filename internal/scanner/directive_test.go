@@ -17,7 +17,7 @@ import (
 // TestATabSeparatesADirectivesParameters checks that a tab in a directive line cuts a token, as a space does.
 //
 // s-separate-in-line separates a directive's name and its parameters, and it admits a tab.
-// The tab arm of Scanner.scan read on over the tab, so "%YAML\t1.1" held one String, "YAML1.1".
+// "%YAML\t1.1" holds the two words "YAML" and "1.1".
 func TestATabSeparatesADirectivesParameters(t *testing.T) {
 	t.Parallel()
 
@@ -93,8 +93,7 @@ func TestDirectiveOpensALine(t *testing.T) {
 // directive line is a character of its name or a parameter.
 //
 // 6.8 makes the name and the parameters ns-char+, and '&' and '*' are ns-chars.
-// Read as an alias, "%*x y" -- a reserved directive, which 6.8 says to ignore --
-// was refused with `could not find alias "x"`.
+// "%*x y" is a reserved directive, which 6.8 says to ignore, and not an alias to "x".
 func TestADirectiveLineHoldsNoAnchorOrAlias(t *testing.T) {
 	t.Parallel()
 
@@ -112,9 +111,10 @@ func TestADirectiveLineHoldsNoAnchorOrAlias(t *testing.T) {
 	}
 }
 
-// TestADirectiveWordMayOpenWithAnIndicator holds the scan to 6.8: a directive's name and each parameter are ns-char+,
-// so an indicator opening one is text. Dispatched to its own scan, the second '%' of "%%YAML 1.2" was refused as a
-// plain scalar opening with '%', and the quote of "%'YAML 1.2" opened a scalar that ran over the "---".
+// TestADirectiveWordMayOpenWithAnIndicator holds the scan to 6.8:
+// a directive's name and each parameter are ns-char+, so an indicator opening one is text.
+// The second '%' of "%%YAML 1.2" opens no plain scalar,
+// and the quote of "%'YAML 1.2" opens no quoted scalar that would run over the "---".
 func TestADirectiveWordMayOpenWithAnIndicator(t *testing.T) {
 	t.Parallel()
 

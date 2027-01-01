@@ -417,13 +417,9 @@ map:
  <<: *x
  e: f
 `,
-			// unmarshalYAMLWithAliasMap implements UnmarshalYAML([]byte) and
-			// parses the fragment it is handed with a fresh codec.Unmarshal.
-			// The fragment opens with the document's "%YAML 1.1", so the "<<"
-			// merges there as it does in the document; without the line it
-			// came back as an ordinary key, which was defect 64. The alias
-			// survives either way, being expanded before the fragment is
-			// handed over.
+			// unmarshalYAMLWithAliasMap implements UnmarshalYAML([]byte) and parses its fragment with codec.Unmarshal.
+			// The fragment begins with the document's "%YAML 1.1", so the "<<" merges there as it does in the document.
+			// Its aliases are already replaced by the nodes they name.
 			expectedValue: unmarshalYAMLWithAliasValue{
 				String: unmarshalYAMLWithAliasString(`"hello" "world"`),
 				Map: unmarshalYAMLWithAliasMap(map[string]any{
@@ -918,14 +914,13 @@ func (f *fragment) UnmarshalYAML(b []byte) error {
 	return codec.Unmarshal(b, &f.value)
 }
 
-// TestABytesUnmarshalerReadsItsFragmentUnderTheDocumentsVersion covers the
-// fragment handed to an UnmarshalYAML([]byte).
+// TestABytesUnmarshalerReadsItsFragmentUnderTheDocumentsVersion checks the fragment
+// that an UnmarshalYAML([]byte) receives.
 //
-// The fragment is the node rendered again, and a nested Unmarshal parses it on
-// its own, so the version the document was read under did not travel with it:
-// under "%YAML 1.1", "<<" merges and "yes" is true, and the fragment read both
-// as 1.2 does. It now opens with "%YAML 1.1" wherever the document was read
-// under 1.1, by its own directive or by parser.WithYAMLVersion.
+// The fragment is the node rendered again, and a nested Unmarshal parses it on its own.
+// Where the document was read under YAML 1.1,
+// by its own directive or by parser.WithYAMLVersion, the fragment begins with "%YAML 1.1".
+// Without that line, "<<" would not merge and "yes" would be a string.
 func TestABytesUnmarshalerReadsItsFragmentUnderTheDocumentsVersion(t *testing.T) {
 	const body = "b: &b {x: 1}\nf:\n  <<: *b\n  on: yes\n"
 	// 1.1 reads "on" and "yes" as true, so the key is a boolean.
@@ -999,18 +994,14 @@ type inlinesAnUnmarshaler struct {
 	Tail string           `yaml:"tail"`
 }
 
-// TestAnInlineFieldThatUnmarshalsItselfIsRendered covers a `,inline` field whose
-// type reads its own YAML.
+// TestAnInlineFieldThatUnmarshalsItselfIsRendered checks a `,inline` field whose type reads its own YAML.
 //
-// The decoder hands such a field the mapping it stands in, rendered back to
-// text, and the mapping it builds for that is synthetic: its values are the
-// document's nodes, its keys are new. Those keys carried no token, and
-// ast.Renderer reads a scalar's token to decide whether to write it as a block,
-// so rendering the mapping dereferenced nil and the decode panicked.
+// The decoder passes such a field the mapping that holds it, rendered back to text.
+// It builds that mapping: the values are the nodes of the document, and the keys are new.
+// ast.Renderer reads a scalar's token to decide whether to write it as a block, so each new key needs a token.
 //
-// go.yaml.in/yaml/v3 reads this shape the same way, calling the field's
-// unmarshaler with the whole mapping and filling the rest of the struct
-// besides.
+// go.yaml.in/yaml/v3 reads this shape the same way:
+// it calls the field's unmarshaler with the whole mapping, and fills the rest of the struct too.
 func TestAnInlineFieldThatUnmarshalsItselfIsRendered(t *testing.T) {
 	var v inlinesAnUnmarshaler
 	require.NotPanics(t, func() {
@@ -1026,10 +1017,8 @@ type registeredLeaf struct {
 	Foo string `yaml:"foo"`
 }
 
-// TestARegisteredUnmarshalerReadsItsTypeOnEveryPath holds every decode path
-// to RegisterCustomUnmarshaler, for the type at the root and as a field. The
-// walk wrote the type's fields from the document and never called the
-// function, where the tree called it.
+// TestARegisteredUnmarshalerReadsItsTypeOnEveryPath checks that every decode path calls a function registered
+// with RegisterCustomUnmarshaler, for its type at the root and as a field.
 func TestARegisteredUnmarshalerReadsItsTypeOnEveryPath(t *testing.T) {
 	codec.RegisterCustomUnmarshaler[registeredLeaf](func(v *registeredLeaf, _ []byte) error {
 		v.Foo = "override"

@@ -21,11 +21,10 @@ import (
 // noExpectationPins says what each fixture decodeLedger files under
 // reasonNoExpectation means.
 //
-// Those fixtures carry in.yaml alone. No in.json can exist for them: every one
-// holds a key JSON has no spelling for -- an empty key, or a whole collection
-// standing as one -- except syntax-character-edge-cases/02, whose document is
-// the non-specific tag on the empty node. TestYAMLTestSuite counts them and
-// scores none of them, so nothing said what they compose to until these pins.
+// Those fixtures carry in.yaml alone.
+// No in.json can exist for them, because every one holds a key JSON cannot write, an empty key or a whole collection.
+// The exception is syntax-character-edge-cases/02, whose document is the non-specific tag on the empty node.
+// TestYAMLTestSuite counts them and scores none of them, so these pins state the values they compose to.
 //
 // Each pin decodes the vendored in.yaml into codec.MapSlice, which carries a
 // null or collection key where map[string]any cannot: Unmarshal into any gives
@@ -36,10 +35,10 @@ import (
 // publishes for each is quoted in its pin. The other six state what the parser
 // and the decoder agree the document holds.
 //
-// zero-indented-sequences-in-explicit-mapping-keys was a valid document the
-// parser lost outright until 8.2.2's seq-space was admitted as an explicit
-// key's body, and no figure moved when it was: this is where that would have
-// shown. TestAZeroIndentedSequenceIsAnExplicitKeysBody pins the parser half.
+// zero-indented-sequences-in-explicit-mapping-keys is valid:
+// 8.2.2's seq-space admits the sequence as an explicit key's body.
+// No figure would move if the parser rejected it, so its pin is the only check here.
+// TestAZeroIndentedSequenceIsAnExplicitKeysBody pins the parser half.
 var noExpectationPins = map[string]func(*testing.T, []byte){ //nolint:gochecknoglobals // a test table
 	// ": a\n: b\n". One mapping, and the same empty key twice, which 3.2.1.1
 	// forbids.
@@ -89,9 +88,8 @@ var noExpectationPins = map[string]func(*testing.T, []byte){ //nolint:gochecknog
 	// [ { "sun": "yellow" }, { { "earth": "blue" }: { "moon": "white" } } ],
 	// so the second entry is a mapping keyed on a mapping.
 	"spec-example-8-19-compact-block-mappings": func(t *testing.T, src []byte) {
-		// The second document keys a mapping on a mapping, which no Go
-		// destination holds: a MapSlice took one until its keys had to be
-		// comparable, and it was the last that did.
+		// The second entry keys a mapping on a mapping, which no Go destination holds:
+		// the keys of a map and of a MapSlice have to be comparable.
 		var got []codec.MapSlice
 		err := codec.NewDecoder(bytes.NewReader(src)).Decode(&got)
 		require.Error(t, err)
@@ -106,11 +104,10 @@ var noExpectationPins = map[string]func(*testing.T, []byte){ //nolint:gochecknog
 		assert.Equal(t, []codec.MapSlice{mapSliceOf(item(nil, nil))}, got)
 	},
 
-	// "!\n", the non-specific tag on the empty node. "!" makes a scalar a
-	// string (6.9.1), so the document is the empty string, as libfyaml reads
-	// it; go.yaml.in/yaml/v3 reads nil. The stream holds one document, not
-	// none: the decoder read it as no document at all until it stopped folding
-	// every document into a value to decide whether it held one.
+	// "!\n", the non-specific tag on the empty node.
+	// "!" makes a scalar a string (6.9.1), so the document is the empty string, as libfyaml reads it;
+	// go.yaml.in/yaml/v3 reads nil.
+	// The stream holds one document, not none.
 	"syntax-character-edge-cases/02": func(t *testing.T, src []byte) {
 		dec := codec.NewDecoder(bytes.NewReader(src))
 		var got any
@@ -122,8 +119,7 @@ var noExpectationPins = map[string]func(*testing.T, []byte){ //nolint:gochecknog
 	// "---\n?\n- a\n- b\n:\n- c\n- d\n". One entry, keyed on the sequence
 	// [a, b], valued [c, d].
 	"zero-indented-sequences-in-explicit-mapping-keys": func(t *testing.T, src []byte) {
-		// Keyed on the sequence [a, b], which a Go map cannot hold and a
-		// MapSlice no longer holds either.
+		// Keyed on the sequence [a, b], which neither a Go map nor a MapSlice can hold.
 		var got codec.MapSlice
 		err := codec.NewDecoder(bytes.NewReader(src)).Decode(&got)
 		require.Error(t, err)
@@ -145,10 +141,9 @@ func TestFixturesThatStateNoExpectation(t *testing.T) {
 // TestEveryFixtureStatingNoExpectationHasAPin holds noExpectationPins and
 // decodeLedger to the same set of names, in both directions.
 //
-// A fixture filed under reasonNoExpectation and left unpinned is one nothing
-// scores and nothing states, which is how a valid document can be lost without
-// a figure moving. A pin naming a fixture that is no longer filed there has
-// been overtaken: TestYAMLTestSuite scores that one now.
+// No test scores a fixture filed under reasonNoExpectation and left unpinned,
+// so the parser could reject a valid document and no figure would move.
+// TestYAMLTestSuite scores a fixture that is not filed there, so a pin for it is a duplicate.
 func TestEveryFixtureStatingNoExpectationHasAPin(t *testing.T) {
 	for name, reason := range decodeLedger {
 		if reason != reasonNoExpectation {

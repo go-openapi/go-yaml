@@ -16,13 +16,13 @@ import (
 // TestDecodingIntoAGoTypeGivesTheSameValue reads each document twice, once into
 // an `any` and once into a Go type built from what that read gave.
 //
-// The destination is the only variable. Reading into an `any` builds the value
-// with one builder; reading into a Go type fills fields by reflection with
-// another, or through a tree where the walk cannot serve, and the two can
-// disagree with nothing to say so. Every other property here decodes into an `any`, and so does every
-// corpus-driven decode in yamlcorpus and in internal/ledgers/conformance/ -- three defects were
-// found living on the reflection path in one afternoon of reading it, none of
-// them by any harness.
+// The destination is the only variable.
+// Reading into an `any` builds the value with one builder;
+// reading into a Go type fills fields by reflection with another,
+// or through a tree where the walk cannot serve, and the two can disagree with nothing to say so.
+// Apart from the typed streams of stream_test.go, every other property here decodes into an `any`,
+// and so does every corpus-driven decode in internal/ledgers/conformance.
+// None of them reaches the reflection path.
 //
 // The comparison is against the `any` answer rather than against
 // Value.Decoded, on purpose: a defect that hits both paths cancels out and does
@@ -38,13 +38,8 @@ func TestDecodingIntoAGoTypeGivesTheSameValue(t *testing.T) {
 		shape := yamlgen.TargetShape(rapid.IntRange(0, 2).Draw(rt, "shape"))
 		src := yamlgen.Emit(value, style)
 
-		// A collection key is not a Go map key: Go cannot hash a map or a
-		// slice, so `map[any]any` refuses the document with `Go cannot hash
-		// it` and every generated struct is named after keys the `any` path
-		// invented by stringifying. There is no typed destination that could
-		// hold it, so the two reads have nothing to say about the reflection
-		// path. yamlcorpus's yardstickDefects records the same thing for the
-		// enumerated shape.
+		// Go cannot hash a map or a slice, so no Go map takes a collection as a key and the decoder rejects the document.
+		// No typed destination can hold it, so there is nothing to compare.
 		if holdsACollectionKey(value) {
 			return
 		}

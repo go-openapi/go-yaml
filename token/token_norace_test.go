@@ -21,14 +21,13 @@ func TestMakeDoesNotAllocate(t *testing.T) {
 		"1234567890", "3.25", "0xFF", "0o755", "0b1010", "-42",
 		"18446744073709551615", "9223372036854775807", "-9223372036854775808",
 		"plain text", "true", "null", "",
-		// A leading zero opened an octal number under YAML 1.1, where 8 and 9
-		// are not digits; the 1.2 core schema reads these as decimal.
+		// A leading zero opens an octal number under YAML 1.1, where 8 and 9 are not digits.
+		// The 1.2 core schema reads these as decimal.
 		"000999", "0008", "1e400",
-		// These two were the last that allocated. "1_000" went through
-		// strings.ReplaceAll to take the separators out before strconv read the
-		// digits, and "-18446744073709551615" fits a uint64 but not an int64,
-		// so strconv answered with a *NumError carrying a copy of the text.
-		// Neither is parsed any more: the grammar alone says what they are.
+		// Parsing these two would allocate:
+		// "1_000" needs its separators removed, and "-18446744073709551615" overflows an int64,
+		// for which strconv returns a *NumError with a copy of the text.
+		// Make does not parse them: the grammar alone gives their type.
 		"1_000", "-18446744073709551615",
 	} {
 		allocs := testing.AllocsPerRun(200, func() {

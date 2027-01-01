@@ -232,14 +232,9 @@ func commentTestCases() iter.Seq[testscanner.Case] {
 // before it, so one following a space, a tab or a line break opens a comment
 // wherever it is written. The column decides nothing.
 //
-// The scan decided by column. A multi-line plain scalar continued by a '-'
-// entered the state a block scalar does, and scanMultiLine took a '#' inside
-// the continuation's indentation for content: "?" over "  a" over "      - b"
-// over "      # c" gave one String token "a - b # c", where perlref, PyYAML
-// 6.0.1, go.yaml.in/yaml/v3 and libfyaml 1.0.0b1 all read the key "a - b".
-// Outside the indentation the indent state went down, the scalar was cut and
-// the same document read correctly -- which is what made it look like an
-// indentation rule. Such a scalar is now scanned as plain to its end.
+// The tricky case is a multi-line plain scalar continued by a '-', because the line looks like a block sequence entry:
+// "?" over "  a" over "      - b" over "      # c" holds the key "a - b" and a comment.
+// perlref, PyYAML 6.0.1, go.yaml.in/yaml/v3 and libfyaml 1.0.0b1 all read that key.
 func TestFixedAPlainScalarEndsAtAComment(t *testing.T) {
 	for tc := range plainCommentTestCases() {
 		t.Run(tc.name, func(t *testing.T) {
@@ -308,12 +303,11 @@ func plainCommentTestCases() iter.Seq[plainCommentTestCase] {
 	})
 }
 
-// TestATabMaySeparateACommentLine checks that a tab in the leading whitespace of a comment line separates, as a space
-// does, and that a tab indenting content is still refused.
+// TestATabMaySeparateACommentLine checks that a tab in the leading whitespace of a comment line separates,
+// as a space does, and that a tab indenting content is rejected.
 //
-// A comment line is l-comment, s-separate-in-line c-nb-comment-text, and s-separate-in-line is s-white+. scanTab
-// took a tab opening a line for indentation unless the line was blank, so "a: 1" over "\t# c" over "b: 2" was refused
-// with "found character '\t' that cannot start any token", while "a: 1" over "  \t# c" read.
+// A comment line is l-comment, s-separate-in-line c-nb-comment-text,
+// and s-separate-in-line is s-white+, which a tab alone satisfies.
 func TestATabMaySeparateACommentLine(t *testing.T) {
 	for _, src := range []string{
 		"a: 1\n\t# c\nb: 2\n",

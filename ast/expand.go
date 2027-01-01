@@ -52,8 +52,8 @@ type expansion struct {
 	only map[Node]bool
 }
 
-// node expands the aliases under n and returns what stands in n's place: n itself, an alias's copy of its target, or
-// an anchor's value.
+// node expands the aliases under n and returns the node to put in n's place:
+// n itself, a copy of an alias's target, or an anchor's value.
 func (ex *expansion) node(n Node) (Node, error) {
 	switch node := n.(type) {
 	case *AliasNode:
@@ -118,7 +118,7 @@ func (ex *expansion) anchor(anchor *AnchorNode) (Node, error) {
 	return value, nil
 }
 
-// fitsAnImplicitKey reports whether n can stand before a ":" as it is: a scalar on one line, or a flow collection.
+// fitsAnImplicitKey reports whether n can be written before a ":" as it is: a scalar on one line, or a flow collection.
 func fitsAnImplicitKey(n Node) bool {
 	switch node := Unwrap(n).(type) {
 	case *LiteralNode:
@@ -132,7 +132,8 @@ func fitsAnImplicitKey(n Node) bool {
 	}
 }
 
-// takeAnchorComment removes and returns the comment written after an anchor's name. The parser hangs it on the name.
+// takeAnchorComment removes and returns the comment written after an anchor's name.
+// The parser puts it on the name.
 func takeAnchorComment(anchor *AnchorNode) *CommentGroupNode {
 	if comment := TakeComment(anchor); comment != nil {
 		return comment
@@ -161,7 +162,8 @@ func (ex *expansion) entry(entry *MappingValueNode) error {
 		return err
 	}
 	if aliased && !fitsAnImplicitKey(key) {
-		// "*k : v" where k names a block scalar or a collection: the copy cannot stand before a ":" on its own line.
+		// In "*k : v", k names a block scalar or a collection,
+		// and the copy cannot be written before a ":" on its own line.
 		explicit := MappingKey(token.New("?", "?", entry.Key.GetToken().Position))
 		explicit.Value = key
 		key = explicit

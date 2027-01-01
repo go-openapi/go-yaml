@@ -3,14 +3,14 @@
 
 // Package key finds a mapping key that a document has already used.
 //
-// [Set] holds the keys of every mapping open at one point in a parse, and finds
-// a repeat by scanning the innermost mapping's own keys. [Ledger] wraps it with
-// the mapping nodes being built, so a repeat is recorded on the mapping that
-// holds it as an [ast.DuplicateKey].
+// [Set] holds the keys of every mapping open at one point in a parse,
+// and finds a repeat by scanning the keys of the innermost mapping.
+// [Ledger] combines a Set with the mapping nodes being built,
+// and records a repeat on its mapping as an [ast.DuplicateKey].
 //
-// Neither names a key. The caller hands in a name and a [token.KeyKind], and
-// 3.2.1.1 makes two keys equal when they resolve to the same node -- so the
-// kind carries half the identity and the caller settles it.
+// The caller names the keys: it passes a name and a [token.KeyKind].
+// YAML 1.2.2 section 3.2.1.1 makes two keys equal when they resolve to the same node,
+// so the kind is part of the identity.
 package key
 
 import (
@@ -22,44 +22,37 @@ import (
 	"github.com/go-openapi/go-yaml/token"
 )
 
-// Ledger finds a key a mapping has already used, and notes the repeat on the
-// mapping that holds it.
+// Ledger finds a key that a mapping has already used, and records the repeat on that mapping.
 //
-// It is reused for the whole parse: a mapping pushes its keys on the way in and
-// drops them on the way out, so it grows once to the deepest, widest point of
-// the document and allocates nothing after that.
+// One Ledger serves the whole parse.
+// A mapping adds its keys as it is read and drops them when it closes,
+// so the Ledger grows to the largest number of keys open at once, and then allocates nothing more for them.
 //
-// The parser names the keys; the ledger does not. Its mapKeyIdentity and
-// builtKeyIdentity read the anchor table, and an alias key is named from what
-// its anchor resolved to. The ledger is handed a name and answers whether this
-// mapping has used it.
+// The parser names the keys, in parser/keys.go.
+// Its mapKeyIdentity and builtKeyIdentity read the anchor table, and name an alias key from the identity of its anchor.
+// The Ledger receives a name and finds whether the mapping has used it.
 //
-// Edit the two halves together. A fix to the naming that never reaches the
-// ledger drops a value silently, and the package boundary between them hides
-// nothing that used to be visible: the ledger never read parser state. The
-// naming half is parser/keys.go.
+// Edit parser/keys.go and the Ledger together.
+// A fix to the naming that is not carried over to the Ledger silently drops a value.
 type Ledger struct {
-	// keys records where a key was first written and not the node it came
-	// from: a node holds the token it was built from, and a token kept here
-	// outlives the entry that carried it, so every key of every open mapping
-	// would stay reachable until that mapping closed. A mapping of 5,000 keys
-	// held 5,000 tokens spread over the whole document; it now holds 5,000
-	// positions of 16 bytes and no token at all.
+	// keys records the position where each key was first written, and not its node.
+	// A node holds its token, so keeping the node would keep a token
+	// for every key of every open mapping until the mapping closes.
+	// A mapping of 5,000 keys costs 5,000 positions of 16 bytes here, and no token.
 	keys Set
 
-	// probeBases shadows keys.entries with the base each key was recorded
-	// under, for the probe that holds mapKeyRef.base redundant. It is appended
-	// to only where probe.Enabled, which is a constant false in a normal build.
+	// probeBases holds the base each key of keys.entries was recorded under.
+	// checkStackTail uses it to check that a scan from base reads the keys of one mapping only.
+	// It is filled only under probe.Enabled, a constant that is false in a normal build.
 	probeBases []int
 
-	// openMaps holds the mapping node at each level of the descent, innermost
-	// last, so a repeated key is recorded on the mapping that holds it as it is
-	// read. One entry per mapping open at once, which is the document's nesting
-	// and not its width.
+	// openMaps holds every open mapping, innermost last,
+	// so that a repeated key is recorded on its mapping as it is read.
+	// Its length follows the document's nesting and not its width.
 	openMaps []openMap
-	// builtKeys holds, for each mapping being read, the identity of every key a
-	// single token could not name, under the position it was first written at.
-	// It stands beside openMaps and is pushed and popped with it.
+	// builtKeys maps, for each open mapping, the identity of every key not named by a single token
+	// to the position where it was first written.
+	// It is pushed and popped together with openMaps.
 	builtKeys []map[string]token.Position
 
 	// allowRepeats marks each repeat [ast.DuplicateKey.Allowed]. The parser
@@ -70,32 +63,31 @@ type Ledger struct {
 	// option. See UseJSONNames.
 	jsonNames bool
 
-	// orderedMaps holds one key set for each "!!omap" being read, innermost
-	// last, with the sequence the tag stands on. An ordered map's keys are
-	// spread over one entry each, so every entry's key is recorded there as
-	// well, and a repeat across entries is recorded on the sequence.
+	// orderedMaps holds one key set for each "!!omap" being read, innermost last, with the tagged sequence.
+	// Each entry of an ordered map is a mapping with one key.
+	// Every entry's key is also recorded here, and a repeat across entries is recorded on the sequence.
 	orderedMaps []orderedMapScope
-	// pending is the "!!omap" whose entry is about to be read, as its index plus
-	// one, and 0 for none; pendingIndex is that entry's place in the sequence.
+	// pending is one plus the index in orderedMaps of the "!!omap" whose entry is about to be read, and 0 for none.
+	// pendingIndex is the index of that entry in the sequence.
 	// The next mapping to open takes both.
 	pending      int
 	pendingIndex int
-	// pendingMerge says a "<<" in that entry set the mark: what the "<<"
-	// names is one more source of the entry's key. A sequence it names passes
-	// the mark to each of its mappings. See RecordMergeOnce.
+	// pendingMerge is true when a "<<" in that entry set the mark.
+	// The value of the "<<" is then one more source of the entry's key.
+	// If that value is a sequence, each of its mappings receives the mark.
+	// See RecordMergeOnce.
 	pendingMerge bool
-	// expectOrderedMap marks the next sequence to open as the one an "!!omap"
-	// tag stands on. A mapping opening first clears it, so "!!omap {a: [1]}"
-	// makes no ordered map of the "[1]".
+	// expectOrderedMap marks the next sequence to open as tagged "!!omap".
+	// A mapping that opens first clears it, so in "!!omap {a: [1]}" the "[1]" is not an ordered map.
 	expectOrderedMap bool
 }
 
-// ExpectOrderedMap marks the next sequence to open as the one an "!!omap" tag
-// stands on. An anchor may stand between the two, as in "!!omap &a [{x: 1}]".
+// ExpectOrderedMap marks the next sequence to open as tagged "!!omap".
+//
+// An anchor may come between the tag and the sequence, as in "!!omap &a [{x: 1}]".
 func (l *Ledger) ExpectOrderedMap() { l.expectOrderedMap = true }
 
-// TakeOrderedMap reports whether the sequence opening now is the one an
-// "!!omap" tag stands on, and clears the mark.
+// TakeOrderedMap reports whether the sequence now opening is tagged "!!omap", and clears the mark.
 func (l *Ledger) TakeOrderedMap() bool {
 	expected := l.expectOrderedMap
 	l.expectOrderedMap = false
@@ -103,25 +95,25 @@ func (l *Ledger) TakeOrderedMap() bool {
 	return expected
 }
 
-// openMap is one mapping being read: its node, and where it stands in an
-// "!!omap" -- the index in orderedMaps of the one it is a direct entry of, or
-// -1, and its place in that sequence. Pushed and popped together, so they share
-// one slice and one growth.
+// openMap is one mapping being read.
+//
+// When the mapping is a direct entry of an "!!omap",
+// entryOf is the index of the "!!omap" in orderedMaps and entryIndex the index of the entry in the sequence.
+// Otherwise entryOf is -1.
 type openMap struct {
 	node       *ast.MappingNode
 	entryOf    int
 	entryIndex int
 }
 
-// orderedMapScope is one "!!omap" being read: the keys its entries have written
-// so far, and the sequence a repeat is recorded on.
+// orderedMapScope is one "!!omap" being read,
+// with the keys of its entries so far and the sequence to record a repeat on.
 type orderedMapScope struct {
 	keys *Set
 	seq  *ast.SequenceNode
-	// entry is the index of the entry recording now, and entryKeys the keys it
-	// has recorded. An entry may write its one key more than once -- its own and
-	// a merged one, or two mappings of a "<<" sequence -- which is no repeat
-	// across entries.
+	// entry is the index of the current entry, and entryKeys the keys it has recorded.
+	// An entry may write its one key more than once: its own and a merged one, or from two mappings of a "<<" sequence.
+	// This is not a repeat across entries.
 	entry     int
 	entryKeys []entryKey
 }
@@ -131,19 +123,23 @@ type entryKey struct {
 	kind token.KeyKind
 }
 
-// Mark is an "!!omap" entry a "<<" stands in, handed from a "<<" sequence to
-// each of its mappings. See [Ledger.MergeSequence].
+// Mark identifies the "!!omap" entry that holds a "<<".
+//
+// [Ledger.MergeSequence] returns it for the sequence under the "<<",
+// and [Ledger.Remark] applies it to each of its mappings.
 type Mark struct {
 	scope, index int
 }
 
-// OpenOrderedMap starts the key set of the "!!omap" whose sequence seq is, as
-// its entries are about to be read, and returns what ends it.
+// OpenOrderedMap starts the key set of the "!!omap" sequence seq, and returns a func that ends it.
 //
-// Section 3.2.1.1 holds an ordered map's keys to being unique as it holds a
-// mapping's. The keys stand in separate entries, so a repeat across them is
-// recorded on the sequence, in [ast.SequenceNode.Duplicates], with the index of
-// the entry that repeats the key. Every load reads that one record.
+// Call it before reading the entries.
+//
+// YAML 1.2.2 section 3.2.1.1 requires the keys of an ordered map to be unique, like those of a mapping.
+// The keys are in separate entries,
+// so a repeat across them is recorded on the sequence, in [ast.SequenceNode.Duplicates],
+// with the index of the entry that repeats the key.
+// Every load reads that record.
 func (l *Ledger) OpenOrderedMap(seq *ast.SequenceNode) func() {
 	keys := &Set{}
 	keys.UseJSONNames(l.keys.jsonNames)
@@ -155,19 +151,18 @@ func (l *Ledger) OpenOrderedMap(seq *ast.SequenceNode) func() {
 	}
 }
 
-// MarkEntry says that the next mapping to open is the entry at index of the
-// innermost "!!omap".
+// MarkEntry marks the next mapping to open as the entry at index of the innermost "!!omap".
 func (l *Ledger) MarkEntry(index int) {
 	l.pending, l.pendingIndex, l.pendingMerge = len(l.orderedMaps), index, false
 }
 
-// UnmarkEntry forgets a mark no mapping took: an entry that is not a mapping,
-// or a sequence opening inside one.
+// UnmarkEntry clears a mark that no mapping took, because the entry is not a mapping or a sequence opens inside it.
 func (l *Ledger) UnmarkEntry() { l.pending, l.pendingMerge = 0, false }
 
-// MergeSequence returns the mark a "<<" set, where the sequence opening now is
-// what the "<<" names: each mapping of the sequence is one more source of the
-// entry's key. Hand it to [Ledger.Remark] before each element.
+// MergeSequence returns the mark set by a "<<" when the sequence now opening is its value, and false otherwise.
+//
+// Each mapping of the sequence is one more source of the entry's key.
+// Pass the mark to [Ledger.Remark] before each element.
 func (l *Ledger) MergeSequence() (Mark, bool) {
 	if l.pending == 0 || !l.pendingMerge {
 		return Mark{}, false
@@ -176,35 +171,38 @@ func (l *Ledger) MergeSequence() (Mark, bool) {
 	return Mark{scope: l.pending, index: l.pendingIndex}, true
 }
 
-// Remark marks the next mapping to open as a source of the entry m names.
+// Remark marks the next mapping to open as a source of the key of entry m.
 func (l *Ledger) Remark(m Mark) { l.pending, l.pendingIndex, l.pendingMerge = m.scope, m.index, true }
 
-// RecordEntry records text as the key of the "!!omap" entry MarkEntry marked,
-// for an entry that opened no mapping of its own: an alias naming a one-entry
-// mapping. The parser names the key from what the anchor recorded.
+// RecordEntry records text as the key of the "!!omap" entry marked by [Ledger.MarkEntry].
+//
+// Use it for an entry written as an alias to a one-entry mapping, which opens no mapping of its own.
+// The parser names the key from the identity recorded for the anchor.
 func (l *Ledger) RecordEntry(text string, kind token.KeyKind, pos token.Position) {
 	if l.pending > 0 {
 		l.recordInOrderedMap(&l.orderedMaps[l.pending-1], text, kind, pos, l.pendingIndex)
 	}
 }
 
-// AllowRepeats marks every repeat recorded from now on as allowed, so a load
-// keeps one of the entries instead of refusing the document.
+// AllowRepeats marks every repeat recorded from now on as allowed,
+// so a load keeps one of the entries instead of rejecting the document.
 func (l *Ledger) AllowRepeats(on bool) { l.allowRepeats = on }
 
-// Base returns the index the keys of the mapping opening now start at.
+// Base returns the index of the first key of the mapping now opening.
 func (l *Ledger) Base() int { return l.keys.Base() }
 
-// Holds reports whether the mapping starting at base has written the name text itself.
-// See [Set.Holds] for which of the two key questions it answers.
+// Holds reports whether the mapping starting at base has written a key named text.
+//
+// It compares names and not kinds: see [Set.Holds].
 func (l *Ledger) Holds(base int, text string) bool { return l.keys.Holds(base, text) }
 
-// UseJSONNames compares every key under its name as well as under the node it
-// resolves to, and records two keys that only the name makes one as
-// [ast.DuplicateKey.NameOnly]: "1: a" and "\"1\": b" are two YAML keys and one
-// name, which a reader keying its entries by name holds once. on marks such a
-// repeat [ast.DuplicateKey.JSONNameOnly] too, which every reader refuses: the
-// parser sets it from its WithJSONCompatible option.
+// UseJSONNames makes the Ledger compare keys by name as well as by node.
+//
+// It records two keys that differ as nodes but share a name with [ast.DuplicateKey.NameOnly]:
+// "1: a" and "\"1\": b" are two YAML keys with one name, and a reader that keys its entries by name holds only one.
+// The Ledger compares by name whatever the value of on.
+// When on is true, it also sets [ast.DuplicateKey.JSONNameOnly] on such a repeat, which every reader rejects.
+// The parser passes the value of its WithJSONCompatible option.
 func (l *Ledger) UseJSONNames(on bool) {
 	l.jsonNames = on
 	l.keys.UseJSONNames(true)
@@ -213,12 +211,11 @@ func (l *Ledger) UseJSONNames(on bool) {
 // InMapping reports whether a mapping is being read.
 func (l *Ledger) InMapping() bool { return len(l.builtKeys) > 0 }
 
-// Record records that the mapping starting at base uses text as a key, written
-// at pos.
+// Record records text, written at pos, as a key of the mapping starting at base.
 //
-// It returns where text was first written, whether the two keys are one JSON
-// member name written as two YAML nodes, and whether the mapping had already
-// used the name.
+// For a repeat, it returns the position where text was first written,
+// whether the two keys share only their name and not their node, and true.
+// It returns false last when the mapping had not used the key.
 func (l *Ledger) Record(base int, text string, kind token.KeyKind, pos token.Position) (token.Position, bool, bool) {
 	if probe.Enabled {
 		l.checkStackTail(base)
@@ -227,8 +224,7 @@ func (l *Ledger) Record(base int, text string, kind token.KeyKind, pos token.Pos
 	return l.keys.Record(base, text, kind, pos)
 }
 
-// RecordOnce records text among the keys of the mapping starting at base, and
-// notes a repeat on the mapping being read.
+// RecordOnce records text as a key of the mapping starting at base, and a repeat on the node of the innermost mapping.
 func (l *Ledger) RecordOnce(base int, text string, kind token.KeyKind, pos token.Position) {
 	first, nameOnly, defined := l.Record(base, text, kind, pos)
 	if defined {
@@ -236,8 +232,7 @@ func (l *Ledger) RecordOnce(base int, text string, kind token.KeyKind, pos token
 		if !nameOnly {
 			return
 		}
-		// A repeat by name alone is still a key of its own, for the "!!omap"
-		// entry to record too.
+		// A repeat by name alone is still a distinct key, so record it for the "!!omap" entry too.
 	}
 
 	n := len(l.openMaps)
@@ -248,15 +243,13 @@ func (l *Ledger) RecordOnce(base int, text string, kind token.KeyKind, pos token
 	l.recordInOrderedMap(&l.orderedMaps[top.entryOf], text, kind, pos, top.entryIndex)
 }
 
-// RecordMergeOnce records a "<<" among the keys of the mapping starting at
-// base, as RecordOnce does, and notes a repeat on the mapping being read.
+// RecordMergeOnce records a "<<" as a key of the mapping starting at base, and a repeat as RecordOnce does.
 //
-// A "<<" is no key of an "!!omap" entry: the entry's key is what the "<<"
-// brings in. So where the mapping is an entry, the "<<" is not recorded among
-// the ordered map's keys, and the mapping that follows is marked as one more
-// source of the entry's key, as an entry is marked. The parser records an
-// alias it names through [Ledger.RecordEntry], and calls [Ledger.UnmarkEntry]
-// once the value is read.
+// A "<<" is not the key of an "!!omap" entry: the entry's key comes from the mapping that the "<<" merges.
+// So when the mapping is an entry, RecordMergeOnce does not record the "<<" among the ordered map's keys,
+// and marks the next mapping to open as one more source of the entry's key.
+// If the value of the "<<" is an alias, the parser records it through [Ledger.RecordEntry].
+// It calls [Ledger.UnmarkEntry] once the value is read.
 func (l *Ledger) RecordMergeOnce(base int, text string, kind token.KeyKind, pos token.Position) {
 	first, nameOnly, defined := l.Record(base, text, kind, pos)
 	if defined {
@@ -273,13 +266,12 @@ func (l *Ledger) RecordMergeOnce(base int, text string, kind token.KeyKind, pos 
 	l.pending, l.pendingIndex, l.pendingMerge = top.entryOf+1, top.entryIndex, true
 }
 
-// RecordBuilt records identity among the built keys of the mapping being read,
-// noting a repeat under the name display returns.
+// RecordBuilt records identity as a key of the innermost mapping, and a repeat under the name that display returns.
 //
-// It calls display for a repeat only, because rendering a key costs as much as the key is long:
-// for keys nested in one another, rendering each of them reads the innermost one once for each level.
+// It calls display for a repeat only, because the cost of rendering a key grows with its length.
+// For keys nested in one another, rendering each of them reads the innermost one once per level.
 //
-// Call it only where InMapping holds: it writes to the innermost mapping's map.
+// Call it only when InMapping returns true: it writes to the innermost mapping's map.
 func (l *Ledger) RecordBuilt(identity string, display func() string, pos token.Position) {
 	top := len(l.builtKeys) - 1
 	if first, repeated := l.builtKeys[top][identity]; repeated {
@@ -302,7 +294,7 @@ func (l *Ledger) Close(base int) {
 	l.keys.Close(base)
 }
 
-// Open records the mapping being read, and returns what takes it off.
+// Open records node as the innermost mapping, and returns a func that removes it.
 func (l *Ledger) Open(node *ast.MappingNode) func() {
 	l.openMaps = append(l.openMaps, openMap{node: node, entryOf: l.pending - 1, entryIndex: l.pendingIndex})
 	l.builtKeys = append(l.builtKeys, nil)
@@ -315,7 +307,7 @@ func (l *Ledger) Open(node *ast.MappingNode) func() {
 	}
 }
 
-// Reset forgets every key and every open mapping, and keeps the room the Ledger has grown.
+// Reset drops every key and every open mapping, and keeps the Ledger's capacity.
 //
 // A parse that stops on an error leaves mappings open, so call Reset before the Ledger reads another stream.
 func (l *Ledger) Reset() {
@@ -331,8 +323,7 @@ func (l *Ledger) Reset() {
 	l.expectOrderedMap = false
 }
 
-// recordInOrderedMap records a key among the entries of scope, and a repeat on
-// its sequence.
+// recordInOrderedMap records a key of the entry at index of scope, and a repeat on the sequence of scope.
 func (l *Ledger) recordInOrderedMap(scope *orderedMapScope, text string, kind token.KeyKind, pos token.Position, index int) {
 	if index != scope.entry {
 		scope.entry, scope.entryKeys = index, scope.entryKeys[:0]
@@ -352,15 +343,14 @@ func (l *Ledger) recordInOrderedMap(scope *orderedMapScope, text string, kind to
 	scope.seq.Duplicates = append(scope.seq.Duplicates, dup)
 }
 
-// repeat builds the record of text repeated at pos, first written at first.
+// repeat returns the record of a key named text, repeated at pos and first written at first.
 func (l *Ledger) repeat(text string, pos, first token.Position, nameOnly bool) ast.DuplicateKey {
 	return ast.DuplicateKey{
 		Name: text, At: pos, FirstAt: first, NameOnly: nameOnly, JSONNameOnly: nameOnly && l.jsonNames,
 	}
 }
 
-// noteDuplicate records dup on the mapping being read, which is the innermost
-// one open.
+// noteDuplicate records dup on the innermost open mapping.
 func (l *Ledger) noteDuplicate(dup ast.DuplicateKey) {
 	dup.Allowed = l.allowRepeats
 	if n := len(l.openMaps); n > 0 {
@@ -368,26 +358,23 @@ func (l *Ledger) noteDuplicate(dup ast.DuplicateKey) {
 	}
 }
 
-// checkStackTail records whether the keys above base all belong to the
-// mapping recording now.
+// checkStackTail checks that the keys from base on all belong to the mapping that starts at base.
 //
-// Mappings nest, so a mapping records keys only while it is the innermost one
-// open: an outer mapping's next key waits for the inner one to close. If that
-// holds, the keys above base are exactly one mapping's, and a duplicate can be
-// found by scanning that tail instead of hashing base into an index shared by
-// every open mapping.
+// Mappings nest, so a mapping records keys only while it is the innermost one:
+// an outer mapping's next key comes after the inner mapping closes.
+// The keys from base on are then those of one mapping,
+// and Set.Record finds a duplicate by scanning them, without an index shared by every open mapping.
 //
-// probeBases shadows the stack with the base each key was recorded under, which
-// the entries themselves stopped carrying once the scan made it redundant --
-// which is the very thing under test, so the probe keeps its own copy rather
-// than reading the answer off the state it is checking.
+// The entries do not store their base, which the scan does not need.
+// probeBases stores it for this check.
 //
-// Nothing may raise this: a disagreement means an outer mapping recorded a key
-// over an inner one's, and Ledger.Close would then drop a key the outer still
-// owns. Set.Record reads the tail on that promise.
+// This check must never fail.
+// A failure means that an outer mapping recorded a key above an inner mapping's keys,
+// and Ledger.Close would then drop a key the outer mapping still needs.
+// Set.Record depends on it.
 func (l *Ledger) checkStackTail(base int) {
-	// A repeated key records no entry, so the shadow can stand one ahead of the
-	// stack it shadows. Trim it back before reading either.
+	// A repeated key adds no entry, so probeBases can be one longer than the stack.
+	// Trim it before reading either.
 	l.probeBases = l.probeBases[:min(len(l.probeBases), len(l.keys.entries))]
 
 	held := true

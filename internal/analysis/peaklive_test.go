@@ -29,9 +29,8 @@ import (
 // and the largest of five read up to 2.1x. Use peakLiveMedian to hold a figure to
 // a cap.
 //
-// Read one run and it lies by tens of percent in either direction. A 24% saving
-// from sizing the node arena small was read off single runs and turned out,
-// once it was repeated, to be nothing at all.
+// A single run is off by tens of percent in either direction,
+// so a 24% saving read off single runs can be no saving at all.
 func peakLiveMax(runs int, work func()) uint64 {
 	var most uint64
 	for range runs {

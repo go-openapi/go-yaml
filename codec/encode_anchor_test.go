@@ -144,8 +144,7 @@ func TestEncoder_MarshalAnchor(t *testing.T) {
 		Host *Host `yaml:",anchor"`
 	}
 	type Queue struct {
-		// `yaml:","` here named the field the same way an absent tag does, and
-		// v3 refuses a tag with an empty flag.
+		// No tag here: v3 rejects a tag with an empty flag, such as `yaml:","`.
 		Name  string
 		*Host //nolint:embeddedstructfieldcheck // the embedded field follows a regular one on purpose: the test covers that order
 	}
@@ -377,9 +376,9 @@ i:
 	require.Equal(t, strings.TrimPrefix(expected, "\n"), string(got))
 }
 
-// TestMarshalAnchorTakesAStructHeldInAMap covers a struct with an inline anchor field held as a map
-// value. MarshalAnchor passes the callback the struct's address, and a value read with MapIndex has
-// none: Marshal panicked with "reflect.Value.Addr of unaddressable value".
+// TestMarshalAnchorTakesAStructHeldInAMap checks a struct with an inline anchor field held as a map value.
+// MarshalAnchor passes the callback the address of the struct.
+// A value read with MapIndex has no address, and reflect.Value.Addr panics on it.
 func TestMarshalAnchorTakesAStructHeldInAMap(t *testing.T) {
 	type Inner struct{ A int }
 	type Outer struct {

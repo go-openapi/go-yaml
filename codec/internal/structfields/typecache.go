@@ -8,8 +8,8 @@ import (
 	"sync"
 )
 
-// Cache maps a reflect.Type to a V over a [sync.Map], and is safe for concurrent use.
-// It holds the type assertion that its callers would otherwise repeat.
+// Cache maps a reflect.Type to a V, with a [sync.Map], and is safe for concurrent use.
+// It does the type assertion for its callers.
 type Cache[V any] struct {
 	m sync.Map
 }
@@ -39,7 +39,7 @@ func (c *Cache[V]) Store(t reflect.Type, v V) {
 	c.m.Store(t, v)
 }
 
-// Clear forgets every value stored.
+// Clear removes every stored value.
 func (c *Cache[V]) Clear() {
 	c.m.Clear()
 }

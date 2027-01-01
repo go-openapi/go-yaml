@@ -53,12 +53,8 @@ func readStructStream(src string, opts ...codec.DecodeOption) []streamRead {
 	return reads
 }
 
-// TestAStreamDecodesOneDocumentIntoEachStruct holds a Decode loop into a struct to
-// the tree: one document per Decode, in order, then io.EOF.
-//
-// The walk read every document of the stream into the first destination, so
-// "a: 1" over "a: 2" came back as {A:2}, and every Decode after it returned a
-// zero value and no error, so a loop waiting for io.EOF never ended.
+// TestAStreamDecodesOneDocumentIntoEachStruct checks that a Decode loop into a struct reads one document per Decode,
+// in order, then returns io.EOF, on the walk as on the tree.
 func TestAStreamDecodesOneDocumentIntoEachStruct(t *testing.T) {
 	t.Parallel()
 
@@ -141,9 +137,7 @@ func TestADecoderReportsABrokenDocumentOnItsOwnDecode(t *testing.T) {
 // for the stream's clean end. A document before the broken one decodes first,
 // and returns its own error if it has one.
 //
-// The walk kept its own parse error. The tree, and a walk that had handed the
-// document to the tree before the parse failed, read the drained reader again
-// as an empty source and returned io.EOF.
+// The source is not read again after the error: a drained reader reads as an empty stream, which ends with io.EOF.
 func TestADecoderKeepsTheErrorThatStoppedItsStream(t *testing.T) {
 	for _, src := range []string{"a: [\n", "a: *missing\n", "a: [1]\n---\nb: [\n"} {
 		for route := range aDecoderKeepsTheErrorThatStoppedItsStreamCases() {
@@ -200,22 +194,23 @@ func aDecoderKeepsTheErrorThatStoppedItsStreamCases() iter.Seq[aDecoderKeepsTheE
 	})
 }
 
-// TestADecoderSwitchesToTheTreeForADestinationTheWalkCannotFill checks that a
-// Decoder handed a destination the walk cannot fill, after the walk has read
-// some of the stream, carries on from the next document through the tree.
+// TestADecoderSwitchesToTheTreeForADestinationTheWalkCannotFill decodes the documents of one stream into different
+// destinations: a struct, a struct with a codec.RawMessage, which only the tree decoder fills, and a struct again.
+// Each Decode reads the next document.
 func TestADecoderSwitchesToTheTreeForADestinationTheWalkCannotFill(t *testing.T) {
 	t.Parallel()
 
-	dec := codec.NewDecoder(strings.NewReader("a: 1\n---\n1: one\n---\na: 3\n"))
+	dec := codec.NewDecoder(strings.NewReader("a: 1\n---\nb: two\n---\na: 3\n"))
 
 	var first streamDoc
 	require.NoError(t, dec.Decode(&first))
 	assert.Equal(t, streamDoc{A: 1}, first)
 
-	// A map keyed by integers is not a destination the walk fills.
-	var second map[int]string
+	var second struct {
+		B codec.RawMessage `yaml:"b"`
+	}
 	require.NoError(t, dec.Decode(&second))
-	assert.Equal(t, map[int]string{1: "one"}, second)
+	assert.Equal(t, "two", strings.TrimSpace(string(second.B)))
 
 	var third streamDoc
 	require.NoError(t, dec.Decode(&third))
@@ -249,12 +244,8 @@ func TestADroppedDecoderReleasesItsWalk(t *testing.T) {
 		"%d decoders dropped halfway through their streams", decoders)
 }
 
-// TestATypeErrorFailsOnlyItsOwnDocument holds both decode paths to one answer
-// for a document holding a value that does not fit: its Decode returns the
-// type error, and the next Decode reads the next document.
-//
-// The tree decoder left its stream index on the document, so every Decode
-// after it returned the same document's error and never reached the end.
+// TestATypeErrorFailsOnlyItsOwnDocument checks a document holding a value that does not fit, on both decode paths.
+// Its Decode returns the type error, and the next Decode reads the next document.
 func TestATypeErrorFailsOnlyItsOwnDocument(t *testing.T) {
 	type doc struct {
 		A int    `yaml:"a"`
@@ -278,13 +269,12 @@ func TestATypeErrorFailsOnlyItsOwnDocument(t *testing.T) {
 	}
 }
 
-// TestAParseErrorStopsTheStreamAtTheBrokenDocument reads a stream whose third document does not parse, on every
-// decode path. The two documents before it decode, and the Decode that reaches it returns the syntax error, and so
-// does every Decode after it. Each path returns the same error.
+// TestAParseErrorStopsTheStreamAtTheBrokenDocument reads a stream
+// whose third document does not parse, on every decode path.
 //
-// The tree parsed the whole stream before its first Decode, and the parse returned no document with its error, so
-// every Decode failed, the first one included. A stream that started on the walk and switched to the tree failed
-// from the switch on.
+// The two documents before it decode.
+// The Decode that reaches it returns the syntax error, and so does every Decode after it.
+// Each path returns the same error, and so does a stream that switches from the walk to the tree.
 func TestAParseErrorStopsTheStreamAtTheBrokenDocument(t *testing.T) {
 	const src = "a: 1\n---\nb: 2\n---\nc: [1, 2\n---\nd: 4\n"
 
@@ -348,20 +338,17 @@ func TestUnmarshalFillsTheFirstDocumentOfABrokenStream(t *testing.T) {
 	assert.Equal(t, walked, any(tree))
 }
 
-// TestADocumentErrorFailsOnlyItsOwnDocument holds both decode paths to one
-// answer for a document that stops decoding at any depth -- a repeated key, an
-// unknown field under DisallowUnknownField, or the alias budget spent: its Decode returns the error, and the next Decode
-// reads the next document, and no field after the error decodes. The budget covers the whole stream, so once it is
-// spent the next document fails at its first node, and the stream still ends.
+// TestADocumentErrorFailsOnlyItsOwnDocument checks a document that stops decoding at any depth, on both decode paths:
+// on a repeated key, on an unknown field under DisallowUnknownField, or when the alias budget is spent.
 //
-// The walk kept the error for the whole stream, so every Decode after it
-// returned it again and never reached io.EOF. The tree took a repeated key
-// below the root for a field error and decoded the fields after it.
+// Its Decode returns the error, no field after the error decodes, and the next Decode reads the next document.
+// The budget covers the whole stream,
+// so once it is spent the next document fails at its first node, and the stream still ends.
 //
-// The parser records a mapping's repeats as it closes, so the walk finds a
-// repeat in the root mapping only once every field of it is written. Both
-// paths refuse an unknown field of the root mapping once it is read, since an
-// inline field may still claim the key.
+// The parser records the repeats of a mapping when the mapping closes,
+// so the walk finds a repeat in the root mapping after it has written every field of it.
+// Both paths reject an unknown field of the root mapping once the mapping is read,
+// because an inline field may still take the key.
 func TestADocumentErrorFailsOnlyItsOwnDocument(t *testing.T) {
 	type inner struct {
 		S string `yaml:"s"`

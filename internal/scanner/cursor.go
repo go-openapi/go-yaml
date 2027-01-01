@@ -5,43 +5,46 @@ package scanner
 
 import "unicode/utf8"
 
-// cursor holds the state that reading one byte of the source costs.
+// cursor holds the position in the source and the text of the current token.
 //
-// Every character the scan reads touches src, buf, idx, size, originEnd, notSpaceCharPos and originCut,
-// through next, currentChar, progress, addBuf and addOriginBuf.
+// For every character, the scan uses src, buf, idx, size, originEnd,
+// notSpaceCharPos and originCut, through next, currentChar, progress, addBuf and addOriginBuf.
 //
-// Those seven come to 61 bytes and stand first, so one cache line holds all of them.
-// The fields below the gap are read once a line or once a token, and would otherwise sit among the seven.
+// Those seven take 73 bytes on a 64-bit platform, and come first so that they stay close together.
+// The fields below the gap are read once a line or once a token.
 //
-// This orders its fields by how often the scan reads each one. The rest of the package orders fields by width.
+// cursor orders its fields by how often the scan reads each one.
+// The rest of the package orders fields by width.
 //
 // [Context] embeds cursor, so c.idx and c.src still read as plain field accesses.
 type cursor struct {
-	// src is the source, held as Init was given it. size is len(src).
+	// src is the source, as passed to Init.
+	// size is len(src).
 	src string
-	// buf collects the value of the token being read, for a token whose value the scan must rewrite.
+	// buf collects the value of the current token, when the scan must rewrite it.
 	buf []byte
-	// idx is the byte of src the scan stands on.
+	// idx is the offset in src of the next character to read.
 	idx  int
 	size int
-	// originStart and originEnd bracket the current token's text in src. See [cursor.origin].
+	// originStart and originEnd delimit the current token's text in src.
+	// See [cursor.origin].
 	originEnd int
-	// notSpaceCharPos marks how much of buf belongs to the value, leaving out the whitespace it ends with.
+	// notSpaceCharPos is the length of the value in buf, without the whitespace at its end.
 	notSpaceCharPos int
 	originStart     int
-	// originTrimmed counts the bytes the cuts have taken off the end of originCopy. The token reaches
-	// originStart + len(originCopy) + originTrimmed, which is where the scan stands.
+	// originTrimmed counts the bytes cut from the end of originCopy.
+	// The token ends at originStart + len(originCopy) + originTrimmed, which is the position of the scan.
 	originTrimmed int
-	// originCut records that originCopy is in use, the blanks a line ended with having been cut off the
-	// end of the text. The start is unaffected: nothing cuts from the middle.
+	// originCut records that originCopy is in use, because the blanks at the end of a line were cut from the text.
+	// originStart does not change: cuts only remove the end of the text.
 	originCut bool
 
-	// Below the line the scan reads for every character.
+	// The scan does not read the fields below for every character.
 
-	// raw is src's own bytes, under the type the word-at-a-time scans in
-	// [github.com/go-openapi/go-yaml/internal/scanner/swar] need. Nothing is copied: see the README.
+	// raw is src as a []byte, for the word-at-a-time scans of [github.com/go-openapi/go-yaml/internal/scanner/swar].
+	// It shares the bytes of src: see the README.
 	raw []byte
-	// originCopy holds the text once a cut has taken bytes out of the middle of it.
+	// originCopy holds the text once a cut has removed bytes from the middle of it.
 	originCopy []byte
 }
 
@@ -49,7 +52,7 @@ func (c *cursor) next() bool {
 	return c.idx < c.size
 }
 
-// width is how many bytes the character at the cursor takes, or 0 at the end.
+// width returns the number of bytes of the character at the cursor, or 0 at the end.
 func (c *cursor) width() int {
 	if c.idx >= c.size {
 		return 0
@@ -62,7 +65,7 @@ func (c *cursor) width() int {
 	return w
 }
 
-// isEOS reports that no character follows the one at the cursor.
+// isEOS reports whether the character at the cursor is the last one.
 func (c *cursor) isEOS() bool {
 	return c.idx+c.width() >= c.size
 }
@@ -93,7 +96,7 @@ func (c *cursor) nextChar() rune {
 
 // previousChar returns the character before the cursor, stepping back over a byte order mark.
 //
-// The scan steps over such a mark instead of reading it, so nothing looking backwards should meet one.
+// The scan steps over such a mark without reading it, so a look backwards must ignore it too.
 func (c *cursor) previousChar() rune {
 	end := c.idx
 	for end > 0 {
@@ -107,7 +110,7 @@ func (c *cursor) previousChar() rune {
 	return rune(0)
 }
 
-// repeatNum counts how many times r stands at the cursor, in a row.
+// repeatNum counts the consecutive occurrences of r from the cursor.
 func (c *cursor) repeatNum(r rune) int {
 	var cnt int
 	for i := c.idx; i < c.size; {
@@ -124,15 +127,15 @@ func (c *cursor) repeatNum(r rune) int {
 
 // progress advances the cursor by num characters and returns the number of bytes it crossed.
 //
-// Callers count columns in characters and offsets in bytes, so progress reports both.
+// Callers count columns in characters and offsets in bytes, so they need both numbers.
 func (c *cursor) progress(num int) int {
 	start := c.idx
 	for range num {
 		if c.idx >= c.size {
 			break
 		}
-		// A byte below utf8.RuneSelf stands for a character of its own, so its width is known without decoding it.
-		// Decoding every character to ask how wide it is was 12% of the scanner's time.
+		// A byte below utf8.RuneSelf is a whole character, so its width is known without decoding it.
+		// Decoding every character to get its width was 12% of the scanner's time.
 		if c.src[c.idx] < utf8.RuneSelf {
 			c.idx++
 
@@ -150,18 +153,18 @@ func (c *cursor) source(s, e int) string {
 	return c.src[s:e]
 }
 
-// textAt returns buf as a string and where in the source it was found, or -1 where buf is not the source's own bytes.
+// textAt returns buf as a string and its offset in the source, or -1 when the source does not hold the same bytes.
 //
-// A Go substring shares the bytes it is taken from, so a token whose text is the source's own costs nothing:
-// it points into the document and carries no copy.
-// Escapes, folding and chomping rewrite the text often enough that textAt compares the source window against buf
-// instead of assuming the two are equal.
+// When the source holds the same bytes, the string is a slice of the source and costs no copy.
+// Escapes, folding and chomping often rewrite the text,
+// so textAt compares the source with buf and does not assume that they are equal.
 //
-// start holds where the caller believes buf begins.
-// For a folded value that is a guess: the caller works the offset out as the cursor less the folded length, and
-// folding shortens the value below the source it came from.
+// start is the offset where the caller expects buf to begin.
+// For a folded value it is a guess:
+// the caller subtracts the folded length from the cursor, and folding makes the value shorter than its source.
 //
-// When the guess misses, the cursor gives the other end, and the token should carry whichever offset matched.
+// If the text is not at start, textAt tries the len(buf) bytes before the cursor.
+// The token should take the offset textAt returns.
 func (c *cursor) textAt(buf []byte, start int) (string, int) {
 	if span, ok := c.window(buf, start); ok {
 		return span, start
@@ -174,7 +177,7 @@ func (c *cursor) textAt(buf []byte, start int) (string, int) {
 	return string(buf), -1
 }
 
-// window returns the len(buf) bytes of the source at start, and reports whether they are buf's own.
+// window returns the len(buf) bytes of the source at start, and reports whether they equal buf.
 func (c *cursor) window(buf []byte, start int) (string, bool) {
 	end := start + len(buf)
 	if start < 0 || end > len(c.src) {
@@ -206,18 +209,16 @@ func (c *cursor) addBufWithTab(r rune) {
 	}
 }
 
-// origin is the text the current token was written as: everything read since the last token was cut, indentation and
-// line breaks included.
+// origin returns the text of the current token as written:
+// everything read since the last token was cut, with indentation and line breaks.
 //
-// It is a window on the source.
-// Origin left the token, and its readers now measure it instead of keeping it, so the scan records what it reads by
-// moving originEnd and copies no bytes into a buffer.
+// It is usually a slice of the source.
+// The scan records what it reads by moving originEnd, and copies no bytes into a buffer.
 // That holds for 107,805 of 107,811 reads over the fuzz corpus.
 //
-// A line whose trailing spaces are cut is the exception.
-// Each cut takes a suffix, and the scan then reads on, so the text left behind has a gap in its middle that no window
-// can express.
-// The first cut copies what the window held, and everything after it appends to that copy.
+// The exception is a line whose trailing spaces are cut.
+// The scan then reads on, so the text has a gap in its middle and is no longer one slice of the source.
+// The first cut copies the text to originCopy, and everything read after it is appended to that copy.
 func (c *cursor) origin() string {
 	if c.originCut {
 		return string(c.originCopy)
@@ -228,9 +229,9 @@ func (c *cursor) origin() string {
 
 // addOriginBuf records that r was read as part of the current token.
 //
-// One add, where appending r to a buffer was 8% of the scanner.
-// That was a call the inliner refused, at cost 106 against a budget of 80, utf8.AppendRune's body accounting for 70
-// on its own, wrapped around an append that copied a byte already present in the source.
+// It only adds to originEnd: appending r to a buffer was 8% of the scanner's time.
+// The inliner rejected that version, at cost 106 against a budget of 80.
+// utf8.AppendRune's body alone costs 70, to copy a byte already present in the source.
 func (c *cursor) addOriginBuf(r rune) {
 	if r < utf8.RuneSelf && !c.originCut {
 		c.originEnd++
@@ -241,11 +242,11 @@ func (c *cursor) addOriginBuf(r rune) {
 	c.addOriginWide(r)
 }
 
-// addOriginWide records a character the window cannot count in one byte, and any character at all once a cut has put
-// the text in a buffer.
+// addOriginWide records a character of more than one byte, or any character once a cut has put the text in originCopy.
 //
-// It stands apart from [cursor.addOriginBuf] to keep that one inside the inliner's budget: appending a rune costs more
-// than the whole budget on its own, and addOriginWide runs for about one byte in a thousand.
+// It is separate from [cursor.addOriginBuf] to keep that one inside the inliner's budget,
+// which appending a rune nearly uses up on its own.
+// addOriginWide runs for about one byte in a thousand.
 //
 //go:noinline
 func (c *cursor) addOriginWide(r rune) {
@@ -260,7 +261,7 @@ func (c *cursor) addOriginWide(r rune) {
 
 // skipOrigin records that the n bytes at the cursor were read, as n calls to [cursor.addOriginBuf] would.
 //
-// The caller has established they are ASCII, so each is one character and one byte.
+// The caller has checked that they are ASCII, so each is one character and one byte.
 func (c *cursor) skipOrigin(n int) {
 	if c.originCut {
 		c.originCopy = append(c.originCopy, c.src[c.idx:c.idx+n]...)
@@ -280,14 +281,15 @@ func (c *cursor) resetBuffer() {
 	c.originTrimmed = 0
 }
 
-// isMergeKey reports whether the cursor stands on a "<<" key:
+// isMergeKey reports whether there is a "<<" key at the cursor:
 // "<<", any run of blanks, then a ':' followed by a blank or a line break.
 //
-// A blank is a space or a tab. s-separate-in-line is s-white+, and s-white admits both.
+// A blank is a space or a tab: s-separate-in-line is s-white+, and s-white allows both.
 //
-// Only the first ':' is asked. A ':' followed by anything else is a character of a plain scalar, ns-plain-char, so
-// "<<:: y" is the key "<<:". The scan read on to the second ':' and cut a merge key, leaving the first ':' for a
-// value indicator with nothing after it: "[<<:: y]" was refused with "a flow sequence needs ',' or ']' after an entry".
+// Only the first ':' counts.
+// A ':' followed by anything else is a character of a plain scalar, ns-plain-char, so "<<:: y" has the key "<<:".
+// Reading on to the second ':' would cut a merge key and leave the first ':' as a value indicator
+// with nothing after it, and "[<<:: y]" would fail with "a flow sequence needs ',' or ']' after an entry".
 func (c *cursor) isMergeKey() bool {
 	if c.repeatNum('<') != 2 {
 		return false

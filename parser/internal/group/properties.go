@@ -8,11 +8,10 @@ import (
 	"github.com/go-openapi/go-yaml/token"
 )
 
-// The properties a node may carry in front of it, as a state machine.
+// propState records which properties the grouper has read in front of a node: an anchor, a tag, or both.
 //
-// YAML lets an anchor, a tag, or both stand before the node they belong to, and
-// an alias stand instead of one. Which of those has been read, and what may
-// follow it, is the whole of this file:
+// YAML allows an anchor, a tag, or both before a node, and an alias in place of one.
+// The states and the tokens that move between them are:
 //
 //	none ──'&'──▶ sawAnchor ──name──▶ haveAnchor ──scalar────────▶ anchor
 //	                                       │
@@ -20,35 +19,28 @@ import (
 //	none ──'!'──▶ sawTag ──scalar──▶ tagged scalar
 //	none ──'*'──▶ sawAlias ──name──▶ alias
 //
-// Anything else leaves the properties where they stand: the state hands on what
-// it was holding and the token is read again from none, which is what "the
-// anchor names the empty node" means.
-//
-// This was three passes -- one for anchors and aliases, one for tags, and one
-// joining an anchor to a tagged scalar by looking at what the other two had
-// made. They only composed because they ran in that order, so the graph above
-// was written nowhere and had to be read out of the ordering.
+// On any other token the state passes on the properties it holds, ungrouped, and reads the token again from none.
+// The anchor then names the empty node.
 type propState uint8
 
 const (
-	// propNone is no property read: the next token is a node, or opens one.
+	// propNone: no property read.
+	// The next token is a node, or opens one.
 	propNone propState = iota
-	// propSawAnchor is a '&' read and its name not yet.
+	// propSawAnchor: a '&' read, without its name.
 	propSawAnchor
-	// propHaveAnchor is an anchor named, and what it names not yet read.
+	// propHaveAnchor: an anchor and its name read, without the node it names.
 	propHaveAnchor
-	// propSawAlias is a '*' read and the name it stands for not yet.
+	// propSawAlias: a '*' read, without its name.
 	propSawAlias
-	// propSawTag is a tag read and what it tags not yet.
+	// propSawTag: a tag read, without the node it tags.
 	propSawTag
-	// propAnchorAndTag is an anchor named and a tag read on its line, with the
-	// scalar both belong to not yet.
+	// propAnchorAndTag: a named anchor then a tag read, without the scalar both apply to.
 	propAnchorAndTag
-	// propTagSawAnchor is a tag read, then a '&' whose name is not yet. The tag
-	// tags what the anchor names, so it waits.
+	// propTagSawAnchor: a tag then a '&' read, without the anchor's name.
+	// The tag waits, because it applies to the node the anchor names.
 	propTagSawAnchor
-	// propTagHaveAnchor is a tag read and an anchor named after it, with the
-	// scalar they both belong to not yet.
+	// propTagHaveAnchor: a tag then a named anchor read, without the scalar both apply to.
 	propTagHaveAnchor
 )
 
@@ -75,11 +67,10 @@ func (s propState) String() string {
 	}
 }
 
-// stageProperties reads the anchors, aliases and tags that stand before a node.
+// stageProperties reads the anchors, aliases and tags written before a node.
 //
-// A state that cannot use the token hands on what it was holding and the token
-// is read again from propNone, which is the loop here rather than a fall
-// through a switch.
+// A state that cannot use the token passes on what it holds and returns to propNone.
+// The loop then reads the token again from there.
 func stageProperties(g *Grouper, at int, tk *TapeToken, out []*TapeToken) []*TapeToken {
 	for {
 		next, again := g.property(at, tk, out)
@@ -90,22 +81,25 @@ func stageProperties(g *Grouper, at int, tk *TapeToken, out []*TapeToken) []*Tap
 	}
 }
 
-// joins reports whether the property prop can belong to next.
+// joins reports whether the property prop can apply to next.
 //
-// In block context a property joins only a node on its own line: "&a" over "k: v" anchors the mapping, not k. Inside
-// a flow collection s-separate lets a line break stand between a node's properties and its content, so "{&a" over
-// " k: v}" anchors k. A flow sequence's pair still keeps its key on one line: once the anchor is part of the key,
-// validateMapKey refuses "[&a" over " k: v]", and the key window refuses "[&a" over " [k]: v]".
+// In block context a property applies only to a node on its own line: "&a" over "k: v" anchors the mapping, not k.
+// Inside a flow collection, s-separate allows a line break between a node's properties and its content,
+// so "{&a" over " k: v}" anchors k.
+//
+// A pair in a flow sequence still needs its key on one line.
+// Once the anchor is part of the key, validateMapKey rejects "[&a" over " k: v]",
+// and the key window rejects "[&a" over " [k]: v]".
 func (g *Grouper) joins(prop, next *TapeToken) bool {
 	return prop.Line() == next.Line() || g.propFlowDepth > 0
 }
 
-// property takes one step, and says whether tk has still to be read.
+// property runs one step of the state machine on tk, and returns true when tk must be read again.
 func (g *Grouper) property(at int, tk *TapeToken, out []*TapeToken) ([]*TapeToken, bool) {
 	switch g.prop {
 	case propNone:
-		// Properties begin at an anchor, an alias or a tag: each case records whether an explicit key's "?" was fed
-		// right before them.
+		// An anchor, an alias or a tag begins the properties.
+		// Each case records whether the token fed just before it was an explicit key's "?".
 		switch tk.Type() {
 		case token.AnchorType:
 			g.anchor, g.prop = tk, propSawAnchor
@@ -123,13 +117,13 @@ func (g *Grouper) property(at int, tk *TapeToken, out []*TapeToken) ([]*TapeToke
 		return out, false
 
 	case propSawAnchor:
-		// Whatever follows '&' is the name, read as it stands.
+		// The token after '&' is the name, whatever its type.
 		g.name, g.anchor, g.prop = g.group2(TokenGroupAnchorName, g.anchor, tk), nil, propHaveAnchor
 
 		return out, false
 
 	case propSawAlias:
-		// Whatever follows '*' is the name it stands for.
+		// The token after '*' is the name, whatever its type.
 		grouped := g.group2(TokenGroupAlias, g.alias, tk)
 		g.alias, g.prop = nil, propNone
 
@@ -157,39 +151,38 @@ func (g *Grouper) property(at int, tk *TapeToken, out []*TapeToken) ([]*TapeToke
 	}
 }
 
-// The complaints for an explicit key's "?" written on the line of a node's properties, which 8.2.2 keeps off it as
-// 8.2.1 keeps a sequence entry's "-": the properties of a block mapping stand on a line of their own.
+// Error messages for an explicit key's "?" written on the line of a node's properties.
+// Section 8.2.2 puts the properties of a block mapping on a line of their own,
+// as 8.2.1 does for a sequence entry's "-".
 const (
 	explicitKeyAfterTag    = "a block mapping cannot start on the line of its tag"
 	explicitKeyAfterAnchor = "a block mapping cannot start on the line of its anchor"
 )
 
-// tagOrLetGo joins a tag with what it tags, or hands the tag on where it tags
-// nothing -- a tag on its own line, or one before a flow indicator.
+// tagOrLetGo joins a tag with the node it tags.
+// It passes the tag on alone when no scalar follows that it can join:
+// when the tag is alone on its line, or stands before a flow indicator.
 func (g *Grouper) tagOrLetGo(at int, tk *TapeToken, out []*TapeToken) ([]*TapeToken, bool) {
 	if tk.Type() == token.SequenceEntryType && g.tag.Line() == tk.Line() {
-		// 8.2.1 keeps a block sequence off the line a node's properties are
-		// written on, which anchorNames says for an anchor. A tag was left to
-		// the parser instead, and only the tags the core schema resolves were
-		// caught there: "!!int - 8" was refused as `value is not allowed in
-		// this context` and "!foo - 1" was read as [1].
+		// Section 8.2.1 does not allow a block sequence to start on the line of its node's properties.
+		// anchorNames makes the same check for an anchor.
+		// The parser catches only the tags the core schema resolves, so the check is made here:
+		// without it, "!foo - 1" reads as [1].
 		g.fail(yamlerrors.NewSyntax("a block sequence cannot start on the line of its tag", tk.RawToken()))
 
 		return out, false
 	}
 	if tk.Type() == token.MappingKeyType && g.tag.Line() == tk.Line() {
-		// The same holds for a block mapping opened by an explicit key: its
-		// properties stand on a line of their own, as in "!!map" over "? a".
-		// "!!null ?" was read as a tagged mapping, and "k: !!map ? a" as
-		// {k: {a: null}}.
+		// The same rule applies to a block mapping opened by an explicit key:
+		// its properties need a line of their own, as in "!!map" over "? a".
+		// Without this check, "!!null ?" reads as a tagged mapping, and "k: !!map ? a" as {k: {a: null}}.
 		g.fail(yamlerrors.NewSyntax(explicitKeyAfterTag, tk.RawToken()))
 
 		return out, false
 	}
 	if tk.Type() == token.AnchorType && g.joins(g.tag, tk) {
-		// "!!str &a1 foo" tags what the anchor names, so the tag waits while
-		// the anchor is read. Outside a flow collection a tag alone on its
-		// line tags nothing, whatever stands on the next one.
+		// In "!!str &a1 foo" the tag applies to foo, so it waits while the anchor is read.
+		// Outside a flow collection, a tag alone on its line does not join the next line.
 		g.anchor, g.prop = tk, propTagSawAnchor
 
 		return out, false
@@ -211,8 +204,9 @@ func (g *Grouper) tagOrLetGo(at int, tk *TapeToken, out []*TapeToken) ([]*TapeTo
 	return out, true
 }
 
-// anchorNames settles what an anchor names: a scalar on its line, a tag that
-// will name one, or nothing, in which case the anchor names the empty node.
+// anchorNames joins an anchor with the node it names.
+// It joins a scalar on the anchor's line, and waits for the scalar when a tag comes first.
+// On any other token the anchor names the empty node.
 func (g *Grouper) anchorNames(at int, tk *TapeToken, out []*TapeToken) ([]*TapeToken, bool) {
 	sameLine := g.name.Line() == tk.Line()
 
@@ -223,8 +217,7 @@ func (g *Grouper) anchorNames(at int, tk *TapeToken, out []*TapeToken) ([]*TapeT
 		return out, false
 
 	case sameLine && tk.Type() == token.MappingKeyType:
-		// As for a tag: "&m" over "? a" anchors the mapping, and "&m ? a" is
-		// no document.
+		// As for a tag, "&m" over "? a" anchors the mapping, and "&m ? a" is invalid.
 		g.fail(yamlerrors.NewSyntax(explicitKeyAfterAnchor, tk.RawToken()))
 
 		return out, false
@@ -235,16 +228,16 @@ func (g *Grouper) anchorNames(at int, tk *TapeToken, out []*TapeToken) ([]*TapeT
 		return out, false
 
 	case g.joins(g.name, tk) && (isScalarType(tk) || tk.Type() == token.MergeKeyType):
-		// A "<<" is a scalar too, typed apart so a reader can tell the merge key: "&a <<: *b" anchors it, as a tag
-		// stands on it in "!!merge <<". Left out, the anchor named the empty node and the "<<" stood alone.
+		// A "<<" is a scalar with a type of its own, so that a reader can recognize the merge key.
+		// "&a <<: *b" anchors it, as "!!merge <<" tags it.
+		// Without this case, the anchor names the empty node and the "<<" is left alone.
 		grouped := g.group2(TokenGroupAnchor, g.name, tk)
 		g.name, g.prop = nil, propNone
 
 		return g.pass(at, grouped, out), false
 
 	default:
-		// The anchor names the empty node, and tk is read as any other token
-		// would be.
+		// The anchor names the empty node, and tk is read again from propNone.
 		out = g.pass(at, g.name, out)
 		g.name, g.prop = nil, propNone
 
@@ -252,8 +245,7 @@ func (g *Grouper) anchorNames(at int, tk *TapeToken, out []*TapeToken) ([]*TapeT
 	}
 }
 
-// anchorNamesTagged settles an anchor and a tag standing together: the scalar
-// after them belongs to both.
+// anchorNamesTagged joins an anchor and a tag with the scalar that follows them.
 func (g *Grouper) anchorNamesTagged(at int, tk *TapeToken, out []*TapeToken) ([]*TapeToken, bool) {
 	if tk.Type() == token.MappingKeyType && g.tag.Line() == tk.Line() {
 		g.fail(yamlerrors.NewSyntax(explicitKeyAfterTag, tk.RawToken()))
@@ -273,8 +265,8 @@ func (g *Grouper) anchorNamesTagged(at int, tk *TapeToken, out []*TapeToken) ([]
 		return g.pass(at, joined, out), false
 	}
 
-	// The tag tags nothing, so neither names anything: both go over on their
-	// own and tk is read afresh.
+	// The tag joins no scalar, so neither does the anchor.
+	// Both are passed on alone, and tk is read again.
 	out = g.pass(at, g.name, out)
 	out = g.pass(at, g.tag, out)
 	g.name, g.tag, g.prop = nil, nil, propNone
@@ -282,13 +274,12 @@ func (g *Grouper) anchorNamesTagged(at int, tk *TapeToken, out []*TapeToken) ([]
 	return out, true
 }
 
-// taggedAnchorNames settles a tag standing before an anchor: the scalar after
-// them is what the anchor names, and the tag tags that.
+// taggedAnchorNames joins a tag and the anchor after it with the scalar that follows them.
+// The anchor names the scalar, and the tag applies to the two together.
 func (g *Grouper) taggedAnchorNames(at int, tk *TapeToken, out []*TapeToken) ([]*TapeToken, bool) {
 	if g.name.Line() == tk.Line() && tk.Type() == token.SequenceEntryType {
-		// As when no tag stands before the anchor: what follows an anchor on
-		// its own line is what the anchor names, and a '-' opens an entry
-		// rather than naming anything.
+		// As without a tag, the anchor names the node on its own line,
+		// and a '-' opens a sequence entry, which cannot start there.
 		g.fail(yamlerrors.NewSyntax("a block sequence cannot start on the line of its anchor", tk.RawToken()))
 
 		return out, false
@@ -301,7 +292,7 @@ func (g *Grouper) taggedAnchorNames(at int, tk *TapeToken, out []*TapeToken) ([]
 
 	if g.joins(g.name, tk) && tk.Type() == token.MergeKeyType &&
 		token.ReservedTagKeyword(g.tag.RawToken().Value) != token.MergeTag {
-		// As in taggedScalar: under any tag but "!!merge", "<<" is the string it spells.
+		// As in taggedScalar, "<<" is a plain string under any tag but "!!merge".
 		tk.RawToken().Type = token.StringType
 	}
 	if g.joins(g.name, tk) && (isScalarType(tk) || tk.Type() == token.MergeKeyType) {
@@ -327,7 +318,7 @@ func (g *Grouper) taggedAnchorNames(at int, tk *TapeToken, out []*TapeToken) ([]
 		return g.pass(at, named, out), false
 	}
 
-	// The anchor names the empty node, so the tag tags nothing either.
+	// The anchor names the empty node, so the tag joins no scalar either.
 	out = g.pass(at, g.tag, out)
 	out = g.pass(at, g.name, out)
 	g.tag, g.name, g.prop = nil, nil, propNone
@@ -335,10 +326,10 @@ func (g *Grouper) taggedAnchorNames(at int, tk *TapeToken, out []*TapeToken) ([]
 	return out, true
 }
 
-// flushProperties hands on what the stream ended in the middle of.
+// flushProperties passes on the properties still held when the stream ends.
 //
-// Its three refusals of a '&' or a '*' with no name are sanity guards between the scanner and the grouper, normally
-// unreachable: the scanner refuses such a property before the stream can end on it.
+// Its three errors, for a '&' or a '*' with no name, guard against a scanner bug and are normally unreachable:
+// the scanner rejects such a property before the stream can end on it.
 func flushProperties(g *Grouper, at int, out []*TapeToken) []*TapeToken {
 	switch g.prop {
 	case propSawAnchor:
@@ -346,22 +337,21 @@ func flushProperties(g *Grouper, at int, out []*TapeToken) []*TapeToken {
 	case propSawAlias:
 		g.fail(yamlerrors.NewSyntax("an alias must be followed by a name", g.alias.RawToken()))
 	case propHaveAnchor:
-		// An anchor with nothing after it names the empty node. The parser
-		// supplies that null; there is nothing to group here.
+		// An anchor with nothing after it names the empty node.
+		// The parser supplies that null, so there is nothing to group here.
 		out = g.pass(at, g.name, out)
 		g.name = nil
 	case propSawTag:
 		out = g.pass(at, g.tag, out)
 		g.tag = nil
 	case propAnchorAndTag:
-		// The anchor was read first, so it goes over first.
+		// The anchor was read first, so it is passed on first.
 		out = g.pass(at, g.name, out)
 		out = g.pass(at, g.tag, out)
 		g.name, g.tag = nil, nil
 	case propTagHaveAnchor:
-		// The tag was read first. Handing them over the other way round put a
-		// tag after the anchor the document wrote it before, and the descent
-		// built two nodes where there is one.
+		// The tag was read first, so it is passed on first.
+		// In the other order, the descent builds two nodes instead of one.
 		out = g.pass(at, g.tag, out)
 		out = g.pass(at, g.name, out)
 		g.tag, g.name = nil, nil

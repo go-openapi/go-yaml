@@ -31,7 +31,8 @@ import (
 type JSONTokenKind uint8
 
 const (
-	// JSONInvalid is the zero value. No token handed over has this kind.
+	// JSONInvalid is the zero value.
+	// The conversion yields no token of this kind.
 	JSONInvalid JSONTokenKind = iota
 	// JSONObjectStart opens a mapping: "{".
 	JSONObjectStart
@@ -49,7 +50,7 @@ const (
 	JSONNumber
 	// JSONBool holds true or false, in [JSONToken.Bool].
 	JSONBool
-	// JSONNull stands for null.
+	// JSONNull is a null value.
 	JSONNull
 )
 
@@ -90,8 +91,8 @@ func (k JSONTokenKind) String() string {
 // string of its own, never a view of a buffer it reuses. The nodes of a walk, by contrast, are valid only until Leave
 // returns.
 //
-// No token stands for a "," or a ":". An object is a [JSONObjectStart], its
-// members as a [JSONKey] and a value each, then a [JSONObjectEnd].
+// The conversion yields no token for a "," or a ":".
+// An object is a [JSONObjectStart], its members as a [JSONKey] and a value each, then a [JSONObjectEnd].
 type JSONToken struct {
 	// Value is the text of a key, a string or a number, and empty otherwise.
 	Value string
@@ -117,17 +118,18 @@ type JSONTokens struct {
 	opts []parser.Option
 	err  error
 
-	// budget caps the number of tokens one document may make. A value of 0 sets no cap.
+	// budget caps the number of tokens one document may make.
+	// A value of 0 sets no cap.
 	// A later document of the stream is converted and dropped, and its tokens count against the cap too.
-	// An alias writes again everything its anchor names, so a document a few hundred bytes long can name
-	// more values than memory holds.
+	// An alias writes its anchored node again,
+	// so a document a few hundred bytes long can name more values than memory holds.
 	budget int
 	// bounded caps the values and the text written for aliases over the whole stream, as [ToJSON] needs: it has no
 	// caller to stop the range. See limits.Values and limits.Text.
 	bounded bool
 	// oneDocument makes a stream of more than one document an error, instead of converting only its first.
 	oneDocument bool
-	// firstLine numbers the first line of src when src is a part of a longer text. A value of 0 stands for 1.
+	// firstLine holds the line number of the first line of src, when src is part of a longer text. 0 means 1.
 	firstLine int
 
 	// depth counts the objects and arrays open around the current token.
@@ -137,12 +139,13 @@ type JSONTokens struct {
 	frames []jsonPathFrame
 }
 
-// Budget caps the number of tokens one document may hand over, and returns the receiver so that the call fits in the
-// range statement.
+// Budget caps the number of tokens one document may yield,
+// and returns the receiver so that the call fits in the range statement.
 //
-// Each alias hands over everything its anchor names again, so a document of a few hundred bytes can name more values
-// than memory holds. The depth limit and the size of a scalar do not bound that, and Budget does. Set it for input you
-// did not write.
+// Each alias yields the tokens of its anchored node again,
+// so a document of a few hundred bytes can name more values than memory holds.
+// The depth limit and the size of a scalar do not bound that, and Budget does.
+// Set it for input you did not write.
 //
 // The token past the budget stops the conversion with an error matching
 // [github.com/go-openapi/go-yaml/errors.ErrNotJSON], at that token's position.
@@ -158,9 +161,9 @@ func (s *JSONTokens) Budget(tokens int) *JSONTokens {
 // OneDocument makes a stream of more than one document an error, and returns the receiver so that the call fits in
 // the range statement.
 //
-// Without it, the conversion hands over the first document of a stream, as [Unmarshal] decodes the first, and reads
-// the others without handing them over. Use OneDocument when you build one JSON value, so that a second document is an
-// error and not silently dropped.
+// Without it, the conversion yields the first document of a stream,
+// as [Unmarshal] decodes the first, and reads the others without yielding them.
+// Use OneDocument when you build one JSON value, so that a second document is an error and not silently dropped.
 //
 // A "%YAML" or "%TAG" line does not count as a document of its own.
 func (s *JSONTokens) OneDocument() *JSONTokens {
@@ -174,7 +177,7 @@ func (s *JSONTokens) OneDocument() *JSONTokens {
 // A range over [JSONTokens.Tokens] ends without a sign on an error, as a lexer does, so call Err after the loop.
 func (s *JSONTokens) Err() error { return s.err }
 
-// Depth counts the objects and arrays open around the token just handed over.
+// Depth counts the objects and arrays open around the current token.
 //
 // An opening [JSONObjectStart] or [JSONArrayStart] counts the collection it opens.
 // A root scalar is at depth 0. A root object's opener, its keys and its values are at 1,
@@ -184,7 +187,7 @@ func (s *JSONTokens) Err() error { return s.err }
 // so the opener and the closer of one collection have different depths.
 func (s *JSONTokens) Depth() int { return s.depth }
 
-// Path returns the RFC 6901 JSON pointer to the token just handed over.
+// Path returns the RFC 6901 JSON pointer to the current token.
 //
 // A key and its value share one pointer, the pointer of the member. The document's outermost value has the pointer "".
 // Path builds the pointer from the open collections when it is called, so the conversion keeps no pointer between
@@ -239,21 +242,19 @@ func (s *JSONTokens) Tokens() iter.Seq[JSONToken] {
 			parserpool.Put(p, s.src)
 		}
 		if s.err == nil && !t.stopped && t.handed == 0 {
-			// The first document holds no node. The stream is empty, or the document
-			// has nothing between its markers. Both read as a null, as they do
-			// through [ToJSON]. The null takes the position of the start of the
-			// source, because a document that wrote nothing has no other position.
-			// Every token of a stream then carries a position.
+			// The first document holds no node: the stream is empty, or the document has nothing between its markers.
+			// Both convert to a null, as in [ToJSON].
+			// The null takes the position of the start of the source, so every token of a stream carries a position.
 			//
-			// The walk may have ended in a later document, and emit hands nothing
-			// over from a later document. This null belongs to the first, so ended
-			// is reset first.
+			// The walk may have ended in a later document, where emit yields nothing.
+			// This null belongs to the first document, so reset ended before the call.
 			t.ended = false
 			t.emit(JSONToken{Kind: JSONNull, At: token.Position{Line: int32(firstLine), Column: 1}})
 		}
 		if s.err != nil {
-			// The parser attaches the source to its own errors. The conversion's errors, such as a name-only pair
-			// or the budget, learn it here, so they print the lines around their position too.
+			// The parser attaches the source to its own errors.
+			// The conversion's own errors, such as a name-only pair or the budget, get it here,
+			// so they print the lines around their position too.
 			s.err = yamlerrors.WithSource(s.err, yamlerrors.Source{Text: nocopy.String(s.src), FirstLine: firstLine})
 		}
 	}
@@ -262,26 +263,29 @@ func (s *JSONTokens) Tokens() iter.Seq[JSONToken] {
 // jsonPathFrame records one collection on the path to the current token. It holds the key of the member being
 // read, or the index of the element.
 //
-// named reports whether the frame has a key or an index yet. A collection's opening token takes the collection's
-// own pointer, not the pointer of one of its members. An unnamed frame therefore writes no segment: "{" at the root
-// has the pointer "" and the "[" of "tags" has "/tags".
+// named reports whether the frame has a key or an index yet.
+// A collection's opening token has the collection's own pointer, and not the pointer of a member,
+// so an unnamed frame writes no segment: "{" at the root has the pointer "", and the "[" of "tags" has "/tags".
 type jsonPathFrame struct {
 	key   string
 	index int
 	array bool
 	named bool
 	// wantsKey reports whether an object frame expects a member name next.
-	// An object alternates key and value, but the parse can hand over two values for one entry:
-	// it reads "&!" as an anchor and a second node. wellFormed checks the alternation for that reason.
+	// An object alternates key and value, but the parse can give two values for one entry:
+	// it reads "&!" as an anchor and a second node.
+	// wellFormed checks the alternation for this reason.
 	wantsKey bool
 }
 
-// jsonTokener hands a document over as JSON tokens while the walk reaches each part of it.
+// jsonTokener emits a document as JSON tokens while the parser walks it.
 //
-// Its memory grows with the document's shape, not its length. It holds the collections still open, the key pending in
-// each, and the tokens brought in by each "<<". A mapping's own key takes precedence over a merged one, so
-// closeMapping applies the merge when the mapping closes, reading the mapping's own keys through
-// parser.Closing.HoldsKey. The merge is the one part of the conversion that cannot be handed over as it goes.
+// Its memory grows with the document's shape, not its length:
+// it holds the open collections, the pending key of each, and the tokens each "<<" brings in.
+//
+// The merged entries are the only part it cannot emit as it reads.
+// A mapping's own key takes precedence over a merged one, so closeMapping applies the merges when the mapping closes,
+// and finds the mapping's own keys with parser.Closing.HoldsKey.
 type jsonTokener struct {
 	state *JSONTokens
 	yield func(JSONToken) bool
@@ -294,27 +298,29 @@ type jsonTokener struct {
 
 	// stopped records that the range body asked to stop, or that the conversion failed.
 	stopped bool
-	// count counts the tokens handed over so far, against JSONTokens.budget.
-	// handed counts those of them that reached the range body instead of a collected run.
+	// count counts the tokens emitted for the current document, against JSONTokens.budget.
+	// handed counts the tokens yielded to the range body, and leaves out those collected for a merge.
 	count  int
 	handed int
-	// built counts the values written for an alias over the whole stream, when JSONTokens.bounded is set. Unlike
-	// count, it includes the tokens that are never handed over, and not the keys nor the closing brackets.
+	// built counts the values written for an alias over the whole stream, when JSONTokens.bounded is set.
+	// Unlike count, it includes the tokens that are never yielded, and leaves out the keys and the closing brackets.
 	built int
 	// text counts the bytes of the keys and the scalars written for an alias, as built counts the values.
 	text aliasText
 	// outermost is the token of the alias being written out, the first of expanding, for the error past the budget.
 	outermost *token.Token
-	// merged counts the entries read by "<<" keys over the whole stream, and meter measures them. A chain of merges
-	// multiplies them without making a token, so JSONTokens.budget does not bound them. See limits.Merges.
+	// merged counts the entries read by "<<" keys over the whole stream, and meter measures them.
+	// A chain of merges multiplies these entries without making a token, so JSONTokens.budget does not bound them.
+	// See limits.Merges.
 	merged int
 	meter  *astutils.AliasMeter
 
-	// firstDoc holds the index of the document to convert. A "%YAML" or "%TAG" line is a document of its own
-	// in the File's Docs, ahead of the one it applies to. The document to convert is therefore the first one past
-	// the directives.
-	// ended records that the walk is outside firstDoc. rooted records that a root value has opened.
-	// extraRoot holds a second root value until it hands something over.
+	// firstDoc holds the index of the document to convert.
+	// A "%YAML" or "%TAG" line is a document of its own in the File's Docs, ahead of the one it applies to.
+	// The document to convert is therefore the first one past the directives.
+	// ended records that the walk is outside firstDoc.
+	// rooted records that a root value has opened.
+	// extraRoot holds a second root value until it emits a token.
 	firstDoc int
 	ended    bool
 	// doc holds the index of the document the walk is in. count restarts at 0 when doc changes.
@@ -329,34 +335,37 @@ type jsonTokener struct {
 	// buffer collects the tokens while a "<<" value is read, and is nil otherwise.
 	buffer *[]JSONToken
 	// expanding names the anchors being written out again.
-	// aliasTarget rejects an alias that reaches back into its own anchor, instead of following it.
+	// aliasTarget rejects an alias that reaches back into its own anchor.
 	expanding []string
 	// inPlace holds the "<<" sources written in place whose tokens are being collected, innermost last. A source can
 	// merge in turn, as in "<<: {<<: {x: 1}, y: 2}", so the sources nest.
 	inPlace []inPlaceSource
-	// keys holds the wrappers that a mapping key opened with, innermost last.
-	// The walk hands over a "?", an anchor and a tag before it parses the node under them,
+	// keys holds the open wrappers of the mapping keys, innermost last.
+	// The walk passes a "?", an anchor and a tag before it parses the node under them,
 	// so closeKey names the key when its wrapper closes.
 	keys []tokenKeyMark
-	// lastAt holds the position of the token handed over most recently. closeAt places a block collection's
-	// closer there: a block has no "}" or "]" of its own, so the closer goes at the end of what it encloses.
+	// lastAt holds the position of the last token yielded.
+	// closeAt uses it for the closer of a block collection,
+	// which has no "}" or "]" of its own, when it lies past lastEndOffset.
 	lastAt token.Position
-	// lastEndFrom holds the start of the token whose text reaches furthest into the source, and lastEndOffset
-	// the offset just past that text. closeAt places a block collection's closer there.
+	// lastEndFrom holds the start of the token whose text ends furthest into the source,
+	// and lastEndOffset the offset just past that text.
+	// closeAt places the closer of a block collection there.
 	lastEndFrom   token.Position
 	lastEndOffset int
-	// omaps holds the "!!omap" nodes being handed over, innermost last.
-	// checkOrderedMap checks each token against the shape the tag names.
+	// omaps holds the open "!!omap" nodes, innermost last.
+	// checkOrderedMaps checks each token against the shape the tag requires.
 	omaps []omapMark
 	// peek indexes the tag in tags whose first token decides whether it holds a scalar or a collection.
 	// It is -1 when no tag waits on that token.
 	peek int
 	// keptMerge records that a "<<" value under a tag or an anchor is being read whole, at keptMergeDepth.
-	// Its Leave hands it to mergeFromTree. See collectMerge.
+	// Its Leave passes it to mergeFromTree.
+	// See collectMerge.
 	keptMerge      bool
 	keptMergeDepth int
-	// suppress counts the open wrappers whose content is not handed over on its own. A key gives one token
-	// whatever it holds. A tag naming a scalar type sets its node's value whatever the node wrote.
+	// suppress counts the open wrappers whose content emits no token of its own.
+	// A key gives one token whatever it holds, and a tag naming a scalar type replaces its node's value.
 	suppress int
 }
 
@@ -368,10 +377,9 @@ func (t *jsonTokener) Enter(node ast.Node, at parser.Cursor) error {
 	t.reachNode(node)
 
 	if _, isDirective := node.(*ast.DirectiveNode); isDirective && at.IsRoot() {
-		// A "%YAML" or "%TAG" line opens a document of its own, ahead of the
-		// one it applies to. It holds no value, so the document to convert is
-		// the next one. The move happens only while nothing has been handed
-		// over: a directive that comes later does not open the first document.
+		// A "%YAML" or "%TAG" line is a document of its own, ahead of the one it applies to.
+		// It holds no value, so convert the next document instead.
+		// Move on only while nothing has been yielded: a later directive does not open the first document.
 		if doc := at.Document(); doc == t.firstDoc && t.handed == 0 {
 			t.firstDoc = doc + 1
 		}
@@ -380,29 +388,27 @@ func (t *jsonTokener) Enter(node ast.Node, at parser.Cursor) error {
 	}
 
 	if at.IsRoot() && at.Document() == t.firstDoc {
-		// A JSON document holds one value. The walk hands over a second root
-		// when the parse reads a document as two nodes. "&!" is an anchor named
-		// "!" on no node: the walk hands over the anchor's null and then a null
-		// of its own. Writing both gives "nullnull", which is not a document.
+		// A JSON document holds one value, but the parse can read a document as two root nodes.
+		// "&!" is an anchor named "!" on no node: the walk passes the anchor's null, then a second null.
+		// Writing both gives "nullnull", which is not valid JSON.
 		if t.rooted {
-			// emit rejects the second root once it hands a token over, not here.
+			// emit rejects the second root when it emits a token, and not before.
 			// A walk also opens a second root for constructs that write nothing,
-			// such as a property the parse read as a node of its own. Those
-			// documents hold one value and convert.
+			// such as a property the parse read as a node of its own.
+			// Those documents hold one value and convert.
 			t.extraRoot = node
 		}
 		t.rooted = true
 	}
 
-	// A later document of the stream is converted like the first, so that a
-	// document this converter cannot read returns an error. emit hands none of
-	// it over. The budget caps each document on its own, so count restarts at 0
-	// for a later one.
+	// A later document of the stream is converted like the first, so that its errors are returned.
+	// emit yields none of its tokens.
+	// The budget caps each document on its own, so count restarts at 0.
 	doc := at.Document()
 	if doc != t.doc {
 		t.doc, t.count = doc, 0
 		if t.meter != nil {
-			// The parse hands the nodes of the last document out again.
+			// The parse reuses the nodes of the last document.
 			t.meter.Reset()
 		}
 	}
@@ -418,13 +424,13 @@ func (t *jsonTokener) Enter(node ast.Node, at parser.Cursor) error {
 	}
 
 	if key, isKey := node.(ast.MapKeyNode); isKey && t.standsForAKey(at) && key.IsMergeKey() {
-		// "<<" names no key of its own. closeMapping hands over the merged
-		// entries at the end of the mapping, once the mapping's own keys are known.
+		// "<<" names no entry.
+		// closeMapping emits the merged entries at the end of the mapping, once the mapping's own keys are known.
 		//
-		// Asked of a key alone, as in valueBuilder.Enter: a "!!merge" TagNode
-		// standing as a value is no "<<", and "a: !!merge" came out as {"a":}.
+		// Only a key can be a "<<", as in valueBuilder.Enter.
+		// A "!!merge" TagNode written as a value is none: without this check, "a: !!merge" gives {"a":}.
 		//
-		// An anchor written as the key, "&a <<: *b", is entered before the "<<" under it and left after it.
+		// The walk enters an anchor written on the key, "&a <<: *b", before the "<<" under it, and leaves it after.
 		// Setting merge on its mark stops closeKey from naming an entry when the anchor closes.
 		if n := len(t.keys); n > 0 && t.keys[n-1].depth == at.Depth()-1 {
 			t.keys[n-1].merge = true
@@ -433,8 +439,8 @@ func (t *jsonTokener) Enter(node ast.Node, at parser.Cursor) error {
 			frame.mergeValue = true
 			frame.mergeSeq = -1
 			frame.entries++
-			// The parse also records a "<<" written twice as a repeat. Setting
-			// dups here counts it, so the next entry does not take it for its own.
+			// The parse also records a "<<" written twice as a repeat.
+			// Count that repeat here, so that the next entry does not take it for its own.
 			if frame.node != nil {
 				frame.dups = len(frame.node.Duplicates)
 			}
@@ -460,8 +466,8 @@ func (t *jsonTokener) Enter(node ast.Node, at parser.Cursor) error {
 	case *ast.SequenceNode:
 		t.open(JSONArrayStart, astutils.NodeAt(n))
 	case *ast.AnchorNode:
-		// An anchor wraps the node it names, and the walk hands that node over
-		// on its own. Nothing is recorded: an alias reads ast.AliasNode.Target.
+		// The walk passes the node under an anchor on its own.
+		// An alias reads ast.AliasNode.Target, so nothing is recorded here.
 	case *ast.AliasNode:
 		t.emitAlias(n, at)
 
@@ -475,18 +481,19 @@ func (t *jsonTokener) Enter(node ast.Node, at parser.Cursor) error {
 	return t.halted()
 }
 
-// tokenMapFrame records the state of one mapping being handed over.
+// tokenMapFrame holds the state of one open mapping.
 type tokenMapFrame struct {
-	// brought holds the names that earlier "<<" runs put into this mapping. closeMapping checks a later run
-	// against them. The mapping's own keys are not here: the parse recorded them for its duplicate check, and
-	// parser.Closing.HoldsKey reads them. A mapping with no "<<" records nothing at all.
+	// brought holds the names that earlier "<<" runs put into this mapping,
+	// and closeMapping checks a later run against them.
+	// It leaves out the mapping's own keys:
+	// the parse recorded them for its duplicate check, and parser.Closing.HoldsKey reads them.
+	// It stays empty for a mapping with no "<<".
 	brought []string
 	// sources holds the tokens of each source named by a "<<" of this mapping, in document order.
 	sources []mergeRun
 	// keyBase indexes the first record of this frame in jsonTokener.written.
 	keyBase int
-	// mergeValue marks the next node handed over as the value of a "<<".
-	// collectMerge collects it instead of handing it on.
+	// mergeValue records that the next node is the value of a "<<", which collectMerge collects.
 	// mergeSeq holds the depth of a sequence of merge sources, and is -1 when there is none.
 	mergeValue bool
 	mergeSeq   int
@@ -497,8 +504,9 @@ type tokenMapFrame struct {
 	// dups counts the Duplicates entries this frame has seen.
 	node *ast.MappingNode
 	dups int
-	// pending holds the key of the entry being read until its value begins. A key under an anchor, a tag or a
-	// "?" is complete before the parse has recorded whether it repeats, and a token cannot be taken back.
+	// pending holds the key of the entry being read until its value begins.
+	// A key under an anchor, a tag or a "?" is complete before the parse records whether it repeats,
+	// and a token already yielded cannot be taken back.
 	pending    JSONToken
 	hasPending bool
 }
@@ -509,7 +517,7 @@ func (t *jsonTokener) Leave(node ast.Node, at parser.Closing) error {
 	}
 
 	if t.keptMerge && at.Depth() == t.keptMergeDepth {
-		// The walk passes nothing inside a kept node, so this Leave closes the "<<" value collectMerge kept.
+		// The walk passes nothing inside a kept node, so this Leave closes the "<<" value that collectMerge kept.
 		t.keptMerge = false
 		frame := t.frame()
 		inSeq := frame.mergeSeq >= 0
@@ -549,40 +557,45 @@ func (t *jsonTokener) Leave(node ast.Node, at parser.Closing) error {
 	return t.halted()
 }
 
-// tokenKeyMark records one open mapping key: the wrapper node handed over by the walk, and its depth.
+// tokenKeyMark records the wrapper node of an open mapping key, and its depth.
 //
-// ⛔ closeKey matches the depth, not the pointer. The parse reuses its node cells behind the descent, so a node
-// built inside this key may have the same pointer, and matching on the pointer would close the key early. A
-// wrapper's Leave has the same depth as its Enter, and key wrappers nest strictly, so the depth names exactly one
-// of them.
+// closeKey must match the depth and not the pointer.
+// The parse reuses its node cells, so a node built inside this key may have the same pointer,
+// and matching on the pointer would close the key early.
+// A wrapper's Leave has the same depth as its Enter,
+// and key wrappers nest strictly, so the depth identifies exactly one of them.
 type tokenKeyMark struct {
 	node  ast.Node
 	depth int
-	// merge marks a wrapper on a "<<", which names no entry: "&a <<: *b".
+	// merge marks a wrapper around a "<<", such as "&a <<: *b", which names no entry.
 	merge bool
 }
 
-// tokenTagMark records one open tag. at counts the tokens handed over when the tag opened.
+// tokenTagMark records one open tag.
+// at holds the value of jsonTokener.count when the tag opened.
 type tokenTagMark struct {
 	at int
-	// key marks a tag that stands as a mapping key. Its resolved value names the entry instead of filling it.
+	// key marks a tag written on a mapping key.
+	// Its resolved value names the entry.
 	key bool
 	// suppressed records that openTag held back the node under the tag.
 	suppressed bool
-	// peeking marks a tag that names a kind, not a scalar type. The node under it is held back only until its
-	// first token shows which it is. A collection writes itself and the hold is dropped. A scalar token is kept
-	// in held, and closeTag replaces it where the tag resolves.
+	// peeking marks a tag that names a kind and not a scalar type.
+	// The node under it is held back until its first token.
+	// A collection token ends the hold, and the collection writes itself.
+	// A scalar token is kept in held, and closeTag replaces it when the tag resolves to a value.
 	peeking bool
 	held    JSONToken
 	heldSet bool
 }
 
-// nodeAt returns the position of a node the walk hands over.
+// nodeAt returns the source position of a node passed by the walk.
 //
-// An implicit null, as in "a:" or "- ", has no text. The parser gives its token the offset of the indicator that
-// implies it, the ":" or the "-", and a column one or two past that indicator. The column then disagrees with the
-// offset, and the closer after the null came out at a lower column than the null: "c:" gave null at 1:4 and "}" at
-// 1:2. nodeAt recounts the column from the offset, so the null points at its indicator.
+// An implicit null, as in "a:" or "- ", has no text.
+// The parser gives its token the offset of the ":" or the "-" that implies it,
+// and a column one or two past that indicator.
+// nodeAt recounts the column from the offset, so the null points at its indicator.
+// Without this, "c:" gives null at 1:4 and its closer "}" at 1:2.
 func (t *jsonTokener) nodeAt(node ast.Node) token.Position {
 	at := astutils.NodeAt(node)
 	tk := node.GetToken()
@@ -606,18 +619,18 @@ func (t *jsonTokener) nodeAt(node ast.Node) token.Position {
 	return token.At(int(at.Line), column, offset, at.IndentNum())
 }
 
-// reachNode records how far node reaches into the source. The walk does not enter the token under an alias or a
-// block scalar, so reachNode reaches it here.
+// reachNode records how far node extends into the source.
+// The walk does not enter the token under an alias or a block scalar, so reachNode calls reach for it.
 func (t *jsonTokener) reachNode(node ast.Node) {
 	t.reach(node.GetToken())
 	switch n := node.(type) {
 	case *ast.AliasNode:
-		// The alias's own token is the "*", and the name is the token under it.
+		// The alias's own token is the "*", and its name is a token under it.
 		if n.Value != nil {
 			t.reach(n.Value.GetToken())
 		}
 	case *ast.LiteralNode:
-		// A "|" or ">" scalar's own token is its header, and the text is the token under it.
+		// The own token of a "|" or ">" scalar is its header, and its text is a token under it.
 		if n.Value != nil {
 			t.reach(n.Value.GetToken())
 		}
@@ -625,11 +638,11 @@ func (t *jsonTokener) reachNode(node ast.Node) {
 	}
 }
 
-// pushMap opens the frame of a mapping being handed over. It reuses the brought slice grown by the last frame at
-// that depth.
+// pushMap opens the frame of a mapping.
+// It reuses the brought slice of the last frame at that depth.
 //
-// A popped frame is not read again: closeMapping copies it before popping it,
-// and nothing it calls opens another mapping.
+// Nothing reads a popped frame again:
+// closeMapping copies it before popping it, and nothing closeMapping calls opens another mapping.
 func (t *jsonTokener) pushMap(n *ast.MappingNode) {
 	if len(t.maps) < cap(t.maps) {
 		t.maps = t.maps[:len(t.maps)+1]
@@ -641,13 +654,11 @@ func (t *jsonTokener) pushMap(n *ast.MappingNode) {
 	t.maps = append(t.maps, tokenMapFrame{mergeSeq: -1, node: n, keyBase: len(t.written)})
 }
 
-// settleEntry decides, when an entry's value begins, whether the entry is handed
-// over, and reports whether it is dropped.
+// settleEntry emits the pending key when its value begins, or drops the entry and returns true.
 //
-// settleEntry drops an entry whose key is a repeat allowed by the parse. JSON
-// names a member once, and the first entry with that name is kept, as the
-// encoder writes a map under SkipDuplicateMapKey. The held key is discarded and
-// the walk skips the value.
+// It drops an entry whose key is a repeat the parse allowed, and the walk skips the value.
+// JSON names a member once, and the first entry with that name is kept,
+// as the encoder keeps it under SkipDuplicateMapKey.
 func (t *jsonTokener) settleEntry(frame *tokenMapFrame) bool {
 	repeat := astutils.NewAllowedRepeat(frame.node, &frame.dups)
 	if !frame.hasPending {
@@ -663,7 +674,7 @@ func (t *jsonTokener) settleEntry(frame *tokenMapFrame) bool {
 	return false
 }
 
-// frame returns the frame of the innermost mapping being handed over, or nil outside one.
+// frame returns the frame of the innermost open mapping, or nil outside a mapping.
 func (t *jsonTokener) frame() *tokenMapFrame {
 	if len(t.maps) == 0 {
 		return nil
@@ -672,15 +683,16 @@ func (t *jsonTokener) frame() *tokenMapFrame {
 	return &t.maps[len(t.maps)-1]
 }
 
-// emit hands one token over, and moves the conversion's path and depth onto it.
+// emit moves the conversion's path and depth to tok, and yields it.
+// It drops or holds tok instead under a tag or a key, for a later document, and while a merge source is collected.
 func (t *jsonTokener) emit(tok JSONToken) {
 	if t.stopped {
 		return
 	}
 	if t.extraRoot != nil {
-		// A JSON document holds one value. "&!" is an anchor named "!" on no
-		// node: the walk hands over its null and then a null of its own, and
-		// writing both gives "nullnull".
+		// A JSON document holds one value.
+		// "&!" is an anchor named "!" on no node: the walk passes its null, then a second null.
+		// Writing both gives "nullnull".
 		t.fail(yamlerrors.NewNotJSON(
 			"a document with two root values has no single JSON root", t.extraRoot.GetToken()))
 
@@ -693,9 +705,8 @@ func (t *jsonTokener) emit(tok JSONToken) {
 	if t.peek >= 0 {
 		switch tok.Kind {
 		case JSONObjectStart, JSONArrayStart:
-			// The tags naming a kind wrap a collection, which writes itself.
-			// Nothing is held back from here on. A chain of them, such as
-			// "! !set" over a mapping, wraps the same collection.
+			// The open tags that name a kind wrap a collection, which writes itself, so stop holding tokens back.
+			// A chain of them, such as "! !set" over a mapping, wraps the same collection.
 			t.releasePeeked()
 		default:
 			if !t.tags[t.peek].heldSet {
@@ -727,8 +738,8 @@ func (t *jsonTokener) emit(tok JSONToken) {
 	}
 
 	if t.ended {
-		// A later document is converted only to return its errors. None of it
-		// is handed over.
+		// A later document is converted only for its errors.
+		// None of its tokens is yielded.
 		return
 	}
 
@@ -747,7 +758,8 @@ func (t *jsonTokener) emit(tok JSONToken) {
 	}
 }
 
-// countBuilt counts the value opened or held by tok, written for an alias, and reports whether the conversion goes on.
+// countBuilt counts the value that tok opens or holds, when it is written for an alias.
+// It reports whether the conversion goes on.
 func (t *jsonTokener) countBuilt(tok JSONToken) bool {
 	if !t.countText(len(tok.Value), t.outermost) {
 		return false
@@ -784,8 +796,9 @@ func (t *jsonTokener) countText(n int, tk *token.Token) bool {
 	return true
 }
 
-// countMerges counts the entries read by the "<<" keys under node, and by the "<<" naming node where merged is set,
-// through the aliases. It reports whether the conversion goes on.
+// countMerges counts the entries read by the "<<" keys under node, through its aliases.
+// With merged, it also counts the entries read by the "<<" that names node.
+// It reports whether the conversion goes on.
 func (t *jsonTokener) countMerges(node ast.Node, merged bool) bool {
 	cost := t.aliasMeter().MergeCost(node)
 	read := cost.Held
@@ -816,18 +829,19 @@ func (t *jsonTokener) countMerged(read int) bool {
 	return true
 }
 
-// omapMark records one "!!omap" being handed over, and where its tokens stand in the shape the tag names.
+// omapMark tracks the tokens of one open "!!omap", to check that they form a sequence of one-entry mappings.
 //
-// JSON has no ordered map, so an "!!omap" goes over as the sequence of one-entry mappings it is written as. This
-// follows yaml.org/type/omap.html, which loads an "!!omap" into an array of one-key hash tables where no ordered map
-// type is available. A JSON object would give its members no order.
+// JSON has no ordered map, and a JSON object gives its members no order.
+// An "!!omap" is therefore emitted as it is written, a sequence of one-entry mappings.
+// This follows yaml.org/type/omap.html,
+// which loads an "!!omap" into an array of one-key hash tables where no ordered map type is available.
 type omapMark struct {
 	// node holds the tag, so closeTag can tell its own mark from an inner one.
 	node ast.Node
 	// depth counts the collections open inside the tagged node: 1 inside the sequence, 2 inside one of its
 	// mappings. keys counts the members of the mapping being read at depth 2.
 	depth, keys int
-	// started records that the tagged node handed its "[" over.
+	// started records that the tagged node emitted its "[".
 	started bool
 }
 
@@ -848,7 +862,7 @@ func (t *jsonTokener) checkOrderedMaps(tok JSONToken) bool {
 
 // accepts moves the mark past tok, and reports whether tok fits a sequence of one-entry mappings.
 //
-// A "<<" in an entry is read before the entry closes, so its members count, as Decoder.orderedMapOf counts them:
+// closeMapping emits the members of a "<<" before the entry closes, so they count, as Decoder.orderedMapOf counts them:
 // "{<<: *b}" is one entry when b holds one key.
 func (m *omapMark) accepts(tok JSONToken) bool {
 	opens := tok.Kind == JSONObjectStart || tok.Kind == JSONArrayStart
@@ -893,8 +907,8 @@ func (m *omapMark) accepts(tok JSONToken) bool {
 	return true
 }
 
-// releasePeeked stops the tags naming a kind from holding back the node under
-// them, innermost first, once a collection token shows that node is a collection.
+// releasePeeked stops the innermost tags that name a kind from holding back the node under them,
+// once a collection token shows that the node is a collection.
 func (t *jsonTokener) releasePeeked() {
 	for i := len(t.tags) - 1; i >= 0; i-- {
 		if !t.tags[i].peeking || !t.tags[i].suppressed {
@@ -906,10 +920,10 @@ func (t *jsonTokener) releasePeeked() {
 	t.peek = -1
 }
 
-// step moves the path and the depth onto the token about to be handed over.
+// step moves the path and the depth to tok, just before emit yields it.
 //
-// A closing token gets the depth it returns to, as in a JSON lexer: step pops
-// the collection before the closer is handed over.
+// A closing token gets the depth it returns to, as in a JSON lexer:
+// step pops the collection before emit yields the closer.
 func (t *jsonTokener) step(tok JSONToken) {
 	s := t.state
 
@@ -932,10 +946,9 @@ func (t *jsonTokener) step(tok JSONToken) {
 		// nothing to do
 	}
 
-	// Every other token fills a slot of the collection around it, whether it is
-	// a scalar or a nested collection. A collection fills its slot as it opens,
-	// so its content already reads at the right index. An object's new frame
-	// then expects a key of its own.
+	// Every other token, a scalar or a nested collection, fills a slot of the collection around it.
+	// A collection fills its slot as it opens, so its content already has the right index.
+	// An object's new frame then expects a key of its own.
 	t.fillSlot()
 
 	if tok.Kind == JSONObjectStart || tok.Kind == JSONArrayStart {
@@ -966,11 +979,9 @@ func (t *jsonTokener) fillSlot() {
 
 // wellFormed reports whether tok may come next in the conversion.
 //
-// A mapping alternates key and value. The parse hands over two values for one
-// entry when it reads a construct as two nodes. ":  &!" is one entry whose value
-// is an anchor named "!" on no node: the walk hands over the anchor's null and
-// then a null of its own. Writing both gives {"null":null null}, which is not a
-// document.
+// A mapping alternates key and value, but the parse can read one value as two nodes.
+// In ":  &!", the value is an anchor named "!" on no node: the walk passes the anchor's null, then a second null.
+// Writing both gives {"null":null null}, which is not valid JSON.
 func (t *jsonTokener) wellFormed(tok JSONToken) bool {
 	n := len(t.state.frames)
 	if n == 0 || t.state.frames[n-1].array {
@@ -983,29 +994,28 @@ func (t *jsonTokener) wellFormed(tok JSONToken) bool {
 	return t.state.frames[n-1].wantsKey == (tok.Kind == JSONKey)
 }
 
-// open hands a collection's opening token over.
+// open emits the opening token of a collection.
 func (t *jsonTokener) open(kind JSONTokenKind, at token.Position) {
 	t.emit(JSONToken{Kind: kind, At: at})
 }
 
-// close hands a collection's closing token over.
+// close emits the closing token of a collection.
 func (t *jsonTokener) close(kind JSONTokenKind, at token.Position) {
 	t.emit(JSONToken{Kind: kind, At: at})
 }
 
 // closeAt returns the position of a collection's closing token.
 //
-// A flow collection wrote a "}" or a "]", and the closer takes its position. A
-// block collection wrote neither, so the closer takes the position just past
-// the last byte it encloses: "}" closes "name: api" at 1:10. This keeps a
-// document's tokens in non-decreasing order, and the closer stands at a
-// position of its own. The node's own position would put the closer back at
-// the collection's first token, before everything it closes.
+// The closer of a flow collection takes the position of the "}" or the "]" in the source.
+// A block collection has neither, so its closer takes the position just past the last byte it encloses:
+// "}" closes "name: api" at 1:10.
+// The tokens of a document then stay in non-decreasing order,
+// which the node's own position, at the collection's first token, would break.
 //
-// A block closer never goes before the last token handed over. reach skips a
-// token with no text, so in "- :" the last byte recorded is the "-", while the
-// implicit key and null stand on the ":". The closer then takes the null's
-// position.
+// A block closer never goes before the last token yielded.
+// reach skips a token with no text.
+// In "- :", the last byte it records is the "-",
+// while the implicit key and the null are at the ":", so the closer takes the null's position.
 func (t *jsonTokener) closeAt(end *token.Token) token.Position {
 	if end != nil {
 		t.reach(end)
@@ -1019,12 +1029,11 @@ func (t *jsonTokener) closeAt(end *token.Token) token.Position {
 	return t.lastAt
 }
 
-// reach records tk as the token reaching furthest into the source, when tk was cut from the source and ends
-// beyond the token recorded so far. It runs on every node, so it records offsets only, and endPosition counts.
+// reach records tk when it was cut from the source and its text ends past that of the token recorded so far.
+// It runs on every node, so it records offsets only, and endPosition computes the line and the column.
 //
-// A token's extent runs on over the blanks and line breaks after its text, so the extents of a document's tokens
-// leave no gap between them. reach drops those, so a block closer stands just past "1" in "a:\n  b: 1\nc: 2\n",
-// and not on the line below.
+// A token's extent includes the blanks and the line breaks after its text.
+// reach leaves those out, so in "a:\n  b: 1\nc: 2\n" a block closer goes just past the "1", and not on the line below.
 func (t *jsonTokener) reach(tk *token.Token) {
 	if tk == nil || !tk.FromSource() {
 		return
@@ -1080,9 +1089,9 @@ func (t *jsonTokener) fail(err error) {
 	t.stopped = true
 }
 
-// halted returns the error for the walk once this converter has stopped. It returns the conversion's error when
-// the conversion failed, and parser.ErrStopWalk when the range body broke out of the loop. It returns nil while the
-// conversion runs.
+// halted returns the error to give the walk.
+// It returns the conversion's error when the conversion failed, parser.ErrStopWalk
+// when the range body broke out of the loop, and nil while the conversion runs.
 func (t *jsonTokener) halted() error {
 	if t.state.err != nil {
 		return t.state.err
@@ -1094,8 +1103,8 @@ func (t *jsonTokener) halted() error {
 	return nil
 }
 
-// skipped returns parser.ErrSkipNode, so the walk skips the node's content. It returns the halted error instead when
-// this converter has stopped.
+// skipped returns parser.ErrSkipNode, so that the walk skips the node's content.
+// It returns the error of halted when the conversion has stopped.
 func (t *jsonTokener) skipped() error {
 	if err := t.halted(); err != nil {
 		return err
@@ -1104,22 +1113,21 @@ func (t *jsonTokener) skipped() error {
 	return parser.ErrSkipNode
 }
 
-// emitKey hands a mapping key over as the string that names a JSON member.
+// emitKey emits a mapping key as the string that names a JSON member.
 //
-// emitKey reads the key from the node the document wrote, not from its resolved
-// value, so 4.0 and 4 name two members. "? [a, b]" names none: under
-// WithJSONCompatible the parse rejects a collection key before emitKey sees it.
+// emitKey reads the key from the node the document wrote, not from its resolved value, so 4.0 and 4 name two members.
+// A collection key, as in "? [a, b]", names none:
+// under WithJSONCompatible, the parse rejects it before emitKey runs.
 func (t *jsonTokener) emitKey(node ast.Node, at token.Position) {
 	name, kind := t.keyName(node)
 	t.emitKeyNamed(name, kind, at)
 }
 
-// emitKeyNamed hands over a mapping key named name.
+// emitKeyNamed emits a mapping key under the given name.
 //
-// For a mapping handed over by the walk, emitKeyNamed holds the key in the
-// mapping's frame until the entry's value begins. settleEntry then hands the key
-// over or drops the entry.
-// kind is the key's kind, which mergeClash compares with a merged key of the same name.
+// For a mapping read from the walk, it holds the key in the mapping's frame until the entry's value begins.
+// settleEntry then emits the key or drops the entry.
+// mergeClash compares kind, the kind of the key, with that of a merged key of the same name.
 func (t *jsonTokener) emitKeyNamed(name string, kind token.KeyKind, at token.Position) {
 	tok := JSONToken{Kind: JSONKey, Value: name, At: at}
 	frame := t.frame()
@@ -1135,13 +1143,11 @@ func (t *jsonTokener) emitKeyNamed(name string, kind token.KeyKind, at token.Pos
 	t.emit(tok)
 }
 
-// keyName returns the string that a mapping key names its entry by.
+// keyName returns the JSON member name of a mapping key, and its kind.
 //
-// astutils.KeyText reads the node through [ast.KeyName], which walks a "?", an
-// anchor and a tag down to the scalar underneath. A wrapper on no node has no
-// scalar under it, and reading through it would dereference a nil. keyName
-// names the entry of an empty key "null", the word JSON writes for it. The value
-// converter holds the entry under the same name.
+// It reads the name with [ast.KeyName], which goes through a "?", an anchor and a tag to the scalar under them.
+// A wrapper on no node has no such scalar, and reading through it would dereference a nil pointer.
+// keyName names an empty key "null", as JSON writes it, and the value converter uses the same name.
 func (t *jsonTokener) keyName(node ast.Node) (string, token.KeyKind) {
 	named := t.throughAlias(node)
 	if named == nil {
@@ -1149,14 +1155,15 @@ func (t *jsonTokener) keyName(node ast.Node) (string, token.KeyKind) {
 	}
 	name, kind := keyText(named)
 	if len(t.expanding) == 0 {
-		// The key counts as it is handed over where an alias around it is being written out.
+		// Inside an alias being written out, emit counts the key.
 		t.countText(len(name), keyAlias(node).GetToken())
 	}
 
 	return name, kind
 }
 
-// keyAlias returns the alias standing as the key node, under any "?" and anchor, or node itself.
+// keyAlias returns the node under any "?" and anchor of a key.
+// For a key written as an alias, that is the alias.
 func keyAlias(node ast.Node) ast.Node {
 	for {
 		switch n := node.(type) {
@@ -1182,15 +1189,14 @@ func keyText(node ast.Node) (string, token.KeyKind) {
 	return astutils.KeyText(node), token.KeyOther
 }
 
-// throughAlias returns the node named by an alias that stands as a key, looking
-// through any "?" and anchor the key opens with. It returns nil when the key is
-// not an alias.
+// throughAlias returns the node an alias key refers to, going through any "?" and anchor on the key.
+// It returns nil when the key is not an alias.
 //
-// [ast.KeyName] also names an alias through [ast.AliasNode.Target], but it
-// returns no name for a missing target, and never returns the node. keyName
-// needs the node. It rejects a missing or cyclic target through aliasTarget,
-// writes "null" for a target on no node, and passes the target to
-// astutils.JSONScalarOf when KeyName gives no name.
+// [ast.KeyName] also resolves an alias with [ast.AliasNode.Target],
+// but it returns no name for a missing target, and never returns the node.
+// keyName needs the node.
+// It rejects a missing or cyclic target with aliasTarget, writes "null" for a target with no node,
+// and passes the target to astutils.JSONScalarOf when KeyName gives no name.
 func (t *jsonTokener) throughAlias(node ast.Node) ast.Node {
 	switch n := node.(type) {
 	case *ast.AliasNode:
@@ -1214,24 +1220,21 @@ func (t *jsonTokener) throughAlias(node ast.Node) ast.Node {
 	}
 }
 
-// emitScalarNode hands a scalar over as one token.
+// emitScalarNode emits a scalar as one token.
 //
-// scalarToken reads the scalar's JSON value and appendJSONToken writes it. An
-// earlier version wrote the JSON text here and read it back to set the token's
-// kind. The converter then parsed text it had just written: a string went
-// through json.Marshal to be quoted and json.Unmarshal to be unquoted again.
+// scalarToken reads the scalar's JSON value, and appendJSONToken writes it.
+// Do not build the JSON text here to read the token's kind back from it:
+// a string would go through json.Marshal to be quoted, then through json.Unmarshal to be unquoted.
 func (t *jsonTokener) emitScalarNode(node ast.Node, at token.Position) {
 	tok := scalarToken(node)
 	tok.At = at
 	t.emit(tok)
 }
 
-// closeTag hands over the value set by a tag for its node.
+// closeTag emits the value a tag gives its node.
 //
-// When the tag names a kind, the node under it has been handed over already, and
-// closeTag has nothing left to do. When it names a scalar type, openTag held the
-// node back, and closeTag hands over the value read from the tag instead of the
-// node.
+// A tag on a collection has nothing left to emit: the collection wrote itself.
+// For a tag naming a scalar type, openTag held the node back, and closeTag emits the value read from the tag.
 func (t *jsonTokener) closeTag(n *ast.TagNode, at parser.Cursor) {
 	_ = at
 	mark := t.tags[len(t.tags)-1]
@@ -1245,9 +1248,8 @@ func (t *jsonTokener) closeTag(n *ast.TagNode, at parser.Cursor) {
 
 	resolved, ok := t.taggedValue(n, mark.key)
 	if t.stopped {
-		// taggedValue reads the tag's verdict as tagReader does. It returns an
-		// error for a tag naming a kind its node is not, and the held tokens
-		// are dropped.
+		// taggedValue returns an error for a tag naming a kind its node is not.
+		// The held tokens are dropped.
 		if len(t.omaps) > 0 && t.omaps[len(t.omaps)-1].node == n {
 			t.omaps = t.omaps[:len(t.omaps)-1]
 		}
@@ -1262,8 +1264,9 @@ func (t *jsonTokener) closeTag(n *ast.TagNode, at parser.Cursor) {
 	}
 
 	if mark.key {
-		// keyName reads ast.TaggedKeyName, which names the key for the parser's duplicate check too: "!!float -0.0"
-		// is "0.0", as "-0.0" is. The value read from the tag names only a key that function leaves unnamed.
+		// keyName reads ast.TaggedKeyName, as the parser's duplicate check does:
+		// "!!float -0.0" is named "0.0", as "-0.0" is.
+		// Use the value read from the tag only for a key that function does not name.
 		name, kind := t.keyName(n)
 		if _, _, named := ast.TaggedKeyName(n); !named && ok {
 			name = resolved.name()
@@ -1275,12 +1278,11 @@ func (t *jsonTokener) closeTag(n *ast.TagNode, at parser.Cursor) {
 
 	switch {
 	case ok:
-		// The tag sets the value whatever its node wrote, so the held token is
-		// dropped.
+		// The tag sets the value, so the held token is dropped.
 		resolved.At = astutils.NodeAt(n)
 		t.emit(resolved)
 	case mark.heldSet:
-		// The tag names a kind and its node is a scalar, handed over as written.
+		// The tag names a kind and its node is a scalar: emit the scalar as written.
 		t.emit(mark.held)
 	case mark.suppressed && t.count == mark.at:
 		// The tag wraps a scalar the walk did not reach.
@@ -1290,9 +1292,8 @@ func (t *jsonTokener) closeTag(n *ast.TagNode, at parser.Cursor) {
 	}
 }
 
-// taggedValue returns the JSON token for a tagged scalar, and reports whether the
-// tag names a scalar type at all. It calls [tagReader.taggedValue] and records
-// its error in this converter's error state.
+// taggedValue returns the JSON token of a tagged scalar, and reports whether the tag names a scalar type.
+// It calls [tagReader.taggedValue], and stops the conversion on its error.
 func (t *jsonTokener) taggedValue(n *ast.TagNode, key bool) (JSONToken, bool) {
 	w := tagReader{}
 	tok, ok := w.taggedValue(n, key)
@@ -1303,13 +1304,13 @@ func (t *jsonTokener) taggedValue(n *ast.TagNode, key bool) (JSONToken, bool) {
 	return tok, ok
 }
 
-// aliasTarget returns the node named by an alias.
+// aliasTarget returns the node an alias refers to.
 //
-// Neither error fires for an alias within the stream. The parse runs under
-// parser.WithJSONCompatible, which sets every Target and rejects a cycle before
-// the alias is handed over. Both checks guard parser.WithAnchors, whose nodes
-// come from another parse. A nil entry leaves Target nil, and a node holding a
-// cycle reaches this alias again while it is being written out.
+// It returns no error for an alias of the stream itself.
+// The parse runs under parser.WithJSONCompatible,
+// which sets every Target and rejects a cycle before the walk passes the alias.
+// Both checks guard against parser.WithAnchors, whose nodes come from another parse:
+// a nil entry leaves Target nil, and a node holding a cycle reaches the same alias again while it is being written out.
 func (t *jsonTokener) aliasTarget(n *ast.AliasNode) (ast.Node, error) {
 	name := astutils.AnchorName(n.Value)
 	if n.Target == nil {
@@ -1322,7 +1323,8 @@ func (t *jsonTokener) aliasTarget(n *ast.AliasNode) (ast.Node, error) {
 	return n.Target, nil
 }
 
-// expand records that the conversion writes out the node n names. The caller drops the last name of expanding after.
+// expand records that the conversion writes out the node n refers to.
+// The caller removes the last name of expanding afterwards.
 func (t *jsonTokener) expand(n *ast.AliasNode) {
 	if len(t.expanding) == 0 {
 		t.outermost = n.GetToken()
@@ -1330,12 +1332,10 @@ func (t *jsonTokener) expand(n *ast.AliasNode) {
 	t.expanding = append(t.expanding, astutils.AnchorName(n.Value))
 }
 
-// emitAlias hands over again everything the alias names.
+// emitAlias emits the tokens of the aliased node again.
 //
-// The node comes from [ast.AliasNode.Target]. The parser fills it as it reads,
-// and the arena keeps it for the whole document. emitAlias therefore reads the
-// anchor table owned by the parser, instead of a record this converter keeps of
-// what it wrote.
+// It reads the node from [ast.AliasNode.Target], which the parser sets and its arena keeps for the whole document.
+// The converter therefore keeps no record of the anchors it wrote.
 func (t *jsonTokener) emitAlias(n *ast.AliasNode, at parser.Cursor) {
 	_ = at
 	target, err := t.aliasTarget(n)
@@ -1353,12 +1353,11 @@ func (t *jsonTokener) emitAlias(n *ast.AliasNode, at parser.Cursor) {
 	t.expanding = t.expanding[:len(t.expanding)-1]
 }
 
-// emitTree hands a node over from the tree instead of the walk. An alias uses it
-// to write out what its anchor names.
+// emitTree emits a node from the tree, where the walk does not pass it, such as the node an alias refers to.
 //
-// at holds the position of the alias, not of the anchor. A reader locating a
-// token in the source needs the place where the document named it. The anchor's
-// own tokens already carry the anchor's position.
+// Every token gets the position at, which is that of the alias and not of the anchor.
+// A reader locating a token in the source needs the place where the document uses it,
+// and the tokens of the anchored node itself already carry the anchor's position.
 func (t *jsonTokener) emitTree(node ast.Node, at token.Position) {
 	if t.stopped || node == nil {
 		return
@@ -1385,11 +1384,8 @@ func (t *jsonTokener) emitTree(node ast.Node, at token.Position) {
 			return
 		}
 		if codecutils.NamesOrderedMap(n.URI) {
-			// The tree path folds an "!!omap" here, and the streaming path folds
-			// the tokens as they arrive. An alias reaches its target through here
-			// and never opens the tag. Without this case, "a: &m !!omap [{x: 1}]"
-			// with "b: *m" handed over the sequence at b and the object at a: two
-			// shapes in one document, while ToJSON wrote the object for both.
+			// The walk checks the shape of an "!!omap" in checkOrderedMaps.
+			// A node emitted from the tree never opens the tag, so emitOrderedMapTree checks the shape here.
 			t.emitOrderedMapTree(n, at)
 
 			return
@@ -1410,8 +1406,8 @@ func (t *jsonTokener) emitTree(node ast.Node, at token.Position) {
 	}
 }
 
-// emitTreeMapping hands a mapping over from the tree: its own entries first, then
-// the entries brought in by its "<<" entries. See treeEntries.
+// emitTreeMapping emits a mapping from the tree: its own entries first, then those its "<<" entries bring in.
+// See treeEntries.
 // It returns the entries it wrote.
 func (t *jsonTokener) emitTreeMapping(n *ast.MappingNode, at token.Position) []treeEntry {
 	entries, ok := t.treeEntries(n)
@@ -1429,12 +1425,12 @@ func (t *jsonTokener) emitTreeMapping(n *ast.MappingNode, at token.Position) []t
 	return entries
 }
 
-// treeEntry describes one member of an object written from the tree. It holds the member's name and the node its
-// value is written from.
+// treeEntry holds one member of an object written from the tree: its name, and the node of its value.
 type treeEntry struct {
 	name  string
 	value ast.Node
-	// kind is the kind of the entry's key, and at its token, for mergeClash.
+	// kind holds the kind of the entry's key, and at its token.
+	// mergeClash reads both.
 	kind token.KeyKind
 	at   *token.Token
 }
@@ -1455,11 +1451,11 @@ type keyRecord struct {
 	at   token.Position
 }
 
-// mergeClash returns an error when a key brought in by a "<<" writes the JSON member of a key the mapping holds
-// already, and the two are different YAML keys: held is a 1 and merged a "1", or the reverse.
+// mergeClash returns an error when a key brought in by a "<<" has the JSON name of a key the mapping already holds,
+// and the two are different YAML keys, such as 1 and "1".
 //
-// The merge leaves the merged key out, as for a key of the same kind. YAML keeps both keys, and the decoders hold
-// both in an any. JSON can name the member once, so the conversion would drop a value no repeat replaced.
+// YAML keeps both keys, and the decoders hold both in an any.
+// JSON can name the member once, so the conversion would drop the merged value without an error.
 // [errors.NewDuplicateKeyOf] rejects the same pair written as two keys of one mapping.
 //
 // Under [parser.WithAllowDuplicateMapKey] the held key stays and the merged key is dropped, with no error.
@@ -1468,7 +1464,7 @@ func (t *jsonTokener) mergeClash(held, merged keyRecord) error {
 		return nil
 	}
 
-	// As for two keys of one mapping, the error goes at the key written later in the source.
+	// The error points at the key written later in the source, as for two keys of one mapping.
 	first, second := held, merged
 	if second.at.Offset() < first.at.Offset() {
 		first, second = second, first
@@ -1480,16 +1476,13 @@ func (t *jsonTokener) mergeClash(held, merged keyRecord) error {
 	)
 }
 
-// treeEntries returns the members written from the tree for a mapping: its own entries first, then the entries
-// brought in by its "<<" entries. It returns false when a "<<" names something that is not a mapping, after
-// recording the error.
+// treeEntries returns the members of a mapping read from the tree:
+// its own entries first, then the entries its "<<" entries bring in.
+// It records an error and returns false when a "<<" names something that is not a mapping.
 //
-// [ast.MergeOf] reads what each entry contributes. The ast package therefore
-// decides, in one place, which spellings of "<<" merge and which mappings a
-// merge names. Precedence belongs to the mapping, not to the entry. An own key
-// takes precedence over a merged one, and an earlier merge over a later one.
-// treeEntries therefore reads the own entries first, and adds a merged key only
-// when no entry holds that name yet.
+// [ast.MergeOf] decides which keys merge, and which mappings a merge names.
+// An own key takes precedence over a merged one, and an earlier merge over a later one.
+// treeEntries therefore reads the own entries first, and adds a merged key only when no entry holds that name yet.
 func (t *jsonTokener) treeEntries(n *ast.MappingNode) ([]treeEntry, bool) {
 	f := treeFold{tokener: t}
 	sources, err := f.read(n, false)
@@ -1519,9 +1512,9 @@ func (f *treeFold) at(name string) int {
 // read adds to f the entries written in n under a name that f does not hold, and returns the sources n merges.
 // merged is false for the mapping being written, and true for a source.
 func (f *treeFold) read(n ast.MapNode, merged bool) ([]ast.MapNode, error) {
-	// A mapping the walk handed over was checked for repeats as it closed. One read whole was not: collectMerge
-	// keeps "<<: &a {x: 1, x: 2}" for its Leave, so the walk never entered the mapping, and ToJSON wrote {"x":1}
-	// where the decoders refuse it. The check is repeated here for every mapping written from the tree.
+	// Leave checks the mappings the walk enters for repeated keys.
+	// The walk never enters a mapping that collectMerge keeps whole, so check every mapping written from the tree here.
+	// Without this, ToJSON writes {"x":1} for "<<: &a {x: 1, x: 2}", which the decoders reject.
 	if node, isNode := n.(ast.Node); isNode {
 		if err := astutils.RefuseDuplicateKeys(node); err != nil {
 			return nil, err
@@ -1532,7 +1525,7 @@ func (f *treeFold) read(n ast.MapNode, merged bool) ([]ast.MapNode, error) {
 	for _, entry := range astutils.EntriesOf(n) {
 		merge := ast.MergeOf(entry)
 		if merge.Verdict != ast.NotAMerge {
-			// As collectMerge does for a "<<" the walk hands over.
+			// Check the tags, as mergeFromTree does for a "<<" read from the walk.
 			if err := mergeTagError(entry.Value, func(a *ast.AliasNode) ast.Node { return a.Target }); err != nil {
 				return nil, err
 			}
@@ -1541,7 +1534,8 @@ func (f *treeFold) read(n ast.MapNode, merged bool) ([]ast.MapNode, error) {
 		case ast.Folds:
 			sources = append(sources, merge.Sources...)
 		case ast.Refused:
-			// The tree names the node under the anchors, tags and aliases: "<<: *a" where a is "1" fails at the 1.
+			// Point at the node under the anchors, tags and aliases, as the tree decoder does:
+			// "<<: *a" where a is "1" fails at the 1.
 			offender := ast.Unwrap(merge.Offender)
 			if offender == nil {
 				offender = merge.Offender
@@ -1558,11 +1552,10 @@ func (f *treeFold) read(n ast.MapNode, merged bool) ([]ast.MapNode, error) {
 				continue
 			}
 			if !merged {
-				// A repeat allowed by the parse: the first entry with a name is
-				// kept. A repeat the parse did not allow returned an error when
-				// the mapping was first walked. The tokens parse under
-				// WithJSONCompatible, which records every pair of keys that
-				// write one member, so the names match the record.
+				// The parse allowed this repeat: keep the first entry with the name.
+				// RefuseDuplicateKeys rejected any other repeat above.
+				// The tokens parse under WithJSONCompatible, which records every pair of keys that write one member,
+				// so the names here match the parse's record.
 				continue
 			}
 			first := keyRecord{name: f.entries[at].name, kind: f.entries[at].kind, at: entryAt(f.entries[at])}
@@ -1575,10 +1568,9 @@ func (f *treeFold) read(n ast.MapNode, merged bool) ([]ast.MapNode, error) {
 	return sources, nil
 }
 
-// standsForAKey reports whether the node at is a mapping key, or a node inside
-// the anchor or "?" written on one: enterKey opened a mark for that wrapper and
-// closeKey has not closed it. The walk marks only the outermost node of a key,
-// and "&a !!merge <<" enters the tag under the anchor with IsKey false.
+// standsForAKey reports whether the node at the cursor is a mapping key, or is inside the anchor or the "?" of one.
+// For the second case, it looks for a wrapper mark that enterKey opened and closeKey has not closed:
+// the walk sets IsKey only on the outermost node of a key, and enters the tag of "&a !!merge <<" with IsKey false.
 func (t *jsonTokener) standsForAKey(at parser.Cursor) bool {
 	if at.IsKey() {
 		return true
@@ -1589,12 +1581,11 @@ func (t *jsonTokener) standsForAKey(at parser.Cursor) bool {
 	return n > 0 && t.keys[n-1].depth < at.Depth()
 }
 
-// enterKey hands a mapping key over, or opens the wrapper around one.
+// enterKey emits a mapping key, or opens the wrapper around one.
 //
-// The walk hands over a "?", an anchor and a tag before it parses the node under
-// them, so enterKey cannot name them. The walk enters them with nothing handed
-// over on its own, and closeKey names the key when the wrapper closes. A key is
-// one token whatever it holds.
+// The walk passes a "?", an anchor and a tag before it parses the node under them, so enterKey cannot name the key yet.
+// It holds back the tokens under the wrapper, and closeKey or closeTag names the key when the wrapper closes.
+// A key is one token whatever it holds.
 func (t *jsonTokener) enterKey(node ast.Node, at parser.Cursor) error {
 	switch n := node.(type) {
 	case *ast.MappingKeyNode, *ast.AnchorNode:
@@ -1609,8 +1600,7 @@ func (t *jsonTokener) enterKey(node ast.Node, at parser.Cursor) error {
 	}
 
 	if _, aliased := node.(*ast.AliasNode); aliased {
-		// An alias names the entry as the node its anchor names would, written
-		// as a bare key.
+		// An alias names the entry as its anchored node would, written as a bare key.
 		name, kind := t.wrappedKeyName(node)
 		if t.countText(len(name), node.GetToken()) {
 			t.emitKeyNamed(name, kind, astutils.NodeAt(node))
@@ -1624,8 +1614,7 @@ func (t *jsonTokener) enterKey(node ast.Node, at parser.Cursor) error {
 	return t.skipped()
 }
 
-// closeKey names the entry whose key is the wrapper node, and reports whether
-// node was such a wrapper.
+// closeKey emits the key whose wrapper is node, and reports whether node was a key's wrapper.
 func (t *jsonTokener) closeKey(node ast.Node, at parser.Cursor) bool {
 	n := len(t.keys)
 	if n == 0 || t.keys[n-1].depth != at.Depth() {
@@ -1640,8 +1629,8 @@ func (t *jsonTokener) closeKey(node ast.Node, at parser.Cursor) bool {
 
 	name, kind := t.keyName(mark.node)
 	if _, anchored := mark.node.(*ast.AnchorNode); anchored {
-		// The node under an anchor is read as a value, and a tag under it
-		// sets the name. See wrappedKeyName.
+		// A tag under the anchor sets the name.
+		// See wrappedKeyName.
 		name, kind = t.wrappedKeyName(mark.node)
 	}
 	t.emitKeyNamed(name, kind, t.keyAt(mark.node, astutils.NodeAt(node)))
@@ -1651,10 +1640,9 @@ func (t *jsonTokener) closeKey(node ast.Node, at parser.Cursor) bool {
 
 // keyAt returns the position of a key written inside a "?" or an anchor.
 //
-// The token carries the name spelled by the scalar underneath, so it points at
-// that scalar, not at the property in front of it: "&a k: v" names the entry "k"
-// and points at the k. keyAt returns the wrapper's own position when the wrapper
-// is on no node.
+// It returns the position of the scalar that names the key, and not of the property in front of it:
+// "&a k: v" names the entry "k", and points at the k.
+// It returns the wrapper's own position when the wrapper has no node.
 func (t *jsonTokener) keyAt(node ast.Node, wrapper token.Position) token.Position {
 	inner := t.throughWrappers(node)
 	if inner == nil {
@@ -1668,11 +1656,10 @@ func (t *jsonTokener) keyAt(node ast.Node, wrapper token.Position) token.Positio
 	return tk.Position
 }
 
-// wrappedKeyName returns the string that names the entry of a key written inside
-// a "?", an anchor or an alias.
+// wrappedKeyName returns the name of a key written inside a "?", an anchor or an alias, and its kind.
 //
-// A property in front of a key does not change the key's name, so the scalar
-// underneath takes the canonical spelling [astutils.KeyText] gives a bare key:
+// A property in front of a key does not change its name,
+// so the scalar under it takes the canonical name [astutils.KeyText] gives a bare key:
 //
 //	1e3: x                  names the entry 1000.0
 //	? 1e3                   names it 1000.0
@@ -1680,26 +1667,24 @@ func (t *jsonTokener) keyAt(node ast.Node, wrapper token.Position) token.Positio
 //	&a 1e3: x               names it 1000.0
 //	a: &a1 1e3 / *a1 : v    names it 1000.0
 //
-// A value keeps the digits the document wrote, and the name was read from the
-// value: the last two rows named the entry 1e3, so one float had two names in
-// one document. Only a float showed the difference, since an integer, a null and
-// a boolean have no path that keeps the source text.
+// Do not read the name from the value, which keeps the digits of the source:
+// the last two rows would name the entry 1e3, and one float would have two names in one document.
+// Only a float shows the difference, because an integer, a null and a boolean never keep the source text.
 // [TestJSONTokensSpellAKeyAsToJSONDoes] pins every row above.
 //
-// A tag under the anchor sets the value, and [jsonTokener.taggedValue] reads it
-// as ToJSON does: "&a !!float 1e3: x" names the entry 1000.0 and
-// "&a !!timestamp 2001-12-14: x" names it 2001-12-14T00:00:00Z. Read through
-// scalarToken instead, the tag was dropped and the keys were named 1000 and
-// 2001-12-14.
+// A tag under the anchor sets the value, and [jsonTokener.taggedValue] reads it:
+// "&a !!float 1e3: x" names the entry 1000.0, and "&a !!timestamp 2001-12-14: x" names it 2001-12-14T00:00:00Z.
+// scalarToken would ignore the tag, and name the keys 1000 and 2001-12-14.
 func (t *jsonTokener) wrappedKeyName(node ast.Node) (string, token.KeyKind) {
 	inner := t.throughWrappers(node)
 	if inner == nil {
 		return "null", token.KeyNull
 	}
 	if tag, isTag := inner.(*ast.TagNode); isTag {
-		// ast.TaggedKeyName names the key for the parser's duplicate check too, so the JSON name and the key's
-		// identity agree: "!!float -0.0" is "0.0", as "-0.0" is. Formatted from the value, it was "-0.0", and
-		// "!!float -0.0" beside "0.0" was refused as a repeat under a name the JSON did not write.
+		// The parser's duplicate check also calls ast.TaggedKeyName, so the JSON name and the key's identity agree:
+		// "!!float -0.0" is "0.0", as "-0.0" is.
+		// Formatting the value gives "-0.0",
+		// and "!!float -0.0" beside "0.0" is then rejected as a repeat under a name the JSON does not hold.
 		if name, kind, named := ast.TaggedKeyName(tag); named {
 			return name, kind
 		}
@@ -1711,7 +1696,7 @@ func (t *jsonTokener) wrappedKeyName(node ast.Node) (string, token.KeyKind) {
 	return keyText(inner)
 }
 
-// throughWrappers returns the node wrapped by a key's "?", anchors and aliases.
+// throughWrappers returns the node under a key's "?", anchors and aliases.
 func (t *jsonTokener) throughWrappers(node ast.Node) ast.Node {
 	switch n := node.(type) {
 	case *ast.MappingKeyNode:
@@ -1732,23 +1717,22 @@ func (t *jsonTokener) throughWrappers(node ast.Node) ast.Node {
 	}
 }
 
-// openTag records a tag being read. When the tag sets the value whatever the node
-// wrote, openTag holds back the node under it.
+// openTag records an open tag, and holds back the node under it when the tag sets the value.
 //
-// A tag naming one of the eight scalar types is read from the text of its scalar,
-// so "!!str 1" gives the string "1" and "!!int \"3\"" the number 3. The node under
-// it hands over nothing of its own. An empty node hands over a null, which the
-// tag then replaces. Every other tag, such as !!seq, !!map, !!set, !!omap, !!merge
-// or one the document defines, leaves its node to hand itself over. Nothing is
-// held back for a tagged collection.
+// A tag naming a scalar type is read from the text of its scalar:
+// "!!str 1" gives the string "1", and "!!int \"3\"" the number 3.
+// The node under it emits no token of its own.
+// Every other tag, such as !!seq, !!map, !!set, !!omap, !!merge or one the document defines,
+// holds its node back only until the first token: see tokenTagMark.peeking.
+// A collection then writes itself.
+// On a mapping key, every tag holds its node back, because closeTag names the key.
 func (t *jsonTokener) openTag(n *ast.TagNode, key bool) {
 	scalarType := codecutils.NamesScalarType(n.URI)
 	mark := tokenTagMark{at: t.count, key: key, suppressed: true, peeking: !key && !scalarType}
 	t.tags = append(t.tags, mark)
 	if codecutils.NamesOrderedMap(n.URI) && !key {
-		// The tokens of the tagged node are held until the tag closes, and
-		// rewritten there as the object the tag names. See
-		// jsonTokener.releaseOrderedMap.
+		// checkOrderedMaps checks the tokens of the tagged node as they are emitted,
+		// and closeOrderedMap ends the check.
 		t.omaps = append(t.omaps, omapMark{node: n})
 	}
 	t.suppress++
@@ -1757,8 +1741,8 @@ func (t *jsonTokener) openTag(n *ast.TagNode, key bool) {
 	}
 }
 
-// isEmptyNode reports whether n, under its anchors and tags, is the empty node: a null with no text of its own, as
-// "a: !!omap" leaves it, or nothing at all.
+// isEmptyNode reports whether n, under its anchors and tags,
+// is nil or a null with no text of its own, such as the value of "a: !!omap".
 func isEmptyNode(n ast.Node) bool {
 	switch nn := ast.Unwrap(n).(type) {
 	case nil:
@@ -1770,16 +1754,17 @@ func isEmptyNode(n ast.Node) bool {
 	}
 }
 
-// closeOrderedMap ends an "!!omap" whose sequence went over as written. It writes the null of a tag on the
-// empty node, and returns an error for a node that never opened a sequence or that repeats a key.
+// closeOrderedMap ends an "!!omap", whose sequence has been emitted as written.
+// It writes a null for a tag on the empty node,
+// and records an error for a node that is not a sequence or that repeats a key.
 func (t *jsonTokener) closeOrderedMap(n *ast.TagNode) {
 	mark := t.omaps[len(t.omaps)-1]
 	t.omaps = t.omaps[:len(t.omaps)-1]
 
 	if !mark.started {
 		if isEmptyNode(n.Value) {
-			// "a: !!omap" tags the empty node, which every decoder reads as null, as it reads "a: !!seq" and
-			// "a: !!map". The walk handed nothing over under the tag, so the null is written here.
+			// "a: !!omap" tags the empty node, which every decoder reads as null, like "a: !!seq" and "a: !!map".
+			// The walk passed nothing under the tag, so write the null here.
 			t.emit(JSONToken{Kind: JSONNull, At: n.GetToken().Position})
 
 			return
@@ -1799,15 +1784,15 @@ func (t *jsonTokener) closeOrderedMap(n *ast.TagNode) {
 	}
 }
 
-// emitOrderedMapTree hands an "!!omap" over from the tree, for an alias that reaches one: the sequence of
-// one-entry mappings it is written as. See omapMark.
+// emitOrderedMapTree emits an "!!omap" from the tree, as the sequence of one-entry mappings it is written as.
+// See omapMark.
 //
-// It checks the nodes against the shape that omapMark checks on the streaming path. An alias target is a retained
-// node, so its children can be read, which a walked node's children cannot. A repeated key is read from the record
-// kept by the parser on the sequence, as on the streaming path.
+// It checks the nodes for the shape omapMark checks in the tokens.
+// The nodes of the tree are retained, so it can read their children, unlike those of a walked node.
+// It finds a repeated key in the parser's record on the sequence, as closeOrderedMap does.
 func (t *jsonTokener) emitOrderedMapTree(n *ast.TagNode, at token.Position) {
 	if isEmptyNode(t.throughWrappers(n.Value)) {
-		// As closeOrderedMap reads it: the empty node under "!!omap" is null.
+		// The empty node under "!!omap" is null, as in closeOrderedMap.
 		t.emit(JSONToken{Kind: JSONNull, At: at})
 
 		return
@@ -1818,8 +1803,8 @@ func (t *jsonTokener) emitOrderedMapTree(n *ast.TagNode, at token.Position) {
 
 		return
 	}
-	// Each element holds one member once its "<<" is read, as Decoder.orderedMapOf counts it: "{<<: *b}" is one
-	// entry when b holds one key.
+	// Each element must hold one member, counting those its "<<" brings in, as in Decoder.orderedMapOf:
+	// "{<<: *b}" is one entry when b holds one key.
 	for _, entry := range seq.Values {
 		one, isOne := t.throughWrappers(entry).(*ast.MappingNode)
 		if !isOne {
@@ -1850,22 +1835,21 @@ func (t *jsonTokener) emitOrderedMapTree(n *ast.TagNode, at token.Position) {
 	t.close(JSONArrayEnd, at)
 }
 
-// collectMerge reads the value of a "<<" without handing any of it over.
+// collectMerge reads the value of a "<<", and yields none of it.
 //
-// The value is a mapping, an alias naming one, or a sequence of those, as
-// [ast.MergeOf] reads it. collectMerge applies that reading one node at a time,
-// because a walk hands over a mapping's entries one by one instead of the whole
-// entry. closeMapping hands the merged entries over at the end of the mapping,
-// once the mapping's own keys are known. An own key takes precedence over a
-// merged one whatever their order in the document.
+// The value is a mapping, an alias to one, or a sequence of those, as for [ast.MergeOf].
+// collectMerge reads it one node at a time, because the walk passes the entries of a mapping one by one.
+//
+// closeMapping emits the merged entries at the end of the mapping, once the mapping's own keys are known:
+// an own key takes precedence over a merged one, whatever their order in the document.
 func (t *jsonTokener) collectMerge(node ast.Node, at parser.Cursor) error {
 	frame := t.frame()
 
 	switch n := node.(type) {
 	case *ast.SequenceNode:
 		if frame.mergeSeq >= 0 {
-			// A sequence inside the sequence of merge sources. "<<" takes only
-			// mappings, and the walk would hand over the entries of both as one.
+			// A sequence inside the sequence of merge sources is an error:
+			// "<<" takes only mappings, and the walk would pass the entries of both sequences as one.
 			t.failMerge(frame, yamlerrors.NewUnexpectedNodeType(n.Type(), ast.MappingType, n.GetToken()))
 
 			return t.halted()
@@ -1886,15 +1870,14 @@ func (t *jsonTokener) collectMerge(node ast.Node, at parser.Cursor) error {
 
 		return t.skipped()
 	case *ast.AnchorNode, *ast.TagNode:
-		// "<<: &a {x: 1}" and "<<: !!map {x: 1}": the walk hands the property over before the node under it, so
-		// the value is read whole and merged at its Leave, from the tree.
+		// In "<<: &a {x: 1}" and "<<: !!map {x: 1}", the walk passes the property before the node under it.
+		// Keep the value whole, and merge it from the tree at its Leave.
 		t.keptMerge, t.keptMergeDepth = true, at.Depth()
 
 		return parser.ErrKeepNode
 	case *ast.MappingNode:
-		// "<<: {a: 1}" merges a mapping written in place. The walk hands its
-		// entries over one at a time, and the tree holds none of them. The
-		// mapping is therefore read by collecting its tokens, not from the node.
+		// "<<: {a: 1}" merges a mapping written in place.
+		// The walk passes its entries one at a time and the tree holds none of them, so collect its tokens.
 		if frame.mergeSeq < 0 {
 			frame.mergeValue = false
 		}
@@ -1911,12 +1894,14 @@ func (t *jsonTokener) collectMerge(node ast.Node, at parser.Cursor) error {
 	}
 }
 
-// mergeFromTree collects the mappings that node, the value of a "<<" or an element of the sequence it names, brings
-// in, reading node from the tree: an alias, or a node under a tag or an anchor that collectMerge kept whole.
+// mergeFromTree collects the mappings that a "<<" merges from node, and reads them from the tree.
+// node is the value of the "<<", or an element of its sequence:
+// an alias, or a node under a tag or an anchor that collectMerge kept whole.
 // inSeq marks an element of a merge sequence, which must be a mapping.
 //
-// It validates the tags with mergeTagError, as the decoder does, and names a node that is not a mapping by its own
-// type and position, as the tree does: "<<: *a" where a is "1" fails at the 1.
+// It validates the tags with mergeTagError, as the decoder does.
+// For a node that is not a mapping, the error gives that node's own type and position:
+// "<<: *a" where a is "1" fails at the 1.
 func (t *jsonTokener) mergeFromTree(node ast.Node, inSeq bool, at token.Position) {
 	frame := t.frame()
 	if err := mergeTagError(node, func(n *ast.AliasNode) ast.Node { return n.Target }); err != nil {
@@ -1975,8 +1960,8 @@ func (t *jsonTokener) mergeFromTree(node ast.Node, inSeq bool, at token.Position
 	}
 }
 
-// failMerge records err for the value of a "<<". When the mapping repeats a key,
-// it records the repeat error instead.
+// failMerge records err, the error of a "<<" value.
+// When the mapping repeats a key, it records the error of the repeat instead.
 func (t *jsonTokener) failMerge(frame *tokenMapFrame, err error) {
 	if frame.node != nil {
 		if repeat := astutils.RefuseDuplicateKeys(frame.node); repeat != nil {
@@ -1986,11 +1971,9 @@ func (t *jsonTokener) failMerge(frame *tokenMapFrame, err error) {
 	t.fail(err)
 }
 
-// collectRun calls write and collects every token it hands over into a run of
-// its own. It then appends the run to the merged runs of the mapping that holds
-// the "<<".
+// collectRun calls write, collects the tokens it emits, and adds them as one source to the mapping that holds the "<<".
 //
-// write returns the entries of the object it wrote, which give the kinds of the run's keys.
+// write returns the entries of the object it wrote, and collectRun records the kinds of their keys.
 func (t *jsonTokener) collectRun(write func() []treeEntry) {
 	owner := len(t.maps) - 1
 	held := t.buffer
@@ -2009,25 +1992,22 @@ func (t *jsonTokener) collectRun(write func() []treeEntry) {
 	}
 }
 
-// closeMapping hands over the entries brought in by the mapping's "<<" entries,
-// and closes the mapping.
+// closeMapping emits the entries brought in by the mapping's "<<" entries, and closes the mapping.
 //
-// A merged key goes in only when the mapping does not write that key itself,
-// and an earlier merge takes precedence over a later one. closeMapping therefore
-// reads the runs in the order they were collected, and the first run to write a
-// name keeps it. JSON has no way to name a member twice.
+// It leaves out a merged key that the mapping writes itself, or that an earlier merge wrote.
+// It reads the runs in the order they were collected, so the first run to write a name keeps it.
 //
-// A merged key that writes the name of a held key of another kind, a "1" against a 1,
-// stops the conversion with the error mergeClash returns.
+// A merged key with the name of a held key of another kind,
+// such as "1" against 1, stops the conversion with the error mergeClash returns.
 func (t *jsonTokener) closeMapping(at parser.Closing, end *token.Token) {
 	if f := &t.maps[len(t.maps)-1]; f.hasPending {
-		// A key whose value never began. Every entry has a value, a null at
-		// least, so this only guards the order in which tokens are handed over.
+		// This key's value never began.
+		// Every entry has a value, a null at least, so this only keeps the tokens in order if that changes.
 		f.hasPending = false
 		t.emit(f.pending)
 	}
 	frame := t.maps[len(t.maps)-1]
-	// The slot keeps nothing but the brought slice, which pushMap reuses: a run left here lives as long as the walk.
+	// The slot keeps only the brought slice, which pushMap reuses: a run left here would live as long as the walk.
 	t.maps[len(t.maps)-1] = tokenMapFrame{brought: frame.brought}
 	t.maps = t.maps[:len(t.maps)-1]
 
@@ -2055,12 +2035,14 @@ func (t *jsonTokener) closeMapping(at parser.Closing, end *token.Token) {
 		for _, member := range mergedMembers(run) {
 			merged := keyRecord{name: member.key, kind: token.KeyString, at: run[member.from].At}
 			if i := ofRun.Index(len(keys), keyAtOf, member.key); i >= 0 {
-				// A run written from the tree gives every key the position of the alias. The record holds the key's own.
+				// In a run written from the tree, every key has the position of the alias.
+				// The record holds the key's own position.
 				merged = keys[i]
 			}
 			// An own key takes precedence over a merged one whatever their order in the document,
-			// and an earlier merge over a later one. at.HoldsKey checks the first rule against the
-			// parse's own key ledger. brought checks the second, which the parse never saw.
+			// and an earlier merge over a later one.
+			// at.HoldsKey checks the first rule in the keys the parse recorded.
+			// brought checks the second, because the parse records no merged key.
 			if at.HoldsKey(member.key) || brought(member.key) {
 				if i := held.Index(len(t.written)-frame.keyBase, heldAt, member.key); i >= 0 {
 					if err := t.mergeClash(t.written[frame.keyBase+i], merged); err != nil {
@@ -2090,8 +2072,9 @@ func (t *jsonTokener) closeMapping(at parser.Closing, end *token.Token) {
 	t.close(JSONObjectEnd, t.closeAt(end))
 }
 
-// closeInPlace ends a "<<" source written in place, and stores the tokens of its own entries for the mapping it merges
-// into, with its sources beside them. Writing the sources here would copy them again at each closing brace.
+// closeInPlace ends a "<<" source written in place.
+// It stores the tokens of its own entries, and its sources beside them, for the mapping it merges into.
+// Writing the sources here would copy them again at each closing brace.
 func (t *jsonTokener) closeInPlace(frame tokenMapFrame, end *token.Token) {
 	keys := slices.Clone(t.written[frame.keyBase:])
 	t.written = t.written[:frame.keyBase]
@@ -2107,33 +2090,32 @@ func (t *jsonTokener) closeInPlace(frame tokenMapFrame, end *token.Token) {
 	}
 }
 
-// mergeRun holds the tokens of the entries a merge source writes itself, and the records of their keys. sources holds
-// the sources it merges in turn, for a source written in place.
+// mergeRun holds the tokens of the entries a merge source writes itself, and the records of their keys.
+// For a source written in place, sources holds the sources it merges in turn.
 type mergeRun struct {
 	tokens  []JSONToken
 	keys    []keyRecord
 	sources []mergeRun
 }
 
-// inPlaceSource records a "<<" source written in place while its tokens are collected: the buffer it replaced, its
-// depth.
+// inPlaceSource records a "<<" source written in place while its tokens are collected.
+// held is the buffer it replaced, and depth its depth in the document.
 type inPlaceSource struct {
 	held  *[]JSONToken
 	depth int
 }
 
-// jsonTokenMember describes one member of a collected object run. It holds the member's name key, and the range
-// from:to of its key and value tokens in the run.
+// jsonTokenMember locates one member of a collected run.
+// key is the member's name, and from:to the range of its key and value tokens in the run.
 type jsonTokenMember struct {
 	key      string
 	from, to int
 }
 
-// mergedMembers returns the members of a run holding one object.
+// mergedMembers returns the members of the object held by run.
 //
-// The run opens with a [JSONObjectStart] and closes with the matching
-// [JSONObjectEnd]. mergedMembers reads only the members at that level, so a key
-// inside a nested collection is not one of them.
+// The run opens with a [JSONObjectStart] and closes with the matching [JSONObjectEnd].
+// mergedMembers returns only the members at that level, and not those of a nested object.
 func mergedMembers(run []JSONToken) []jsonTokenMember {
 	if len(run) < 2 || run[0].Kind != JSONObjectStart {
 		return nil

@@ -11,17 +11,17 @@ import (
 	"github.com/go-openapi/testify/v2/assert"
 )
 
-// Compare checks a measurement against the ledger recording it, and fails in both directions.
+// Compare checks a measurement against the ledger that records it, and fails in both directions.
 //
-// measured carries only the names that show a defect, so a name absent from it is a name that came out clean.
+// measured holds only the names that show a defect, so a missing name had none.
 //
 //   - A name measured and not recorded is a new defect, and fails.
 //   - A name recorded and not measured no longer diverges, and fails: land the fix by deleting the entry.
 //   - A name in both whose value moved fails, whichever way it moved.
 //
-// what names the thing counted, and appears in the failure messages: "position defects", "offset misses".
+// what names the quantity counted, such as "position defects" or "offset misses", and appears in the failure messages.
 //
-// Names are compared in order, so two runs over the same defects report them the same way.
+// Compare reads the names in sorted order, so two runs over the same defects give the same report.
 func Compare[T comparable](t *testing.T, what string, measured, known map[string]T) {
 	t.Helper()
 
@@ -44,11 +44,12 @@ func Compare[T comparable](t *testing.T, what string, measured, known map[string
 	}
 }
 
-// CompareNames checks the names that show a defect against the ledger recording them, and fails in both directions.
+// CompareNames checks the names that show a defect against the ledger that records them, and fails in both directions.
 //
-// It is [Compare] for a ledger whose entries record why a case diverges, not a measurement of it. Only the names are
-// compared: measured maps each name to what was seen, and known maps it to the recorded reason, so each failure
-// message carries the one that applies.
+// Use it instead of [Compare] when the entries record why a case diverges, and not a measurement.
+// It compares the names only.
+// measured maps each name to the observed result, and known maps it to the recorded reason.
+// Each failure message shows the one that applies.
 //
 //   - A name measured and not recorded is a new defect, and fails with what was seen.
 //   - A name recorded and not measured no longer diverges, and fails with its reason: land the fix by deleting the entry.
@@ -70,7 +71,7 @@ func CompareNames[M, K any](t *testing.T, what string, measured map[string]M, kn
 	}
 }
 
-// union returns the names of both maps, sorted, so two runs over the same defects report them in the same order.
+// union returns the names of both maps, sorted.
 func union[M, K any](measured map[string]M, known map[string]K) []string {
 	names := slices.Collect(maps.Keys(measured))
 	for name := range known {

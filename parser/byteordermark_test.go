@@ -55,8 +55,8 @@ func TestAByteOrderMarkOpensAPrefixOrNothing(t *testing.T) {
 	})
 
 	t.Run("a mark after a plain scalar keeps the scalar", func(t *testing.T) {
-		// The scan cuts a plain scalar only once it knows the next line does not carry it on, so the 1 was still
-		// buffered when the mark reset the buffer, and a read as null.
+		// The scanner cuts a plain scalar once it knows that the next line does not continue it,
+		// so the 1 is still in the buffer when it reads the mark.
 		f, err := parser.ParseBytes([]byte("a: 1\n" + byteOrderMark + "---\nb: 2\n"))
 		require.NoError(t, err)
 		require.Len(t, f.Docs, 2)

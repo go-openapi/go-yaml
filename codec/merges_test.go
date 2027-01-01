@@ -14,7 +14,7 @@ import (
 
 // TestMergeSourceKeepsItsOwnKeys checks that a source's own key wins over the key its "<<" brings in, on every route.
 //
-// The tree decoder dropped the own key for a typed map. An anchor or a tag on a source sends a document to the tree.
+// An anchor or a tag on a source sends a document to the tree.
 func TestMergeSourceKeepsItsOwnKeys(t *testing.T) {
 	t.Parallel()
 

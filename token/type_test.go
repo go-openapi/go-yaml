@@ -69,7 +69,7 @@ func TestOnlyTheFourIntegerTypesAreIntegers(t *testing.T) {
 }
 
 // TestEveryConstantHasAName requires each constant of Type, CharacterType and Indicator to have a name of its own,
-// and a value past the last constant to have none. CharacterType.String returned "" for CharacterTypeInvalid.
+// and a value past the last constant to have none.
 func TestEveryConstantHasAName(t *testing.T) {
 	names := func(name string, values []fmt.Stringer, past fmt.Stringer) {
 		t.Helper()

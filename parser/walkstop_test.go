@@ -58,11 +58,9 @@ func (s *stopSpy) after() []string { return s.log[s.answered:] }
 // errRefused is a visitor's own complaint, which is not the parse's.
 var errRefused = errors.New("this visitor has read enough")
 
-// TestAVisitorStopsTheWalk checks what Enter and Leave can tell the walk.
+// TestAVisitorStopsTheWalk checks what the walk does with the error that Enter or Leave returns.
 //
-// A visitor had no way to report an error: Enter returned a bool and Leave returned nothing, so every consumer
-// kept an error field and a flag of its own and re-tested them at the top of both methods, and the walk read on.
-// walkState.err was read by Walk and written by nothing.
+// An error stops the walk, so a visitor needs no error field or flag of its own to test at each call.
 func TestAVisitorStopsTheWalk(t *testing.T) {
 	t.Parallel()
 

@@ -27,8 +27,7 @@ func TestTokenizeBlockMappings(t *testing.T) {
 // TestAMergeKeyTakesATabAsSeparation checks that a tab around a merge key's ':' separates as a space does.
 //
 // s-separate-in-line is s-white+, and s-white is a space or a tab.
-// cursor.isMergeKey accepted a space alone, so "<<:\t{a: 1}" and "<<\t: {a: 1}" scanned "<<" as a plain string,
-// and the parser read an ordinary key where "<<: {a: 1}" merges.
+// So "<<:\t{a: 1}" and "<<\t: {a: 1}" merge, as "<<: {a: 1}" does.
 func TestAMergeKeyTakesATabAsSeparation(t *testing.T) {
 	t.Parallel()
 
@@ -54,7 +53,7 @@ func TestAMergeKeyTakesATabAsSeparation(t *testing.T) {
 
 	t.Run("text in front of the '<<' leaves a plain scalar", func(t *testing.T) {
 		// Scanner.scanMergeKey runs at every '<', and cursor.isMergeKey reads only what follows it.
-		// Without a look at the buffer, "a<<: 1" was cut into "a" and a merge key, and the parser lost the "a".
+		// Without a look at the buffer, it would cut "a<<: 1" into "a" and a merge key.
 		for _, tc := range []struct{ src, key string }{
 			{"a<<: 1\n", "a<<"},
 			{"<<<: 1\n", "<<<"},
@@ -86,8 +85,8 @@ func TestAMergeKeyTakesATabAsSeparation(t *testing.T) {
 	})
 
 	t.Run("anything else after the '<<' leaves a plain scalar", func(t *testing.T) {
-		// A ':' followed by anything but a blank is ns-plain-char, and only the first ':' is asked: "<<:: 1" is the
-		// key "<<:". Read on to the second ':', the scan cut a merge key, and "[<<:: y]" was refused.
+		// A ':' followed by anything but a blank is ns-plain-char, and the scan reads only the first ':'.
+		// So "<<:: 1" holds the key "<<:", and no merge key.
 		for _, src := range []string{"<<x: 1\n", "<<:x\n", "<<:: 1\n", "[<<:: y]\n", "{<<:: y}\n"} {
 			tokens, err := scanTokens(src)
 			require.NoErrorf(t, err, "%q", src)

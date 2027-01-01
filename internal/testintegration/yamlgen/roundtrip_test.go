@@ -68,11 +68,10 @@ func renderDoesNotSettle(src []byte) bool {
 // a round trip through both of them is green while the file on disk is one no
 // other tool will read. Only something outside the library can tell.
 //
-// It went ungated until 2026-09-03, when [yamlgen.Style.Break] found the first
-// documents this library renders as text the grammar refuses: a folded block
-// scalar in a nested position, written with a lone CR, comes back out with its
-// content at the parent's own column. So it now consults the ledger like the
-// rest, under [yamlgen.RenderValid].
+// The test consults the ledger under [yamlgen.RenderValid].
+// [yamlgen.Style.Break] draws the tricky shape:
+// a folded block scalar in a nested position, written with a lone CR,
+// whose content must not come back at the parent's own column.
 func TestRenderWritesValidYAML(t *testing.T) {
 	oracle := yamloracle.NewRecognizer(1024)
 	tally := newTally()
@@ -154,11 +153,10 @@ func TestRenderPreservesValue(t *testing.T) {
 		// the stage that moved it, and reduced() may then shrink against it
 		// and print those two readings.
 		//
-		// When it does not hold, the document already did not read as what
-		// was written and rendering carried that through unchanged. Reporting
-		// that through reduced() named the wrong stage and printed two
-		// readings that agreed, because both of them came after the step that
-		// moved the value.
+		// When it does not hold, the document does not read as what was written,
+		// and rendering carries that through unchanged.
+		// reduced() would name the wrong stage and print two readings that agree,
+		// because both come after the step that moves the value.
 		if renderChangesValue([]byte(src)) {
 			rt.Fatalf("style %s: rendering changed the value.\n%s",
 				style, reduced("RenderChangedTheValue", src, renderChangesValue))

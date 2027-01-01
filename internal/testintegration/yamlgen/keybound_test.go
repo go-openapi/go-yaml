@@ -14,7 +14,7 @@ import (
 	"github.com/go-openapi/go-yaml"
 )
 
-// TestAScalarKeyPast1024CharactersIsRead pins a departure from the grammar, kept by ruling.
+// TestAScalarKeyPast1024CharactersIsRead pins a deliberate departure from the grammar.
 //
 // 7.4.2 puts the ':' of an implicit key at most 1024 characters past the start of the key, and the recognizer
 // enforces it: a plain key of 1025 characters before ": v" is not YAML 1.2. The library reads it. The bound exists
@@ -22,8 +22,7 @@ import (
 // written without "?" (see parser.TestANonScalarKeyIsBoundedUnlessAnnounced). A scalar key is read at any length,
 // as perlref and libfyaml read it.
 //
-// The day the recognizer accepts the long key, the departure is gone and this test fails: drop the grammar half.
-// The day the library refuses it, the ruling has changed.
+// If the recognizer accepts the long key, the departure is gone: drop the grammar half of this test.
 func TestAScalarKeyPast1024CharactersIsRead(t *testing.T) {
 	oracle := yamloracle.NewRecognizer(4096)
 

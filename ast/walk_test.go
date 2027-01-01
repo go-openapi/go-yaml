@@ -19,8 +19,7 @@ import (
 
 // TestFilterReadsAStreamWithAnEmptyDocument checks that Walk passes over a document with no body.
 //
-// Walk handed the nil Body to the visitor, and Filter's visitor read its type, so Filter and FilterFile
-// panicked on any stream holding an empty document.
+// The Body of such a document is nil, and the visitor of Filter reads the type of each node it receives.
 func TestFilterReadsAStreamWithAnEmptyDocument(t *testing.T) {
 	for _, src := range []string{
 		"---\n",
@@ -42,10 +41,10 @@ func TestFilterReadsAStreamWithAnEmptyDocument(t *testing.T) {
 
 // TestWalkReachesEveryComment holds Walk to every comment group a parsed tree holds.
 //
-// Walk visited BaseNode.Comment and no other slot, so Filter(CommentType, ...) missed the head, line, foot,
-// start and end comments -- a comment closing a document is a foot comment, and stripping comments through
-// Filter left it standing. The comment slots are found here by reflection, independently of Walk: every
-// exported field holding a *CommentGroupNode, on every node reachable through fields holding nodes.
+// Walk visits the head, line, foot, start and end comments, and not only BaseNode.Comment:
+// Filter(CommentType, ...) depends on it to find all of them.
+// The test finds the comment slots by reflection, independently of Walk:
+// every exported field holding a *CommentGroupNode, on every node reachable through fields holding nodes.
 func TestWalkReachesEveryComment(t *testing.T) {
 	t.Parallel()
 

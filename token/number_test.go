@@ -16,9 +16,9 @@ import (
 // TestFloatPastRangeReadsAnInfinityOrZero checks the bound on a float's decimal
 // exponent, which is the value's exponent and not the one written.
 //
-// Past ±1000 a float is an infinity of its sign, or zero, and ParseBigFloat
-// builds nothing for it: a big.Float of 1e10000000 made naming a key cost over
-// a minute.
+// When that exponent is above 1000 or below -1000, the float reads as an infinity of its sign,
+// or as zero, and ParseBigFloat builds nothing for it.
+// A big.Float of 1e10000000 would make naming a key take over a minute.
 func TestFloatPastRangeReadsAnInfinityOrZero(t *testing.T) {
 	inf, negInf := math.Inf(1), math.Inf(-1)
 

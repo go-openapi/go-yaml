@@ -14,8 +14,8 @@ import (
 
 // CountNodes counts the nodes [ast.Walk] visits under node, comment groups included.
 //
-// A node handed to [github.com/go-openapi/go-yaml/codec.Decoder.DecodeFromNode] has no source to measure.
-// The decoder sets its alias budget from this count instead.
+// [github.com/go-openapi/go-yaml/codec.Decoder.DecodeFromNode] has no source to measure,
+// so it sets its alias budget from this count.
 //
 // [ast.Walk] visits an alias and its name, and does not follow its target.
 // An alias therefore adds the same count, however large the node it names.
@@ -26,19 +26,19 @@ func CountNodes(node ast.Node) int {
 	return int(n)
 }
 
-// MapKeyString returns the name a decoded mapping key is addressed by.
+// MapKeyString returns the name of a mapping key, given its node and its decoded value.
 //
-// For a scalar, the name comes from the node: [ast.KeyName] writes the canonical spelling of the scalar's type.
+// It names a scalar with [ast.KeyName], which writes the canonical text of the scalar's type.
 // The decoder, UseStringKeys and [github.com/go-openapi/go-yaml/codec.ToJSON] then name an entry the same way.
-// fmt.Sprint on the resolved value wrote a float and an integer alike, and named "1: a" and "1.0: b" the same.
+// Do not use fmt.Sprint on the decoded value:
+// it prints a float like an integer, and names "1: a" and "1.0: b" the same.
 //
-// A null key is named "null", not the empty string, so "null: a" and "\"\": b" stay two entries.
+// It names a null key "null", and not the empty string, so "null: a" and "\"\": b" stay two entries.
 //
-// A collection has no spelling of its own, and MapKeyString returns an error for it,
-// as go.yaml.in/yaml/v3 does on every destination.
-// Go's printing of the decoded value used to name such a key: "map[k:v]" into an any, "[{k v}]" into a MapSlice.
-// One key then had three names on three destinations,
-// and "? {k: v}" collided with a literal "map[k:v]" key and silently lost an entry.
+// It returns an error for a collection, as go.yaml.in/yaml/v3 does on every destination.
+// Go's printing of the decoded value cannot name one.
+// It gives "map[k:v]" for a map and "[{k v}]" for a MapSlice,
+// and "? {k: v}" then collides with a literal "map[k:v]" key and loses an entry without an error.
 func MapKeyString(node ast.Node, key any) (string, error) {
 	if name, kind := ast.KeyName(node); kind != token.KeyOther {
 		return name, nil
@@ -53,11 +53,11 @@ func MapKeyString(node ast.Node, key any) (string, error) {
 	return "", yamlerrors.NewUnnamedKey(kindOfKey(node), node.GetToken())
 }
 
-// kindOfKey names the key the document wrote, for the message that refuses it.
+// kindOfKey returns the kind of a collection key, for the error message that rejects it.
 //
-// kindOfKey reads the node, not the value it decoded to.
-// A mapping key decodes to a Go map under one option and to a MapSlice under another.
-// Read from the value, a mapping key was reported as "a sequence".
+// It reads the node, and not the decoded value.
+// A mapping key decodes to a Go map under one option and to a MapSlice under another,
+// and a MapSlice would be reported as "a sequence".
 func kindOfKey(node ast.Node) string {
 	switch ast.Unwrap(node).(type) {
 	case *ast.MappingNode, *ast.MappingValueNode:
@@ -70,11 +70,11 @@ func kindOfKey(node ast.Node) string {
 }
 
 // EachEntryOwnFirst calls fn for the mapping's own entries in document order,
-// then for the entries brought in by a "<<", with merged set.
+// then for each "<<", with merged set to true.
 //
 // A mapping's own keys take precedence over the merged ones, whether they are written before or after the "<<".
 // Reading the own keys first gives them that precedence without a lookup at each key.
-// The order also spares a mapping with no "<<" the MapSlice scan.
+// A mapping with no "<<" then never scans a MapSlice.
 func EachEntryOwnFirst(n *ast.MappingNode, fn func(value ast.Node, merged bool) error) error {
 	for _, pass := range [2]bool{false, true} {
 		for _, value := range n.Values {
@@ -92,10 +92,11 @@ func EachEntryOwnFirst(n *ast.MappingNode, fn func(value ast.Node, merged bool) 
 
 // EntriesOf returns the entries of n, in order.
 //
-// The codec ranges over this slice instead of n's iterators. Called through the [ast.MapNode] interface, an iterator
-// cannot be inlined, so the loop body moves to the heap with every variable it captures, for each mapping of every
-// document. A [ast.MappingNode] hands over its Values, and only a merge sequence builds a slice. The ast package keeps
-// the same function, unexported, for its own loops.
+// The codec ranges over this slice and not over n's iterators.
+// The compiler cannot inline an iterator called through the [ast.MapNode] interface,
+// so the loop body would move to the heap with every variable it captures, for each mapping of every document.
+// EntriesOf returns the Values of an [ast.MappingNode], and builds a slice only for a merge sequence.
+// The ast package has the same function, unexported, for its own loops.
 func EntriesOf(n ast.MapNode) []*ast.MappingValueNode {
 	switch n := n.(type) {
 	case *ast.MappingNode:
@@ -107,13 +108,11 @@ func EntriesOf(n ast.MapNode) []*ast.MappingValueNode {
 	}
 }
 
-// MapEntriesOwnFirst returns the entries of a mapping: the ones it writes itself, then the ones a "<<" brings in,
-// each group in document order.
+// MapEntriesOwnFirst returns the entries of a mapping:
+// its own entries, then its "<<" entries, each group in document order.
 //
-// It applies the order of [EachEntryOwnFirst] on the reflection path.
-// MapEntriesOwnFirst reads an [ast.MapNode] through [EntriesOf],
-// and EachEntryOwnFirst reads an *ast.MappingNode through its Values. A reader that writes a field only where nothing stands yet
-// then gives an own entry precedence over a merged one.
+// It gives the order of [EachEntryOwnFirst] for an [ast.MapNode], which it reads through [EntriesOf].
+// A reader that sets a field only once then gives an own entry precedence over a merged one.
 func MapEntriesOwnFirst(n ast.MapNode) []MapEntry {
 	var own, merged []MapEntry
 
@@ -138,7 +137,7 @@ func mergeEntry(node ast.Node) bool {
 	return ok && n.Key != nil && n.Key.IsMergeKey()
 }
 
-// headCommentPath returns the path a head comment on node is keyed by.
+// headCommentPath returns the path that keys a head comment on node.
 //
 // A mapping's own head comment belongs to its first key, and an entry's to its key, as [EachComment] records them.
 func headCommentPath(node ast.Node) string {
@@ -159,12 +158,13 @@ func NotAnOrderedMap(node ast.Node) error {
 	return yamlerrors.NewSyntax("!!omap names a sequence of one-entry mappings", node.GetToken())
 }
 
-// ValidationErrorToken returns where to report a field that failed validation.
+// ValidationErrorToken returns the token at which to report a field that failed validation.
 //
-// A scalar is reported at its own token. The message already names the field, so the position points at the value.
+// It returns a scalar's own token.
+// The message already names the field, so the position points at the value.
 //
-// A mapping or a sequence has no single token to point at, because its first token stands inside the value.
-// ValidationErrorToken returns key instead, the token of the key that writes the value, when it is not nil.
+// For a mapping or a sequence, whose first token is inside the value, it returns key when it is not nil:
+// the token of the entry's key.
 func ValidationErrorToken(value ast.Node, key *token.Token) *token.Token {
 	if value.Type() == ast.MappingType || value.Type() == ast.SequenceType {
 		if key != nil {
@@ -175,8 +175,7 @@ func ValidationErrorToken(value ast.Node, key *token.Token) *token.Token {
 	return value.GetToken()
 }
 
-// StandsOnNothing reports whether a chain of key wrappers bottoms out with no
-// node under it.
+// StandsOnNothing reports whether a key's wrappers, such as a "?", an anchor or a tag, have no node under them.
 func StandsOnNothing(node ast.Node) bool {
 	switch n := node.(type) {
 	case *ast.MappingKeyNode:
@@ -190,10 +189,11 @@ func StandsOnNothing(node ast.Node) bool {
 	}
 }
 
-// NodeAt returns the source position of n, or the zero Position where n carries no token.
+// NodeAt returns the source position of n, or the zero Position when n has no token.
 //
-// The walk hands over a Cursor and not a position: a node answers this itself, and a block collection
-// answers differently on its Enter and its Leave because the parse moves its token to the ':' it reads.
+// Read the position from the node, because the walk's Cursor has none.
+// The position of a block collection differs between its Enter and its Leave:
+// the parse moves its token to the ':' it reads.
 func NodeAt(n ast.Node) token.Position {
 	if n == nil {
 		return token.Position{}
@@ -206,10 +206,10 @@ func NodeAt(n ast.Node) token.Position {
 	return tk.Position
 }
 
-// KeyText returns a scalar key as the string a JSON object holds it under.
+// KeyText returns the JSON member name of a scalar key.
 //
-// The string is the canonical name [ast.KeyName] gives the key, so 4 is "4" and 4.0 is "4.0":
-// two YAML keys stay two JSON keys. A null key is "null".
+// It returns the canonical name from [ast.KeyName]: 4 is "4" and 4.0 is "4.0", so two YAML keys stay two JSON keys.
+// A null key is "null".
 func KeyText(node ast.Node) string {
 	if name, kind := ast.KeyName(node); kind != token.KeyOther {
 		return name
@@ -227,8 +227,9 @@ func KeyText(node ast.Node) string {
 	}
 }
 
-// AnchorName returns the name written by n, the name node of an anchor or an alias:
-// [ast.AnchorNode.Name] or [ast.AliasNode.Value]. It returns "" for a nil node.
+// AnchorName returns the name in n, the name node of an anchor or an alias:
+// [ast.AnchorNode.Name] or [ast.AliasNode.Value].
+// It returns "" for a nil node.
 func AnchorName(n ast.Node) string {
 	if n == nil || n.GetToken() == nil {
 		return ""
@@ -271,7 +272,7 @@ func (c *nodeCount) Visit(node ast.Node) ast.Visitor {
 
 // MapEntry describes one entry of a mapping.
 //
-// It holds the entry's Key and Value, and KeyValue, the node handed over by the walk for the pair.
+// It holds the entry's Key and Value, and KeyValue, the node of the pair.
 // Merged is set when the key is a "<<".
 type MapEntry struct {
 	Key, Value, KeyValue ast.Node

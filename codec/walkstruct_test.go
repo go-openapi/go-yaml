@@ -174,14 +174,10 @@ func agDecode(c agShape, tree bool, jsonTags, inferred bool) (any, error) {
 	return v, err
 }
 
-// TestBothDecodePathsAgreeUnderEveryMode is the gate the two halves of this
-// decoder are held to: whatever the shape and whatever the options, reading a
-// document by walking it and reading it through a tree give the same value and
-// the same verdict.
+// TestBothDecodePathsAgreeUnderEveryMode checks that the walk and the tree give the same value,
+// or both an error, for every shape and every mode.
 //
-// The two used to differ on every embedding: the walk placed a promoted entry
-// by index path and the tree handed the whole mapping to each embedded struct,
-// so a name reaching two fields filled one on the walk and both on the tree.
+// Both paths must place a promoted entry by its index path.
 func TestBothDecodePathsAgreeUnderEveryMode(t *testing.T) {
 	for mode := range bothDecodePathsAgreeUnderEveryModeCases() {
 		t.Run(mode.name, func(t *testing.T) {
@@ -247,20 +243,12 @@ type unexportedLeaf struct {
 
 type (
 	// walkedEmbed takes the walk decoder: every field is one the walk can fill.
+	// Pass treeOnly to read it through the tree.
 	walkedEmbed struct {
 		unexportedLeaf `yaml:",inline"`
 
 		Tail string `yaml:"tail"`
 	}
-	// treedEmbed is the same shape with a field the walk cannot fill, so the
-	// tree decoder reads it.
-	treedEmbed struct {
-		unexportedLeaf `yaml:",inline"`
-
-		Tail string    `yaml:"tail"`
-		At   time.Time `yaml:"at"`
-	}
-
 	deepLeaf struct {
 		Deep string `yaml:"deep"`
 	}
@@ -272,13 +260,6 @@ type (
 
 		Tail string `yaml:"tail"`
 	}
-	treedDeep struct {
-		midLevel `yaml:",inline"`
-
-		Tail string    `yaml:"tail"`
-		At   time.Time `yaml:"at"`
-	}
-
 	// PointerLeaf is exported, so the field embedding a pointer to it can be
 	// set and the decoder can make the pointer.
 	PointerLeaf struct {
@@ -301,16 +282,11 @@ type (
 	}
 )
 
-// TestAnUnexportedEmbeddedStructIsFilledByBothPaths covers the refusal the tree
-// decoder used to raise on a promoted field.
+// TestAnUnexportedEmbeddedStructIsFilledByBothPaths checks that the decoder fills the fields of an embedded struct
+// whose type is unexported.
 //
-// decodeInlineFields handed each embedded struct the whole mapping, which meant
-// setting the embedded field itself -- and reflect refuses that where the field
-// is unexported, because its name is. The walk decoder never had the problem:
-// it writes through the index path structfields.Fields.flat holds, and the fields inside
-// an unexported embedded struct are settable even though the struct is not.
-//
-// Both paths take the index path now, so both fill the same fields.
+// reflect cannot set the embedded field itself, because its name is unexported, but it can set the fields inside.
+// So the decoder writes each one through the index path in structfields.Fields.flat.
 func TestAnUnexportedEmbeddedStructIsFilledByBothPaths(t *testing.T) {
 	const src = "name: N\nextra: E\ntail: T\n"
 
@@ -323,8 +299,8 @@ func TestAnUnexportedEmbeddedStructIsFilledByBothPaths(t *testing.T) {
 	})
 
 	t.Run("and so does the tree", func(t *testing.T) {
-		var v treedEmbed
-		require.NoError(t, codec.Unmarshal([]byte(src), &v))
+		var v walkedEmbed
+		require.NoError(t, codec.Unmarshal([]byte(src), &v, treeOnly()))
 		assert.Equal(t, "N", v.Name)
 		assert.Equal(t, "E", v.Extra)
 		assert.Equal(t, "T", v.Tail)
@@ -345,8 +321,8 @@ func TestBothPathsPlaceAPromotedEntryTheSameWay(t *testing.T) {
 	})
 
 	t.Run("two levels down, treed", func(t *testing.T) {
-		var v treedDeep
-		require.NoError(t, codec.Unmarshal([]byte(src), &v))
+		var v walkedDeep
+		require.NoError(t, codec.Unmarshal([]byte(src), &v, treeOnly()))
 		assert.Equal(t, "D", v.Deep)
 		assert.Equal(t, "T", v.Tail)
 	})
@@ -369,14 +345,8 @@ func TestBothPathsPlaceAPromotedEntryTheSameWay(t *testing.T) {
 	})
 }
 
-// TestTheTreeWritesAPromotedEntryOnce covers the other half of the old route:
-// an embedded struct was handed every entry, the ones an outer field had
-// already claimed included, so one key filled two fields.
-//
-// A name reaching two fields refuses the type outright now, so the shape that
-// showed it is gone. What is left to hold is that a promoted name reaches the
-// one field it names and nothing else, and that a merge writes only where the
-// mapping itself is silent.
+// TestTheTreeWritesAPromotedEntryOnce checks that a merge fills a promoted field only
+// where the mapping does not write it.
 func TestTheTreeWritesAPromotedEntryOnce(t *testing.T) {
 	t.Run("a merge does not overwrite what the mapping wrote", func(t *testing.T) {
 		// Read under YAML 1.1, where "<<" is the merge key. It is a 1.1 type, so
@@ -393,9 +363,9 @@ doc:
 `
 		var v struct {
 			Base map[string]string `yaml:"base"`
-			Doc  treedDeep         `yaml:"doc"`
+			Doc  walkedDeep        `yaml:"doc"`
 		}
-		require.NoError(t, codec.Unmarshal([]byte(src), &v))
+		require.NoError(t, codec.Unmarshal([]byte(src), &v, treeOnly()))
 		assert.Equal(t, "OWN", v.Doc.Deep, "the mapping's own entry wins")
 		assert.Equal(t, "FROM_MERGE", v.Doc.Tail, "and the merge fills what it left")
 	})
@@ -407,14 +377,6 @@ type (
 	withRest struct {
 		Known string         `yaml:"known"`
 		Rest  map[string]any `yaml:",inline"`
-	}
-
-	// withRestAndATime is the same shape with a field the walk cannot fill, so
-	// the tree decoder reads it whatever walkableType says.
-	withRestAndATime struct {
-		Known string         `yaml:"known"`
-		Rest  map[string]any `yaml:",inline"`
-		At    time.Time      `yaml:"at"`
 	}
 
 	// Promoted is inlined beside the map, so the name it promotes is claimed
@@ -430,35 +392,22 @@ type (
 	}
 )
 
-// TestAnInlineMapIsFilledByBothDecodePaths covers a `,inline` map, which
-// go.yaml.in/yaml/v3 fills with the entries no field of the struct claims.
+// TestAnInlineMapTakesTheEntriesNoFieldNames checks a `,inline` map,
+// which takes the entries no field of the struct names, as in go.yaml.in/yaml/v3.
 //
-// The two decode paths disagreed. The tree decoder filled the map; the walk
-// left it empty and reported success, because a walk meets an entry once and
-// has to place it then, and structfields.Fields.flat holds only the names an index path
-// reaches. A map has no such name.
-//
-// walkableType now refuses a struct that inlines a map, so the tree reads it.
-// The refusal is settled from the Go type before the parse, which is the point
-// of asking there: a walk that gives up halfway has read the document for
-// nothing.
-func TestAnInlineMapIsFilledByBothDecodePaths(t *testing.T) {
+// The walk meets an entry once and has to place it then, and structfields.Fields.flat has no index path to a map entry.
+// So walkableType returns false for a struct that inlines a map, and the tree decoder reads it.
+// It decides from the Go type, before the parse.
+func TestAnInlineMapTakesTheEntriesNoFieldNames(t *testing.T) {
 	const src = "known: K\nextra: E\nmore: M\n"
 
 	rest := map[string]any{"extra": "E", "more": "M"}
 
-	t.Run("the walk hands the type over", func(t *testing.T) {
+	t.Run("a named field keeps its entry", func(t *testing.T) {
 		var v withRest
 		require.NoError(t, codec.Unmarshal([]byte(src), &v))
 		assert.Equal(t, "K", v.Known)
 		assert.Equal(t, rest, v.Rest, "known went to its field, not to the map")
-	})
-
-	t.Run("and the tree reads the same thing", func(t *testing.T) {
-		var v withRestAndATime
-		require.NoError(t, codec.Unmarshal([]byte(src), &v))
-		assert.Equal(t, "K", v.Known)
-		assert.Equal(t, rest, v.Rest)
 	})
 
 	t.Run("an entry the map took is not unknown", func(t *testing.T) {

@@ -3,28 +3,28 @@ title: The JSON bridge
 weight: 50
 description: |
   Converting a YAML document to JSON without building a Go value for it, and
-  what it refuses.
+  the documents it rejects.
 ---
 
 ## Converting
 
 ```go
 j, err := codec.ToJSON([]byte("a: 1\nb: [x, y]\n"))
-// {"a": 1, "b": ["x", "y"]}
+// {"a":1,"b":["x","y"]}
 ```
 
 `FromJSON` goes the other way. Both are re-exported from the root package, where
 they take no options; `codec.ToJSON` takes
 [parser options](../parser/), and `codec.FromJSON` takes render options.
 
-`ToJSON` walks the document and writes JSON as it reaches each node. Nothing is
-decoded into a Go value on the way, so a type Go cannot hold does not stop the
-conversion — and a document too large to model as Go values still converts.
+`ToJSON` walks the document and writes JSON as it reaches each node. It builds no
+Go value, so it converts values Go has no type for, and documents too large to
+decode.
 
-## What it refuses
+## Documents it rejects
 
-JSON cannot express everything YAML can, and `ToJSON` reports rather than
-guesses:
+JSON cannot express everything YAML can. `ToJSON` returns an error for a value
+JSON cannot hold:
 
 ```
 [3:4] JSON has no number for .inf
@@ -41,33 +41,33 @@ guesses:
    2 | : 1
 ```
 
-The errors carry a position, so they print like any other — see
+These errors have a position and print like any other. See
 [Errors](../../values/errors/).
 
-A non-string scalar key is stringified, which can produce a duplicate JSON name:
+`ToJSON` converts a scalar key to a string, which can give two keys one JSON name:
 `'1.0': 1` and `!!float 1: 2` are two YAML keys and one JSON name.
-`ToJSON` and the decoder reject that pair with `ErrNotJSON`. A parse under
+`ToJSON` rejects that pair with `ErrNotJSON`. A decode into a `map[string]any` rejects
+it with `ErrDuplicateKey`, and a decode into `any` keeps both keys. A parse under
 `parser.WithJSONCompatible` does not: it records the pair in the mapping's
 `Duplicates`, with `JSONNameOnly` set.
 
 ## Repeated keys
 
-A document that repeats a mapping key is refused, by the converters as by the
-decoder. Pass `parser.WithAllowDuplicateMapKey` to accept it:
+The converters and the decoder reject a document that repeats a mapping key. Pass `parser.WithAllowDuplicateMapKey` to accept it:
 
 ```go
 out, err := codec.ToJSON([]byte("a: 1\na: 2\n"), parser.WithAllowDuplicateMapKey())
 // out: {"a":1}
 ```
 
-The converter keeps the **first** value, where `codec.AllowDuplicateMapKey` makes
-a decoder keep the last. `ToJSONTokens` hands each token over as the parse reaches
-it, so the first value is already with the caller when the repeat is read, and
-`ToJSON` writes the same tokens. Keeping the last value would mean holding back
-every mapping until it closes, which a streaming converter does not do.
+The converter keeps the **first** value, and a decoder with
+`codec.AllowDuplicateMapKey` keeps the last. `ToJSONTokens` returns each token as
+the parse reaches it, so the caller already has the first value when the repeat is
+read. `ToJSON` writes the same tokens. To keep the last value, a converter would
+have to hold every mapping until its end.
 
 A document read both ways under the option can therefore give two values for one
-key. Leave the option off where the JSON and a decoded value must agree.
+key. Do not use the option if the JSON and a decoded value must agree.
 
 ## From JSON to YAML
 
@@ -79,12 +79,12 @@ y, err := codec.FromJSON([]byte(`{"name": "yes", "size": 1e3, "tags": []}`))
 ```
 
 `FromJSON` reads the JSON with the parser's walk and writes the YAML as it reads,
-in block style. It builds no Go value and no tree: beyond its output, what it
-holds grows with the document's nesting, not its length. On a 2.2 MB document it
-peaks at 2.8 MB live, the output included, where decoding to Go values and
-calling `Marshal` peaked at 261 MB.
+in block style. It builds no Go value and no tree. Apart from its output,
+its memory grows with the nesting of the document, not with its length. On a
+2.2 MB document it peaks at 2.8 MB live, output included. Decoding to Go values
+and calling `Marshal` peaks at 261 MB.
 
-The YAML holds what the JSON wrote:
+The YAML keeps the values of the JSON:
 
 - a number keeps its text, `1e3`, `-0` or twenty digits, as a YAML 1.2 number;
 - members keep their order;
@@ -92,8 +92,8 @@ The YAML holds what the JSON wrote:
   reads back as that string, quoted where it would read as something else
   (`"yes"`, `"1"`, `"null"`), and as a `|` block over several lines.
 
-Input that is not JSON is refused with `ErrNotJSONSyntax`, even where it is YAML:
-`a: b`, a comment, a trailing comma, `0x1F`. A repeated member name is refused
+Input that is not JSON is rejected with `ErrNotJSONSyntax`, even where it is YAML:
+`a: b`, a comment, a trailing comma, `0x1F`. A repeated member name is rejected
 with `ErrDuplicateKey`: JSON's grammar allows one, and a YAML mapping does not.
 
 Pass `ast.WithIndent` or `ast.WithIndentSequence` to lay the YAML out:
@@ -140,5 +140,5 @@ the parser reads the document and builds no tree.
 `ToJSON` scores {{% siteparam "metrics.tojson_passing" %}} of
 {{% siteparam "metrics.tojson_scoreable" %}} on the YAML Test Suite, against
 {{% siteparam "metrics.decoder_passing" %}} of
-{{% siteparam "metrics.decoder_scoreable" %}} through the decoder — see
+{{% siteparam "metrics.decoder_scoreable" %}} through the decoder. See
 [Conformance](../../about/conformance/).

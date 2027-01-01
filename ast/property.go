@@ -65,22 +65,18 @@ type AliasNode struct {
 
 	Start *token.Token
 	Value Node
-	// Target is the node the alias names, which the parser fills as it reads
-	// the alias. Read it to expand an alias without collecting anchors of your
-	// own; the parser resolves the name where the alias stands, so two aliases
-	// of one name written either side of a redefined anchor point at the two
-	// nodes and not both at the last.
+	// Target is the node the alias names.
+	// The parser sets it as it reads the alias, to the last node declared under that name so far,
+	// so two aliases of one name on either side of a redefined anchor have different targets.
 	//
-	// It is nil for an alias built by hand and for one the encoder writes,
-	// neither of which went through a parse.
+	// It is nil for an alias built by hand or by the encoder.
 	//
-	// ⚠️ Target may reach back to a node the alias stands inside: "&x [ *x ]"
-	// is a document, and YAML's representation is a graph. Expand it with a
-	// guard, as [github.com/go-openapi/go-yaml.Decoder] does -- it rejects a
-	// cycle, because a Go value built by walking has nowhere to put one.
+	// Target may point to a node that holds the alias, as in "&x [ *x ]", so guard against cycles when you follow it.
+	// [github.com/go-openapi/go-yaml/codec.Decoder] returns an error for a cycle,
+	// because it cannot build a Go value from one.
 	//
-	// Nothing follows Target on its own: [Walk] does not, and neither does the
-	// renderer, which writes an alias as the "*name" it was written as.
+	// [Walk] does not follow Target.
+	// The renderer does not either by default, and writes the alias as "*name".
 	Target Node
 }
 
@@ -136,45 +132,32 @@ type TagNode struct {
 	// handle expands to "!". A "%TAG" directive changes what a handle expands
 	// to, so read this instead of Start to find which tag the node carries.
 	URI string
-	// Schema is the scalar schema the document is read under, which sets the
-	// spellings the tag's type accepts: "017" is octal under %YAML 1.1 and
-	// decimal without it, and "0b101" is an integer under the first and no
-	// number at all under the second.
+	// Schema is the document's scalar schema, which sets the spellings the tag's type accepts:
+	// "017" is octal under 1.1 and decimal under 1.2, and "0b101" is an integer under 1.1 and no number under 1.2.
 	//
-	// The scanner types a plain scalar under this already, so for one the
-	// token already holds the type. A quoted or block scalar it never sniffs --
-	// the quotes make it a string when nothing else types it -- and a tag does
-	// type it, so its text is read under this instead. Both spellings of the
-	// same content then resolve alike, as §3.3.2 requires: the
-	// "!" non-specific tag is given only to a node *lacking* an explicit tag,
-	// so `!!int "017"` and `!!int 017` are one node and cannot differ.
+	// The scanner has already typed a plain scalar under this schema.
+	// It does not type a quoted or a block scalar, so the text of one under a tag is read under Schema.
+	// The nodes !!int "017" and !!int 017 then resolve alike, as YAML 1.2.2 section 3.3.2 requires.
 	//
-	// It is stamped on the node for the same reason LaxTags is: a subtree
-	// handed to a consumer carries how to read it.
+	// Each tag carries its schema, so that a subtree can be read without its document.
 	Schema token.Schema
-	// LaxTags records that the document was read with
-	// [github.com/go-openapi/go-yaml/parser.WithLaxTags], so a consumer that
-	// can fall back to the text should, where it would otherwise reject a tag
-	// naming a type its scalar is not. [TagNode.Resolve] reports it as
-	// [Resolution.Lax].
+	// LaxTags records that the document was read with [github.com/go-openapi/go-yaml/parser.WithLaxTags].
+	// A consumer should then read a scalar as text when its tag does not apply to it, instead of returning an error.
+	// [TagNode.Resolve] reports it as [Resolution.Lax].
 	//
-	// It is stamped on the node instead of kept beside the document, so that a
-	// node handed over on its own -- as DecodeFromNode and
-	// expressions.Path.Read receive one -- carries the policy it was read under.
+	// Each tag carries the policy, so that a node passed on its own,
+	// as to DecodeFromNode or expressions.Path.Read, keeps it.
 	LaxTags bool
 	// Implicit records that the parse built this tag and the document did not write it.
 	//
-	// YAML 1.1 resolves types 1.2's core schema leaves out, and a timestamp is
-	// one: under a "%YAML 1.1" directive, or
-	// [github.com/go-openapi/go-yaml/parser.WithYAMLVersion] at 1.1,
-	// "a: 2001-12-14" resolves to tag:yaml.org,2002:timestamp where under 1.2
-	// it is the string. The tag records which type the scalar resolved to,
-	// where the document wrote nothing.
+	// YAML 1.1 resolves a plain scalar to types that the 1.2 core schema leaves out, such as a timestamp.
+	// Under a "%YAML 1.1" directive,
+	// or [github.com/go-openapi/go-yaml/parser.WithYAMLVersion] at 1.1,
+	// "a: 2001-12-14" resolves to tag:yaml.org,2002:timestamp, and the parser adds the tag to record it.
+	// Under 1.2 it is a string.
 	//
-	// A renderer writing the document back leaves an implicit tag off, since
-	// the source holds none; one reformatting to explicit tags writes it. A
-	// consumer reading types -- the decoder, ToJSON -- reads URI and does not
-	// care which way it arrived.
+	// A renderer that writes the document back leaves an implicit tag out, and one that writes explicit tags adds it.
+	// A consumer that reads types, such as the decoder or ToJSON, reads URI and treats both kinds of tag alike.
 	Implicit bool
 }
 
@@ -202,11 +185,9 @@ func (n *TagNode) String() string {
 // IsMergeKey returns true for "!!merge", and otherwise whether the tagged node is a merge key.
 func (n *TagNode) IsMergeKey() bool {
 	if name, known := token.ReservedTagOf(n.URI); known && name == token.MergeTag {
-		// The tag names the type, and a written tag is not tied to a spec
-		// version: "!!merge << : *a" folds under the core schema, where a bare
-		// "<<" is an ordinary key. Reading through to the value would ask the
-		// wrong question there, since the parser builds a string for the "<<"
-		// it did not resolve.
+		// A written tag sets the type under any spec version:
+		// "!!merge << : *a" merges under the core schema, where a bare "<<" is an ordinary key.
+		// Do not test the value here, since the parser builds a string for a "<<" it did not resolve.
 		return true
 	}
 	if n.Value == nil {

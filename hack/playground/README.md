@@ -59,7 +59,7 @@ JSON.
 Every top-level `const` or `var` set to a raw string literal is a YAML document. The host draws each one with
 compiled go-yaml, not through ixgo, so the documents come back whenever the file parses, even with a type error:
 
-- `tokens`: what `parser.WithTokens` hands over, with their positions;
+- `tokens`: the tokens from `parser.WithTokens`, with their positions;
 - `tree`: the nodes `parser.ParseBytes` builds, with their paths;
 - `json`: `codec.ToJSON` of the stream's first document, or `jsonError`;
 - `spans`: the class `transform/colorize` gives each stretch of source;

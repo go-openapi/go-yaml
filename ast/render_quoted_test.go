@@ -16,12 +16,10 @@ import (
 // TestRenderQuotedScalarsKeepTheirValue covers a line break inside a quoted
 // scalar.
 //
-// A single-quoted scalar has no escapes, and a break written inside one is
-// folded away: one break becomes a space, and n+1 breaks become n breaks.
-// Writing the value's breaks back as bare breaks therefore changed the value on
-// every cycle, and where the closing quote landed in column 1 the result no
-// longer parsed at all. Such a value is written double-quoted, where a break is
-// an escape.
+// A single-quoted scalar has no escapes, and the parser folds the line breaks inside it:
+// one break becomes a space, and n+1 breaks become n breaks.
+// A value that holds a break would therefore change each time it is rendered and read back.
+// The renderer writes it double-quoted, where a break is an escape.
 func TestRenderQuotedScalarsKeepTheirValue(t *testing.T) {
 	tests := map[string]struct {
 		source string

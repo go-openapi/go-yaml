@@ -2,7 +2,7 @@
 title: Encode options
 weight: 40
 description: |
-  The seventeen `EncodeOption`s: layout, quoting, what is left out, anchors
+  The nineteen `EncodeOption`s: layout, quoting, what is left out, anchors
   and comments.
 ---
 
@@ -19,6 +19,8 @@ for an encoder you keep.
 | `UseLiteralStyleIfMultiline(bool)` | a multiline string is written as a literal block, unless it holds a carriage return or a byte order mark, or its first line of text starts with a space |
 | `UseSingleQuote(bool)` | prefers `'` over `"` where a string needs quoting |
 | `JSON()` | writes JSON |
+| `KYAML()` | writes KYAML, the subset of YAML that `kubectl get -o kyaml` writes; see [Write KYAML](../../../examples/encoding/kyaml/) |
+| `KYAMLCompact()` | writes KYAML on one line |
 
 Encoding `{"name": "x", "ports": [80, 443]}`:
 
@@ -35,7 +37,7 @@ Flow(true)   {name: x, ports: [80, 443]}
 JSON()       {"name": "x", "ports": [80, 443]}
 ```
 
-**`Indent` does not move sequence entries.** They sit at their key's column
+**`Indent` does not move sequence entries.** They stay at their key's column
 unless `IndentSequence(true)` is also set, so `Indent(4)` alone changes nothing
 in a document whose only nesting is a sequence. With both:
 
@@ -52,8 +54,7 @@ a:
 | `OmitEmpty()` | as if every field carried `,omitempty` |
 | `OmitZero()` | as if every field carried `,omitzero` |
 
-Both are the tag applied to everything, so they are the fallback for a type whose
-tags you do not control. Prefer the tag where you do.
+Use them for a type whose tags you do not control. Otherwise, prefer the tag.
 
 ## Repeated keys
 
@@ -85,14 +86,14 @@ There is no decode counterpart, so `AutoInt` breaks the round trip on purpose: a
 | `WithSmartAnchor()` | two map values sharing a pointer get an anchor on the first and aliases after; the key name becomes the anchor name, with a suffix on collision |
 | `MarshalAnchor(fn)` | calls `fn` with each `*ast.AnchorNode` as it is written |
 
-Both find an anchor **by the address its value stands at**. A document decoded
-and re-encoded therefore keeps its anchors only where the decode left one value
-behind two names — which is what `ShareAliases` does. Without it, encoding writes
-the shared subtree out twice.
+Both find an anchor **by the address of its value**. To keep the anchors of a
+document through a decode and an encode, decode it with `ShareAliases`, so that an
+alias and its anchor hold the same value. Without it, the encoder writes the shared
+subtree twice.
 
 ## Naming and custom types
 
-`WriteJSONTags(bool)` and `WriteInferredNames(bool)` mirror the decode pair — see
+`WriteJSONTags(bool)` and `WriteInferredNames(bool)` mirror the decode pair. See
 [Struct tags](../struct-tags/). `UseJSONMarshaler()` calls a type's
 `MarshalJSON`. `CustomMarshaler[T]` registers a
 function for one type, for this encode only.

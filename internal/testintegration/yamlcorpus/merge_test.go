@@ -55,21 +55,16 @@ func TestTwoMergeKeysAreAlsoADuplicate(t *testing.T) {
 // TestTheMergeStandsAreMeasuredUnderBothVersions holds the two tables to what
 // the library actually does with each merge shape.
 //
-// The stands were prose until 2026-09-08. TestTheLibraryMatchesItsDeclaredStance
-// re-measures the anchor patterns and reaches nothing here, so
-// TagMergeNonMapping went on saying "refuses" for a week after 8acf11b made a
-// bare "<<" an ordinary key -- which accepts "<<: 1" and refuses nothing.
+// TestTheLibraryMatchesItsDeclaredStance measures the anchor patterns and no merge shape,
+// so this test measures the merge stands.
 //
-// One family, two verdicts, and that is the point of it: "s: &s text" over
-// "d:" over "  <<: *s" is a document under the core schema, where "<<" holds
-// the string, and an error under "%YAML 1.1", where merging a string is no
-// operation. A corpus storing one verdict per document could not carry that.
+// One family has two verdicts:
+// "s: &s text" over "d:" over "  <<: *s" is a document under the core schema,
+// where "<<" holds the string, and an error under "%YAML 1.1", where merging a string is no operation.
+// A corpus storing one verdict per document could not carry that.
 func TestTheMergeStandsAreMeasuredUnderBothVersions(t *testing.T) {
-	// A shape the library is known to read where the rules refuse it. The
-	// register carries the measurement and this test consults it, the way
-	// TestTheLibraryMatchesItsDeclaredStance consults it for the anchor
-	// patterns -- so a departure that closes fails here and gets deleted rather
-	// than sitting on describing a library that has moved on.
+	// A shape the library is known to read where the rules refuse it.
+	// A departure that closes fails this test: delete its entry.
 	declared := map[string]yamlcorpus.Departure{}
 
 	for _, d := range yamlcorpus.Departures {
@@ -122,8 +117,7 @@ func TestTheMergeStandsAreMeasuredUnderBothVersions(t *testing.T) {
 		})
 	}
 
-	// A departure that has stopped departing under every reading is a stale
-	// entry, and a stale entry describes a defect somebody has already fixed.
+	// An entry that departs under neither reading is stale: its defect is fixed.
 	for _, s := range yamlbuild.MergeShapes() {
 		if _, known := declared[s.Name]; known && !departed[s.Name] {
 			t.Errorf("no longer departs under either reading, so its entry is stale: %s", s.Name)

@@ -41,7 +41,8 @@ func CanonicalScalars() Rewrite {
 	return func(n *normalizer) { n.canonical = true }
 }
 
-// redundantTags are the tags whose type the canonical spelling of a node already resolves to.
+// redundantTags maps each tag CanonicalScalars can drop to the type it names,
+// which the canonical text of a node resolves to without the tag.
 var redundantTags = map[string]ast.NodeType{
 	"!!str":   ast.StringType,
 	"!!int":   ast.IntegerType,
@@ -52,7 +53,8 @@ var redundantTags = map[string]ast.NodeType{
 	"!!seq":   ast.SequenceType,
 }
 
-// heldTag is a tag waiting for the piece that shows what it stands on, with the anchor pieces written after it.
+// heldTag holds a tag until the next piece shows which node it applies to,
+// with the anchor pieces written after the tag.
 type heldTag struct {
 	node  *ast.TagNode
 	lead  []byte
@@ -85,8 +87,8 @@ func (n *normalizer) releaseHeldTag(w io.Writer, p Piece) (forced ast.NodeType, 
 
 	switch p.Role {
 	case RoleComment:
-		// "!!str # c" over "0x1": the tag stays, and so does the scalar after the comment. A key after the comment
-		// starts the mapping the tag stands on, and is rewritten.
+		// In "!!str # c" over "0x1", the tag stays, and so does the scalar after the comment.
+		// A key after the comment starts the mapping the tag applies to, and is rewritten.
 		n.keepNext = n.keepNext || keep
 	case RoleValue:
 		keep = keep || n.keepNext
@@ -100,11 +102,12 @@ func (n *normalizer) releaseHeldTag(w io.Writer, p Piece) (forced ast.NodeType, 
 
 // holdTag takes a tag piece under CanonicalScalars, and reports whether it took it.
 //
-// A 1.1 timestamp is written at once: the parser puts an implicit "!!timestamp" on the scalar, and the walk hands
-// the scalar over as the tag's piece. 1.2 reads the text as a string, so the tag is written out.
+// It writes a 1.1 timestamp at once.
+// The parser puts an implicit "!!timestamp" on the scalar, and the walk passes the scalar as the tag's piece.
+// YAML 1.2 reads the text as a string, so holdTag writes the tag out.
 //
-// An explicit tag is held. The walk hands a tag over before the parse reads what the tag stands on, so the next
-// pieces decide whether it goes.
+// It holds an explicit tag.
+// The walk passes a tag before the parse reads the node after it, so the next pieces decide whether the tag is dropped.
 func (n *normalizer) holdTag(w io.Writer, p Piece) (bool, error) {
 	node, ok := p.Node.(*ast.TagNode)
 	if !ok || p.Token == nil {
@@ -126,8 +129,9 @@ func (n *normalizer) holdTag(w io.Writer, p Piece) (bool, error) {
 	return true, nil
 }
 
-// releaseTag writes or drops the held tag, now that p shows what it stands on, and returns the type the tag gives
-// the scalar p holds where the tag goes, or 0. keep reports that the tag stays, so the scalar stays as written.
+// releaseTag writes or drops the held tag, now that p shows which node it applies to.
+// If it drops the tag, it returns the type the tag gives the scalar in p, and otherwise 0.
+// keep reports that the tag stays, so the scalar stays as written.
 func (n *normalizer) releaseTag(w io.Writer, p Piece) (forced ast.NodeType, keep bool, err error) {
 	tag := n.tag
 	n.tag = nil
@@ -139,8 +143,8 @@ func (n *normalizer) releaseTag(w io.Writer, p Piece) (forced ast.NodeType, keep
 		content = p.Node.Type()
 	}
 	scalar := content != ast.MappingType && content != ast.SequenceType
-	// The parser sets the tag's value once it has read a scalar, so a scalar tag goes only from the node it stands
-	// on: "h: !!str" stands on an empty string, and the key after it shows nothing about the tag.
+	// The parser sets the tag's value once it has read a scalar, so drop a scalar tag only when p holds that scalar.
+	// In "h: !!str", the tag applies to an empty string, and the key after it gives no information about the tag.
 	own := !scalar || tag.standsOn(p.Node)
 	drop := want != 0 && own && tagMatches(want, content, p)
 
@@ -173,7 +177,7 @@ func (n *normalizer) releaseTag(w io.Writer, p Piece) (forced ast.NodeType, keep
 	case !scalar:
 		return 0, false, nil
 	case !own:
-		// The tag may stand on p all the same; leave p as written.
+		// The tag may still apply to p, so leave p as written.
 		return 0, true, nil
 	case drop:
 		return want, false, nil
@@ -198,7 +202,7 @@ func (n *normalizer) dropTag(tag *heldTag) {
 		n.filler = append(n.filler, lead...)
 		n.trimLead = true
 	case lastBreakEnd(n.filler) > 0:
-		// The tag stood on a line of its own, and the line goes.
+		// The tag was alone on its line, so remove the line.
 		n.filler = append(n.filler[:lastBreakEnd(n.filler)], trailing[end:]...)
 	case n.atLineStart || !n.written:
 		n.filler = append(n.filler[:0], trailing[end:]...)
@@ -239,7 +243,7 @@ func (t *heldTag) standsOn(node ast.Node) bool {
 	return false
 }
 
-// redundantTagType returns the type a core tag names, or 0 for a tag the canonical spelling cannot stand for.
+// redundantTagType returns the type a core tag names, or 0 for a tag that the canonical text cannot replace.
 //
 // It reads the tag's URI, so "!TAG2!int" under "%TAG !TAG2! tag:yaml.org,2002:" is an int tag, and "!!int" under a
 // "%TAG !!" line that points elsewhere is not.
@@ -252,8 +256,9 @@ func redundantTagType(tag *ast.TagNode) ast.NodeType {
 	return redundantTags[string(keyword)]
 }
 
-// contentType returns what the piece after a tag at depth shows the tag stands on: a mapping or a sequence, the
-// type of a scalar, or 0 where the piece shows nothing a tag can go from.
+// contentType returns the type of the node a tag at depth applies to, read from the piece after the tag:
+// a mapping, a sequence, or the type of a scalar.
+// It returns 0 when the piece does not show a node whose tag can be dropped.
 func contentType(p Piece, depth int, breakBefore bool) ast.NodeType {
 	if p.Token != nil && p.Role == RoleIndicator {
 		switch p.Token.Type {
@@ -266,7 +271,7 @@ func contentType(p Piece, depth int, breakBefore bool) ast.NodeType {
 				return ast.SequenceType
 			}
 		default:
-			// nothing a tag stands on
+			// No other indicator starts a node.
 		}
 
 		return 0
@@ -275,8 +280,8 @@ func contentType(p Piece, depth int, breakBefore bool) ast.NodeType {
 		return 0
 	}
 	if p.Key && breakBefore {
-		// Properties on a line of their own stand on the block mapping below them; on the key's line they stand on
-		// the key.
+		// Properties on a line of their own apply to the block mapping below them.
+		// On the key's line, they apply to the key.
 		return ast.MappingType
 	}
 
@@ -293,8 +298,8 @@ func (t *heldTag) breakAfter(p Piece) bool {
 	return bytes.ContainsAny(last, "\r\n") || bytes.ContainsAny(p.Lead, "\r\n")
 }
 
-// tagMatches reports whether a tag of type want can go from content: the canonical spelling of content resolves to
-// want with no tag.
+// tagMatches reports whether a tag of type want can be dropped from content:
+// the canonical text of content resolves to want with no tag.
 func tagMatches(want, content ast.NodeType, p Piece) bool {
 	switch want {
 	case ast.StringType:
@@ -311,9 +316,9 @@ func tagMatches(want, content ast.NodeType, p Piece) bool {
 	}
 }
 
-// canonicalText returns the canonical spelling of a key or value piece, or nil to leave it as written.
+// canonicalText returns the canonical text of a key or value piece, or nil to leave it as written.
 //
-// forced is the type a tag the rewrite dropped gave the scalar, or 0.
+// forced is the type from a dropped tag, or 0.
 func (n *normalizer) canonicalText(p Piece, forced ast.NodeType) []byte {
 	if p.Node == nil || p.Token == nil {
 		return nil
@@ -339,7 +344,7 @@ func (n *normalizer) canonicalText(p Piece, forced ast.NodeType) []byte {
 			return nil
 		}
 	default:
-		// the scalar's own type stands
+		// Use the scalar's own type.
 	}
 
 	var canonical string
@@ -388,8 +393,7 @@ func (n *normalizer) stringQuote(value string) Quote {
 	return DoubleQuote
 }
 
-// readsAsAnotherType reports whether a plain scalar spelling value reads as something other than a string under
-// YAML 1.1 or YAML 1.2.
+// readsAsAnotherType reports whether YAML 1.1 or YAML 1.2 reads value, written plain, as something other than a string.
 func readsAsAnotherType(value string) bool {
 	if token.ScalarType(value, token.Schema11) != token.StringType ||
 		token.ScalarType(value, token.Schema12) != token.StringType {
@@ -403,11 +407,11 @@ func readsAsAnotherType(value string) bool {
 	return timestamp
 }
 
-// canonicalFloat returns the spelling of a float both versions read alike, or "" to leave the text as written.
+// canonicalFloat returns a text for a float that both versions read alike, or "" to leave the text as written.
 //
-// The text stays where both versions read it as a float, and is read alike: a "_" or a ":" is 1.1 only. Otherwise
-// spellDecimal rewrites the text and keeps its digits. A 1.1 base-60 float such as "20:30.15" is spelled from its
-// float64 value, as encoding/json writes it.
+// It keeps the text when both versions read it as the same float: a "_" or a ":" is 1.1 only.
+// Otherwise spellDecimal rewrites the text and keeps its digits.
+// For a 1.1 base-60 float such as "20:30.15", it writes the float64 value as encoding/json does.
 func canonicalFloat(text string, value any, quotedText bool) string {
 	if !quotedText && readsAsFloat(text) && !strings.ContainsAny(text, "_:") {
 		return text
@@ -492,8 +496,9 @@ func allDigits(s string) bool {
 	return true
 }
 
-// formatFloat spells a 1.1 base-60 float's value as encoding/json does -- plain digits from 1e-6 to 1e21, an exponent
-// outside, with no zero padding in it -- and adds the "." YAML 1.1 reads a float by: 1000 is "1000.0".
+// formatFloat writes the value of a 1.1 base-60 float as encoding/json does:
+// plain digits from 1e-6 to 1e21, and outside that range an exponent without zero padding.
+// It adds the "." that YAML 1.1 requires in a float: 1000 is "1000.0".
 func formatFloat(f float64) string {
 	abs := math.Abs(f)
 	format := byte('f')

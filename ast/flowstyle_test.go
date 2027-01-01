@@ -56,9 +56,9 @@ func TestSetIsFlowStyleReachesUnderAnchorsAndTags(t *testing.T) {
 // TestFlowStyleQuotesAFlowIndicator writes a string holding a flow indicator into a flow collection and reads it
 // back.
 //
-// A plain scalar ends at ',' inside "[...]" and "{...}", and '[' or '{' opens a collection there. [ast.Text] quotes
-// for a block context, and a parsed block scalar is plain wherever it was plain in its block, so "a, b" in a sequence
-// switched to flow came out as "[a, b]": two values for one, and no error.
+// A plain scalar ends at ',' inside "[...]" and "{...}", and '[' or '{' opens a collection there.
+// [ast.Text] quotes for a block context, and a parsed block scalar may be plain, so the renderer adds the quotes.
+// Without them, "a, b" in a sequence switched to flow would render as "[a, b]" and read back as two values.
 func TestFlowStyleQuotesAFlowIndicator(t *testing.T) {
 	t.Parallel()
 

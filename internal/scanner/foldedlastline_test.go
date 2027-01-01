@@ -15,9 +15,9 @@ import (
 // TestAFoldedScalarFoldsALastLineOfOneCharacter covers a folded scalar whose last line is one character the stream
 // ends on.
 //
-// readMultiLineContent folds the break in front of a content line when the line's first character arrives, and a
-// character the stream ends on reaches closeMultiLineAtEOS instead, which did not. "k: >-" over " a" over " b" read as
-// "a\nb", where " bc" as the last line folded, its first character having come the usual way. libfyaml reads "a b".
+// readMultiLineContent folds the break in front of a content line when the line's first character arrives.
+// A character the stream ends on reaches closeMultiLineAtEOS instead, which has to fold the break too.
+// libfyaml reads "k: >-" over " a" over " b" as "a b".
 func TestAFoldedScalarFoldsALastLineOfOneCharacter(t *testing.T) {
 	t.Parallel()
 

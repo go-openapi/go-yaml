@@ -12,8 +12,8 @@ import (
 // expects a key, an [Stream.End] with nothing open, or a [Stream.Close] with a collection still open.
 var ErrStreamOrder = errors.New("a stream call that does not fit the document written so far")
 
-// Stream writes one document in block style as its caller hands it over, a collection boundary or a scalar at a
-// time, and keeps nothing behind what it has written.
+// Stream writes one document in block style, from one call for each collection boundary or scalar,
+// and does not keep what it has written.
 //
 // It writes what [Renderer.Render] writes for the same document built as a tree, every collection in block style
 // and no comments, with the Renderer's [WithIndent] and [WithIndentSequence]. A key past 1,024 characters is written
@@ -27,22 +27,23 @@ var ErrStreamOrder = errors.New("a stream call that does not fit the document wr
 //
 // A key must be a scalar. A collection written as a key returns [ErrStreamOrder].
 //
-// An empty collection is written "{}" or "[]", on the line of its key or its "- ". The stream writes a collection's
-// key or "- " when the first entry arrives, which is the one event of lookahead that decision takes.
+// An empty collection is written "{}" or "[]", on the line of its key or its "- ".
+// To decide that, the stream waits for the first entry before it writes the collection's key or "- ".
 //
 // The stream keeps a node only until it has written it, so a caller may refill a node for the next call, as an encoder
 // does with one scalar node per kind. [Stream.Value] is done with its node when it returns. [Stream.Key] keeps its node
 // until the entry it opens is written: by the next Value, or, when a Begin call follows, by that collection's first
 // entry or its End. A caller that reuses key nodes needs one per open collection.
 //
-// No blank line is written between entries. The Renderer keeps one the author left, read off the tokens of the
-// entry and of its "- ", and a collection handed over as a Begin call has neither.
+// The stream writes no blank line between entries.
+// The Renderer keeps the ones the author left,
+// which it reads from the tokens of the entry, and a Begin call passes no token.
 type Stream struct {
 	r *Renderer
 	w lineWriter
 
 	open []streamFrame
-	// key is the key handed over for the next entry of the innermost mapping, until its value arrives.
+	// key is the key of the next entry of the innermost mapping, kept until its value arrives.
 	key Node
 	// wrote records that something has been written, so the next entry starts a new line.
 	wrote bool
@@ -54,11 +55,11 @@ type Stream struct {
 // streamFrame is a collection the stream has open.
 type streamFrame struct {
 	mapping bool
-	// col is the column its entries start in.
+	// col is the column where its entries start.
 	col int
 	// entries counts the entries written so far.
 	entries int
-	// key is the key this collection is the value of, and nil when it is a sequence entry or the document's node.
+	// key is the mapping key of this collection, and nil when it is a sequence entry or the document's node.
 	key Node
 	// inEntry marks the collection as a sequence entry: its first entry is written on the "- " line.
 	inEntry bool
@@ -71,14 +72,14 @@ func (r *Renderer) Stream(w io.Writer) *Stream {
 	return &Stream{r: r.bare(), w: lineWriter{w: w}}
 }
 
-// BeginMapping opens a mapping: the document's node, the value of the key just handed over, or a sequence entry.
+// BeginMapping opens a mapping: the document's node, the value of the last key, or a sequence entry.
 func (s *Stream) BeginMapping() error { return s.begin(true) }
 
-// BeginSequence opens a sequence: the document's node, the value of the key just handed over, or a sequence entry.
+// BeginSequence opens a sequence: the document's node, the value of the last key, or a sequence entry.
 func (s *Stream) BeginSequence() error { return s.begin(false) }
 
-// Key hands over the key of the next entry of the innermost mapping. Its value follows, as a [Stream.Value] or a
-// collection.
+// Key sets the key of the next entry of the innermost mapping.
+// Its value follows, as a [Stream.Value] or a collection.
 func (s *Stream) Key(key Node) error {
 	if s.err != nil {
 		return s.err
@@ -91,8 +92,8 @@ func (s *Stream) Key(key Node) error {
 	return nil
 }
 
-// Value writes a node whole: the value of the key just handed over, the next entry of the innermost sequence, or the
-// document's own node.
+// Value writes a node whole:
+// the value of the last key, the next entry of the innermost sequence, or the document's own node.
 //
 // The node is usually a scalar. It may also be a subtree the stream takes no events for, such as an anchor, an alias,
 // a tag or a flow collection: Value writes it as [Renderer.Render] writes the same subtree in place, in its own style.
@@ -144,7 +145,7 @@ func (s *Stream) End() error {
 	s.open = s.open[:len(s.open)-1]
 
 	if f.entries == 0 {
-		// Nothing was written for it: it is written whole where its key or its "- " goes, as "{}" or "[]".
+		// The collection is empty and nothing was written for it, so write "{}" or "[]" after its key or its "- ".
 		var empty Node = Sequence(nil, false)
 		if f.mapping {
 			empty = Mapping(nil, false)
@@ -263,14 +264,16 @@ func (s *Stream) fail() error {
 	return s.err
 }
 
-// writeScalarEntry writes "key: value" for a scalar that fits on its key's line, as the Renderer writes the entry,
-// without building a MappingValueNode and joining its pieces. Most entries a Marshal or a FromJSON hands over are of
-// this shape.
+// writeScalarEntry writes "key: value" for a scalar that fits on its key's line.
 //
-// It takes a key and a value that are plain scalars without comments, a key short enough to stay implicit, and a value
-// that renders to one line. For those, Renderer.mappingValue writes the key, the ':' and the value after a space, and
-// nothing else: the blank line it may write above the key is taken off with the entry's lead. It returns false,
-// having written nothing, for any other entry.
+// It writes the entry as the Renderer does, without building a MappingValueNode and joining its pieces.
+// Most entries of a Marshal or a FromJSON have this shape.
+//
+// It accepts a key and a value that are plain scalars without comments, a key short enough to stay implicit,
+// and a value that renders to one line.
+// For those, Renderer.mappingValue writes only the key, the ':', a space and the value:
+// the blank line it may write above the key is removed with the entry's lead.
+// For any other entry, writeScalarEntry writes nothing and returns false.
 func (s *Stream) writeScalarEntry(key MapKeyNode, n Node, col int) bool {
 	if !isPlainScalar(key) || !isPlainScalar(n) || key.GetComment() != nil || n.GetComment() != nil {
 		return false

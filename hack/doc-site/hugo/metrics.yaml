@@ -3,7 +3,7 @@
 # Hand-maintained. The conformance harness should emit this file; until it
 # does, re-run the tests below before changing a number.
 #
-# Verified 2026-11-23 against master, with
+# Verified 2027-01-01 against master, with
 #   go test -v ./internal/ledgers/conformance/
 #
 #   acceptance_*  TestSuiteAcceptance
@@ -18,19 +18,18 @@ params:
         acceptance_valid: 299
         acceptance_invalid: 94
 
-        # YAML test suite through Unmarshal. The 31 cases left out: 20 state
+        # YAML test suite through Unmarshal. The 30 cases left out: 20 state
         # the expectation as out.yaml, which the harness does not read; 9 state
-        # no expectation; 1 !!omap decodes to an ordered map, not to the array
-        # that spells it; 1 !!binary writes canonical base64, where the fixture
+        # no expectation; 1 !!binary writes canonical base64, where the fixture
         # keeps its line breaks.
         decoder_cases: 402
-        decoder_scoreable: 371
-        decoder_passing: 371
+        decoder_scoreable: 372
+        decoder_passing: 372
 
-        # YAML test suite through ToJSON. The 2 that diverge are the same
-        # !!omap and !!binary cases.
+        # YAML test suite through ToJSON. The one that diverges is the
+        # same !!binary case.
         tojson_scoreable: 274
-        tojson_passing: 272
+        tojson_passing: 273
 
         # Every case the parser accepts, rendered, parsed and rendered again.
         roundtrip_cases: 308

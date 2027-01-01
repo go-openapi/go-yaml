@@ -15,10 +15,10 @@ import (
 // TestATabCannotLeadAQuotedOrFlowKey checks that a tab between a block indicator and a quoted or flow key is refused,
 // as it is in front of a plain key.
 //
-// A compact mapping after a '-' or a '?' is introduced by s-indent(m), which is spaces. A quoted key and a flow
-// collection are cut as tokens of their own, so the check on the plain key's buffer did not see the tab in front of
-// them: "?\t'c1' : x" and "-\t\"a\" : 1" were read, and the grammar, yaml/yaml-reference-parser, libfyaml and
-// go.yaml.in/yaml/v3 refuse them.
+// A compact mapping after a '-' or a '?' follows s-indent(m), which is spaces.
+// The scanner cuts a quoted key and a flow collection as tokens of their own,
+// so they need a check apart from the plain key's.
+// The grammar, yaml/yaml-reference-parser, libfyaml and go.yaml.in/yaml/v3 reject "?\t'c1' : x" and "-\t\"a\" : 1".
 func TestATabCannotLeadAQuotedOrFlowKey(t *testing.T) {
 	t.Run("a tab after the indicator is refused", func(t *testing.T) {
 		for _, src := range []string{

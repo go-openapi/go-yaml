@@ -19,11 +19,10 @@ import (
 // document holds: MappingValueNode.Key, MappingValueNode.Value and
 // DocumentNode.Body.
 //
-// The node that knew where the old text was is gone, so the copy cannot be given
-// a bound and is told to drop what it meets before the next token instead. Every
-// case here is one where that drop has to stop somewhere exact: at the break
-// before the next entry, at the spaces in front of a comment, after the last
-// line of a block.
+// The tree no longer holds the node that recorded where the old text ends,
+// so the copy drops the source up to the next token.
+// In each case here it must stop at an exact place:
+// at the break before the next entry, at the spaces in front of a comment, or after the last line of a block.
 func TestVerbatimWritesAReplacedNode(t *testing.T) {
 	t.Parallel()
 
@@ -115,10 +114,9 @@ func TestVerbatimWritesAReplacedNode(t *testing.T) {
 // TestVerbatimKeepsTheCommaAfterAReplacedPairInAFlowSequence replaces the value of a pair written as a flow sequence
 // element, as in "[a: 1, b: 2]".
 //
-// writeComma leaves a ',' to the copy where the text in front of it belongs to a removed node. The replaced value's
-// text read as one, and the copy that took the ',' was dropping that text, so the ',' went with it: "[a: 1, b: 2]"
-// came back "[a: X b: 2]", which does not parse. 114 documents of the extended corpus held the shape, an "!!omap" or
-// a "!!pairs" among them.
+// writeComma leaves a ',' to the copy where the text in front of it belongs to a removed node.
+// The text of a replaced value is not such a text: the copy drops it, and would drop the ',' with it.
+// "[a: X b: 2]" does not parse.
 func TestVerbatimKeepsTheCommaAfterAReplacedPairInAFlowSequence(t *testing.T) {
 	t.Parallel()
 
@@ -205,13 +203,11 @@ func TestVerbatimIndentsAReplacedBlockFromTheDocument(t *testing.T) {
 	}
 }
 
-// TestReplacingAValueDropsTheCommentOnIt records a consequence of where the
-// parser puts a comment rather than a decision the renderer makes.
+// TestReplacingAValueDropsTheCommentOnIt replaces a value that has a comment beside it.
 //
-// "a: 1  # note" attaches the note to the value node and not to the entry, since
-// an entry written the short way has nowhere else to put it. Assigning over the
-// value therefore replaces the node the note belonged to, and the note goes with
-// it. A caller who wants it kept sets it on the node they put in.
+// In "a: 1  # note" the parser sets the comment on the value node and not on the entry,
+// so replacing the value drops the comment.
+// To keep it, set it on the new node.
 func TestReplacingAValueDropsTheCommentOnIt(t *testing.T) {
 	t.Parallel()
 
@@ -229,13 +225,10 @@ func TestReplacingAValueDropsTheCommentOnIt(t *testing.T) {
 	require.Equal(t, "# top\na: replaced\nb: 2\n", out.String())
 }
 
-// TestAssigningOverACollectionEntryReplacesIt checks what VerbatimFile makes of
-// a tree where SequenceNode.Values[i] was assigned over.
+// TestAssigningOverACollectionEntryReplacesIt checks what VerbatimFile writes
+// after an assignment to SequenceNode.Values[i].
 //
-// The entry that was there is no longer in the tree, so its line goes, and the
-// node put in its place is written where it stood. Until the renderer could
-// leave a removed node out, it wrote the old entry back and the tree read as an
-// insertion: "- 1" over "- 9" over "- 2".
+// The line of the old entry goes, and the new node is written in its place.
 func TestAssigningOverACollectionEntryReplacesIt(t *testing.T) {
 	t.Parallel()
 
@@ -278,10 +271,8 @@ func setKey(t *testing.T, f *ast.File, i int, v any) {
 // So are values carrying a tag or an anchor, since replacing one takes the
 // property with it.
 //
-// replacedDocuments is how many that leaves, and it is checked with the three.
-// It follows the corpus and the acceptance line; the three follow the renderer.
-// Zero failures over a set that quietly shrank is not the same result, and only
-// the denominator says which happened.
+// replacedDocuments is how many documents that leaves.
+// The test checks the count too, because zero failures over fewer documents would prove less.
 const replacedDocuments = 1004
 
 func TestReplacingAValueAcrossTheCorpus(t *testing.T) {

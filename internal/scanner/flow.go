@@ -5,21 +5,22 @@ package scanner
 
 import "github.com/go-openapi/go-yaml/token"
 
-// scanFlowDash refuses a '-' that is neither a sequence entry nor the start of a scalar.
+// scanFlowDash returns an error for a '-' that is neither a sequence entry nor the start of a scalar.
 //
-// A plain scalar may begin with '-' only when the character behind it can continue the scalar, and neither the
-// characters structuring a flow collection nor a blank or a line break can. A flow collection has no block sequence
-// entries either, so such a '-' opens nothing at all.
+// A plain scalar may start with '-' only when the next character can continue the scalar.
+// A flow indicator, a blank or a line break cannot.
+// A flow collection has no block sequence entries either, so such a '-' is an error there.
 //
 // Example:
 //
-//	[-]        # refused: the ']' cannot continue a scalar
-//	[-, -]     # refused, twice
-//	[- a]      # refused: the space cannot continue a scalar
-//	[-1, -x]   # both read as scalars, '1' and 'x' continuing the '-'
+//	[-]        # error: the ']' cannot continue a scalar
+//	[-, -]     # error, twice
+//	[- a]      # error: the space cannot continue a scalar
+//	[-1, -x]   # two scalars: '1' and 'x' continue the '-'
 //
-// Outside a flow collection the '-' is a sequence entry, so this returns nil there and the entry scan claims it.
-// Inside one, a '-' before a blank was left to that scan: "[- a]" read as [[a]] and "{a: -" over "}" as {a: [null]}.
+// Outside a flow collection scanFlowDash returns nil, and scanSequence reads the '-' as a sequence entry.
+// Inside one, leaving a '-' before a blank to scanSequence would read "[- a]" as [[a]],
+// and "{a: -" over "}" as {a: [null]}.
 func (s *Scanner) scanFlowDash(ctx *Context) error {
 	if ctx.existsBuffer() || !s.isFlowMode() || s.inAnchorName('-') {
 		return nil
@@ -35,14 +36,15 @@ func (s *Scanner) scanFlowDash(ctx *Context) error {
 	return s.refuse(ctx, '-', "'-' is not a scalar, and a flow collection has no sequence entries")
 }
 
-// scanFlowQuestion refuses a '?' inside a flow collection that a flow indicator follows.
+// scanFlowQuestion returns an error for a '?' followed by a flow indicator, inside a flow collection.
 //
-// ns-plain-first [126] opens a plain scalar with a '?' only before an ns-plain-safe character, which leaves out the
-// flow indicators [129]. An explicit key's '?' needs a separation after it ([142], [150]). So nothing reads the '?' of
-// "[?]", "{?}", "[?, a]" or "{a: ?}", and each was read as the scalar "?". "[? ]", "[?" over "]" and "[?x]" stay as
-// they were: an empty pair, an empty pair, and the scalar "?x".
+// ns-plain-first [126] starts a plain scalar with a '?' only before an ns-plain-safe character,
+// which excludes the flow indicators [129].
+// The '?' of an explicit key needs a separation after it ([142], [150]).
+// So no production reads the '?' of "[?]", "{?}", "[?, a]" or "{a: ?}".
+// The function accepts "[? ]" and "[?" over "]", which are an empty pair, and "[?x]", which is the scalar "?x".
 //
-// A '?' inside an anchor or alias name is the name's: "[&? x, *?]" reads ["x", "x"].
+// A '?' inside an anchor or alias name belongs to the name: "[&? x, *?]" reads ["x", "x"].
 func (s *Scanner) scanFlowQuestion(ctx *Context) error {
 	if ctx.existsBuffer() || !s.isFlowMode() || s.inAnchorName('?') {
 		return nil
@@ -57,9 +59,9 @@ func (s *Scanner) scanFlowQuestion(ctx *Context) error {
 	return s.refuse(ctx, '?', "'?' is not a scalar, and an explicit key needs a space after it")
 }
 
-// enterFlow records what a flow collection's continuation lines must clear.
+// enterFlow records the position of a flow collection and the indentation its continuation lines must exceed.
 //
-// Only the outermost one matters: a collection nested inside another is already past the indentation its parent required.
+// Only the outermost collection counts: a nested one is already past the indentation its parent required.
 func (s *Scanner) enterFlow(ctx *Context) {
 	if s.isFlowMode() {
 		return
@@ -68,7 +70,7 @@ func (s *Scanner) enterFlow(ctx *Context) {
 	s.flowOpenOffset, s.flowOpenLine = ctx.idx, s.line
 }
 
-// isFlowMode reports whether the scan stands inside a flow collection, of either kind.
+// isFlowMode reports whether the scan is inside a flow sequence or a flow mapping.
 func (s *Scanner) isFlowMode() bool {
 	return s.startedFlowSequenceNum > 0 || s.startedFlowMapNum > 0
 }
@@ -90,20 +92,20 @@ func (s *Scanner) scanFlowMapStart(ctx *Context) bool {
 	return true
 }
 
-// scanFlowMapEnd hands a '}' over as a token inside any flow collection, and leaves it to a plain scalar outside one.
+// scanFlowMapEnd reads a '}' as a token inside any flow collection, and returns false outside one.
 //
-// A plain scalar inside a flow collection holds no flow indicator (ns-plain-safe(c) in YAML 1.2), so a '}' ends it
-// even where no flow mapping is open. Kept as text, "[b}]" read as the sequence ["b}"] where yaml.v3 and the spec
-// refuse it. The parser rejects the '}' that closes no mapping.
+// A plain scalar inside a flow collection holds no flow indicator (ns-plain-safe(c) in YAML 1.2),
+// so a '}' ends it even where no flow mapping is open.
+// As text, it would make "[b}]" read as the sequence ["b}"], which yaml.v3 and the spec reject.
 //
-// A '}' while a flow sequence is the innermost collection open is refused here: "[{a]}" and "[}]" close the wrong
-// collection.
+// scanFlowMapEnd returns an error for a '}' when the innermost open collection is a flow sequence:
+// "[{a]}" and "[}]" close the wrong collection.
 func (s *Scanner) scanFlowMapEnd(ctx *Context) (bool, error) {
 	if !s.isFlowMode() {
 		return false, nil
 	}
 	if !s.closesInnermostFlow('{') {
-		// The closer ends a plain scalar under way, as it does where it may stand, so the scalar goes over first.
+		// The closer ends the current plain scalar, as a valid closer does, so emit that scalar first.
 		s.addBufferedTokenIfExists(ctx)
 
 		return false, s.refuse(ctx, '}', "found '}' where ']' closes a flow sequence")
@@ -138,16 +140,18 @@ func (s *Scanner) scanFlowArrayStart(ctx *Context) bool {
 	return true
 }
 
-// scanFlowArrayEnd hands a ']' over as a token, as [Scanner.scanFlowMapEnd] does a '}': "{a: b]}" read the value
-// "b]". Outside a flow collection a ']' continues a plain scalar under way, and opens nothing otherwise.
+// scanFlowArrayEnd reads a ']' as a token inside any flow collection, as [Scanner.scanFlowMapEnd] does a '}'.
+// As text, it would make "{a: b]}" read the value "b]".
+// Outside a flow collection a ']' continues the current plain scalar, and is an error where there is none.
 //
-// A ']' while a flow mapping is the innermost collection open is refused here: "[{]}" closes the wrong collection.
+// scanFlowArrayEnd returns an error
+// for a ']' when the innermost open collection is a flow mapping: "[{]}" closes the wrong collection.
 func (s *Scanner) scanFlowArrayEnd(ctx *Context) (bool, error) {
 	if ctx.existsBuffer() && !s.isFlowMode() {
 		return false, nil
 	}
 	if !s.closesInnermostFlow('[') {
-		// The closer ends a plain scalar under way, as it does where it may stand, so the scalar goes over first.
+		// The closer ends the current plain scalar, as a valid closer does, so emit that scalar first.
 		s.addBufferedTokenIfExists(ctx)
 
 		return false, s.refuse(ctx, ']', "found ']' where '}' closes a flow mapping")
@@ -165,11 +169,10 @@ func (s *Scanner) scanFlowArrayEnd(ctx *Context) (bool, error) {
 	return true, nil
 }
 
-// closesInnermostFlow reports whether a closer for the collection opened by opener may stand here, and pops that
-// collection when it may.
+// closesInnermostFlow reports whether the closer for opener is valid here, and if so pops the innermost collection.
 //
-// With no flow collection open the closer stands outside every one, and the parser refuses the closer that closes
-// nothing. Otherwise it must close the innermost collection.
+// With no flow collection open it returns true, and the parser rejects the closer.
+// Otherwise the closer must match the innermost collection.
 func (s *Scanner) closesInnermostFlow(opener byte) bool {
 	n := len(s.flowOpen)
 	if n == 0 {

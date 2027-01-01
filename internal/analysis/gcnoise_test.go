@@ -20,11 +20,8 @@ import (
 
 // parsers are the builds a measurement is taken over.
 //
-// It held two while a candidate was being measured against the frozen copy it
-// would replace. The candidate shipped, so there is one build left -- but the
-// loops below stay a range over this slice, because a candidate's memory
-// activity means little on its own and everything against the parser it would
-// replace. Add the second entry and both tables report the pair again.
+// The loops below range over this slice, so that a candidate parser can be measured beside the current one.
+// Add it as a second entry, and both tables report the pair.
 var parsers = []struct {
 	name  string
 	parse func([]byte) (*ast.File, error)

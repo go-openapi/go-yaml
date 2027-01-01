@@ -21,11 +21,11 @@ import (
 )
 
 func toJSON(src []byte, opts ...parser.Option) ([]byte, error) {
-	// On the workload corpus the JSON is between half the source and a little
-	// under it: 0.51x on golang_source, 0.93x on twitter_status. One allocation
-	// of the source's length therefore holds all of it. Growing from nothing
-	// cost more than the text itself: appendJSONString made a quarter of the
-	// conversion's allocations, almost all of them from doubling.
+	// On the workload corpus, the size of the JSON is between half the source and a little under it:
+	// 0.51x on golang_source, 0.93x on twitter_status.
+	// One allocation of the source's length therefore holds all of it.
+	// Without it, appendJSONString makes a quarter of the conversion's allocations,
+	// almost all of them to double the buffer.
 	out := make([]byte, 0, len(src))
 
 	tokens := ToJSONTokens(src, opts...)
@@ -44,9 +44,8 @@ func toJSON(src []byte, opts ...parser.Option) ([]byte, error) {
 // appendJSONToken writes one token as JSON text, with the separator in front of
 // it, and reports whether the next token takes a comma.
 //
-// No token stands for a "," or a ":", so appendJSONToken writes them back. It
-// writes a comma in front of anything that follows a value or a closer, and a
-// colon after a key.
+// The tokens do not include "," and ":", so appendJSONToken adds them:
+// a comma in front of anything that follows a value or a closer, and a colon after a key.
 func appendJSONToken(out []byte, tok JSONToken, comma bool) ([]byte, bool) {
 	switch tok.Kind {
 	case JSONObjectEnd:
@@ -81,18 +80,16 @@ func appendJSONToken(out []byte, tok JSONToken, comma bool) ([]byte, bool) {
 // tagReader reads the node under a tag. err holds the error when the tag names a
 // kind its node is not.
 //
-// tagReader is all that is left of a second reading of the document. ToJSON
-// writes the tokens handed over by ToJSONTokens, so the two converters share
-// this reading as code and everything else as tokens.
+// Only jsonTokener uses it: [ToJSON] writes the tokens of [ToJSONTokens], and reads no tag itself.
 type tagReader struct {
 	err error
 }
 
 // scalarToken returns the JSON token for one scalar node.
 //
-// It reads the node's own fields instead of the any returned by GetValue.
-// Boxing a string costs one allocation per string, and a document is mostly
-// strings: ast.StringNode.GetValue made 9% of a conversion's allocations.
+// It reads the node's own fields and does not call GetValue, which returns an any.
+// Boxing a string costs one allocation, and a document is mostly strings:
+// ast.StringNode.GetValue would make 9% of a conversion's allocations.
 func scalarToken(n ast.Node) JSONToken {
 	switch t := n.(type) {
 	case *ast.StringNode:
@@ -105,12 +102,10 @@ func scalarToken(n ast.Node) JSONToken {
 		return JSONToken{Kind: JSONNull}
 	case *ast.FloatNode:
 		if tk := t.GetToken(); tk != nil {
-			// Keep the digits the document wrote, where JSON spells the number
-			// the same way. Reading them into a float64 and writing them back
-			// rounds them to float64 precision: "0.1234567890123456789012345"
-			// came out as 0.12345678901234568, seventeen digits of twenty-five,
-			// for a value JSON can carry whole. The token takes the source's own
-			// string, so nothing is parsed and nothing is copied.
+			// Keep the digits of the document when they are a valid JSON number.
+			// Reading them into a float64 and writing them back rounds them:
+			// "0.1234567890123456789012345" comes out as 0.12345678901234568, seventeen digits of twenty-five.
+			// The token takes the source's own string, so nothing is parsed or copied.
 			if isJSONNumber(tk.Value) {
 				return numberToken(tk.Value)
 			}
@@ -126,9 +121,8 @@ func scalarToken(n ast.Node) JSONToken {
 	case *ast.IntegerNode:
 		if tk := t.GetToken(); tk != nil {
 			if isJSONNumber(tk.Value) {
-				// Keep the digits the document wrote, where JSON spells the
-				// integer the same way. "-0" is a JSON number, and reading it
-				// through strconv writes it back as "0", a different literal.
+				// Keep the digits of the document when they are a valid JSON integer.
+				// "-0" is a JSON number, and reading it with strconv would write it back as "0", a different literal.
 				return numberToken(tk.Value)
 			}
 			if u, negative, ok := token.ParseWholeNumber(tk.Value, tk.Type); ok {
@@ -153,14 +147,13 @@ func scalarToken(n ast.Node) JSONToken {
 	}
 }
 
-// numberToken returns a number token for digits already spelled as JSON spells them.
+// numberToken returns a number token for digits that are already a valid JSON number.
 func numberToken(digits string) JSONToken {
 	return JSONToken{Kind: JSONNumber, Value: digits}
 }
 
-// name returns the string that names a mapping entry when tok is its key. JSON
-// names a member with a string, so a number is named by its digits and a bool
-// by its word.
+// name returns the name of a mapping entry whose key is tok.
+// A JSON member name is a string, so it returns the digits of a number, and "true" or "false" for a bool.
 func (tok JSONToken) name() string {
 	switch tok.Kind {
 	case JSONKey, JSONString, JSONNumber:
@@ -172,32 +165,26 @@ func (tok JSONToken) name() string {
 	}
 }
 
-// taggedValue returns the JSON token for a tagged scalar, and reports whether the
-// tag names a scalar type at all.
+// taggedValue returns the JSON token of a tagged scalar, and reports whether the tag names a scalar type.
 //
-// [ast.TagNode.Resolve] makes the decision, not taggedValue. Before Resolve, the
-// converter and the decoder each read the tag on their own and gave different
-// answers: one rejected "!!timestamp not-a-date" and the other wrote it as
-// "not-a-date". taggedValue now only converts. The converter writes the date
-// as the document wrote it, where the decoder builds a time.Time, and both call
-// Resolve first.
+// [ast.TagNode.Resolve] decides whether the tag applies,
+// for taggedValue and for the decoder alike, so both reject "!!timestamp not-a-date".
+// taggedValue only converts the value: it writes a date as a string, where the decoder builds a time.Time.
 //
-// A "%TAG" line can give the handle a prefix of the document's own. "!!int"
-// under such a line names the document's type, not YAML's. Resolve reads the
-// URI and returns it unresolved, and the value is written as it stands.
+// A "%TAG" line can give a handle another prefix.
+// "!!int" under such a line names a type of the document, and not YAML's.
+// Resolve reads the URI and returns it unresolved, and the value is written as if it had no tag.
 //
-// key marks a tag that stands as a mapping key. A key is a string named after
-// the value, as a bare key is: "!!float 1e3" names its entry 1000.0, as "1e3"
-// does. A float key is therefore read into a value first, while a float value
-// is written from its digits.
+// key marks a tag written on a mapping key.
+// A key takes the canonical name of its value, as a bare key does: "!!float 1e3" names its entry 1000.0, as "1e3" does.
+// taggedValue therefore reads a float key into a value, and writes a float value from its digits.
 func (w *tagReader) taggedValue(t *ast.TagNode, key bool) (JSONToken, bool) {
 	res := t.Resolve()
 
 	switch res.Verdict {
 	case ast.TagUnresolved:
-		// A local tag, a foreign one, or a name YAML's repository does not
-		// define. The node is written by its kind, and the empty node is the
-		// empty string, as Decoder.nodeToValue reads it.
+		// A local tag, a foreign one, or a name YAML's repository does not define.
+		// Write the node by its kind, and the empty node as the empty string, as Decoder.nodeToValue reads it.
 		if res.Empty {
 			return JSONToken{Kind: JSONString, Value: ""}, true
 		}
@@ -210,8 +197,7 @@ func (w *tagReader) taggedValue(t *ast.TagNode, key bool) (JSONToken, bool) {
 		return JSONToken{}, false
 	case ast.TagValueMismatch:
 		if res.Lax {
-			// parser.WithLaxTags: the scalar's text replaces the value the tag
-			// could not read from it.
+			// Under parser.WithLaxTags, the scalar's text replaces a value the tag cannot read.
 			return JSONToken{Kind: JSONString, Value: res.Text}, true
 		}
 
@@ -251,14 +237,13 @@ func (w *tagReader) taggedValue(t *ast.TagNode, key bool) (JSONToken, bool) {
 	case token.BinaryTag:
 		return binaryToken(res.Text), true
 	case token.TimestampTag:
-		// JSON has no date, so a timestamp is written as a string. The string
-		// holds the instant, not the text that spelled it.
+		// JSON has no date, so a timestamp is written as a string.
+		// The string holds the instant in RFC 3339, and not the source text.
 		//
-		// yaml.org/type/timestamp.html admits a "t" for the "T", a space for
-		// it, a date with no time at all and a zone as short as "-5". RFC 3339
-		// spells none of these, so writing the text converted one instant
-		// written two ways into two strings. The value converter writes the
-		// time.Time built by the decoder, in RFC 3339.
+		// yaml.org/type/timestamp.html accepts a "t" or a space for the "T", a date with no time,
+		// and a zone as short as "-5".
+		// RFC 3339 accepts none of these.
+		// Writing the source text would give two strings for one instant written two ways.
 		//
 		// Resolve has read the timestamp already, so this cannot fail.
 		stamp, _ := token.ParseTimestamp(res.Text)
@@ -271,15 +256,14 @@ func (w *tagReader) taggedValue(t *ast.TagNode, key bool) (JSONToken, bool) {
 	}
 }
 
-// tagZeroToken returns the JSON token for a tag with no value under it, as
-// [tagZero] returns the decoder's value.
+// tagZeroToken returns the JSON token of a tag with no value under it.
+// For the decoder, [tagZero] returns the same value.
 func tagZeroToken(tag token.ReservedTagKeyword) JSONToken {
 	switch tag {
 	case token.StringTag:
 		return JSONToken{Kind: JSONString}
 	case token.BinaryTag:
-		// "!!binary" with nothing after it gives the empty byte string. Its
-		// base64 spelling has no characters at all.
+		// "!!binary" with nothing after it gives the empty byte string, whose base64 text is empty.
 		return JSONToken{Kind: JSONString}
 	default:
 		return JSONToken{Kind: JSONNull}
@@ -292,36 +276,32 @@ func (w *tagReader) fail(err error) {
 	}
 }
 
-// taggedInteger reads the whole number under a "!!int". A text that is not a
-// number at all reads as zero, and one written as a float keeps its whole part:
-// "!!int 3.7" gives 3.
+// taggedInteger returns the whole number under a "!!int".
+// It returns 0 for a text that is not a number, and the whole part of one written as a float: "!!int 3.7" gives 3.
 func taggedInteger(text string, schema token.Schema) any {
 	base, ok := token.IntegerBase(text, schema)
 	if !ok {
-		// ast.Resolve reported a mismatch, and the conversion returned an
-		// error before this. No text with unreadable digits reaches here.
+		// This never runs: for a text with unreadable digits, ast.TagNode.Resolve reports a mismatch,
+		// and the conversion returns an error before this call.
 		return int64(0)
 	}
 	if n, parsed := token.ParseInteger(text, base); parsed {
 		return n
 	}
 	if b, big := token.ParseBigInteger(text, base); big {
-		// A number wider than a machine word keeps its digits, as the same
-		// number does untagged. strconv.AppendInt on an int64 wrote
-		// "!!int 123456789012345678901" out as math.MinInt64.
+		// A number wider than a machine word keeps its digits, as the same number does untagged.
+		// An int64 would give math.MinInt64 for "!!int 123456789012345678901".
 		return b
 	}
 
 	return int64(0)
 }
 
-// taggedFloat reads the number under a "!!float", keeping the width the number
-// needs.
+// taggedFloat returns the number under a "!!float", as a float64, or as a *big.Float when it needs one.
 //
-// strconv.ParseFloat returns ErrRange for a number outside float64, with an
-// infinity or a zero. Writing that value gave "0.0" for "!!float 1e+310" and for
-// "!!float 1e-400" alike. token.ParseBigFloat reads both, and the untagged
-// spellings already convert through it.
+// Outside the range of float64, strconv.ParseFloat returns an infinity or a zero.
+// Writing that value would give the wrong number for "!!float 1e+310" and for "!!float 1e-400".
+// token.ParseBigFloat reads both, as it does for the untagged numbers.
 func taggedFloat(text string, schema token.Schema) any {
 	base, ok := token.FloatBase(text, schema)
 	if !ok {
@@ -340,9 +320,9 @@ func taggedFloat(text string, schema token.Schema) any {
 		// nothing to do
 	}
 	if base.IsInteger() {
-		// A whole number under "!!float". The digits are read in the base set
-		// by the schema, so "!!float 017" gives 15 under 1.1, and then widened.
-		// Sniffing the text again under 1.2 wrote 0 for every base but decimal.
+		// A whole number under "!!float".
+		// Read the digits in the base set by the schema, then widen the number: "!!float 017" gives 15 under 1.1.
+		// Reading the text under 1.2 would give 0 for every base but decimal.
 		return integerAsFloat(text, base)
 	}
 	if f, parsed := token.ParseFloat(text, base); parsed {
@@ -378,20 +358,17 @@ func integerAsFloat(text string, base token.Type) any {
 
 // valueToken returns the JSON token for one Go value.
 //
-// A number keeps its digits whatever its width. JSON bounds neither integers nor
-// floats: RFC 8259 §6 leaves the range to the reader. A value too wide for a
-// machine word arrives as a *big.Int or a *big.Float, and valueToken writes it
-// with its digits intact. The reader decides what to do with it. encoding/json
-// rejects a number past 1e308 into a float64 and rounds one below 1e-324 to
-// zero. A reader that needs either uses json.Number.
+// A number keeps its digits whatever its width, because JSON bounds neither integers nor floats:
+// RFC 8259 section 6 leaves the range to the reader.
+// valueToken writes a *big.Int or a *big.Float, for a value too wide for a machine word, with all its digits.
+// encoding/json rejects a number past 1e308 into a float64, and rounds one below 1e-324 to zero.
+// A reader that needs either uses json.Number.
 //
-// Infinity and NaN are the exception, and not because of width: JSON has no
-// spelling for them at all. They become null, where encoding/json returns an
-// error instead of writing them.
+// Infinity and NaN become null, because JSON cannot write them.
+// encoding/json returns an error for them.
 //
-// v holds one of the closed set of types handed over by a scalar node or a tag:
-// those returned by ast.ScalarNode.GetValue, and by taggedInteger and
-// taggedFloat. Any other type gives null.
+// v has one of the types that ast.ScalarNode.GetValue, taggedInteger and taggedFloat return.
+// Any other type gives null.
 func valueToken(v any) JSONToken {
 	switch t := v.(type) {
 	case nil:
@@ -425,11 +402,11 @@ func valueToken(v any) JSONToken {
 	}
 }
 
-// floatToken calls valueToken for a value that YAML read as a float.
+// floatToken returns the JSON token for a value that YAML read as a float.
 //
-// JSON has one number type, so 1.0 and 1 are the same value. But a document that
-// wrote a float should still hold one when converted back to YAML, and a bare
-// "1" reads as an integer. floatToken keeps the fractional part for that.
+// It keeps a fractional part: 1.0 is written "1.0".
+// JSON has one number type, so 1.0 and 1 are the same value there,
+// but a bare "1" would read as an integer when the JSON is converted back to YAML.
 func floatToken(v any) JSONToken {
 	tok := valueToken(v)
 	if tok.Kind == JSONNumber {
@@ -439,8 +416,8 @@ func floatToken(v any) JSONToken {
 	return tok
 }
 
-// float64Token does the work of floatToken for a value already read as a
-// float64. Every float of a document that fits in a float64 takes this path.
+// float64Token is floatToken for a float64.
+// Every float of a document that fits in a float64 takes this path.
 func float64Token(f float64) JSONToken {
 	if math.IsInf(f, 0) || math.IsNaN(f) {
 		return JSONToken{Kind: JSONNull}
@@ -449,12 +426,12 @@ func float64Token(f float64) JSONToken {
 	return numberToken(withFraction(strconv.FormatFloat(f, 'g', -1, 64)))
 }
 
-// isJSONNumber reports whether text is a number JSON spells the same way.
+// isJSONNumber reports whether text is a valid JSON number.
 //
-// YAML writes several floats JSON does not: ".5" and "5." leave a side of the
-// point empty, "+1.0" carries a sign JSON has no place for, "007.5" leads with
-// a zero, ".inf" and ".nan" are words, and YAML 1.1 puts "_" between digits.
-// Each of those is converted instead of copied.
+// YAML accepts several floats that JSON rejects:
+// ".5" and "5." have no digit on one side of the point, "+1.0" has a plus sign,
+// "007.5" has leading zeros, ".inf" and ".nan" are words, and YAML 1.1 allows "_" between digits.
+// The caller converts those instead of copying them.
 func isJSONNumber(text string) bool {
 	i := 0
 	if i < len(text) && text[i] == '-' {
@@ -490,17 +467,17 @@ func isJSONNumber(text string) bool {
 	return i == len(text)
 }
 
-// decimalJSON rewrites the text of a decimal float, or of a decimal integer
-// under "!!float", as JSON spells a number. It reports false for any other text.
+// decimalJSON rewrites the text of a decimal float, or of a decimal integer under "!!float", as a JSON number.
+// It reports false for any other text.
 //
-// JSON's number grammar is narrower than YAML's: no "+", no leading zero, a
-// digit on each side of a point, no "_". Rewriting the text keeps every digit
-// the document wrote. When the number was read into a Go value first, it was
-// rounded to the value's precision: "+0.12345678901234567890123" came out as
-// 0.12345678901234568. It was also respelled, ".5e10" as 5e+09. A number past
-// 1e±1000, which the decoder reads as an infinity or zero, was written as null
-// or 0.0. YAML 1.1's base-60 floats and its octal, hex and binary integers still
-// go through their value.
+// JSON's number grammar is narrower than YAML's: no "+", no leading zero, a digit on each side of a point, no "_".
+//
+// Rewriting the text keeps every digit of the source.
+// Reading the number into a Go value rounds it:
+// "+0.12345678901234567890123" would come out as 0.12345678901234568, and ".5e10" as 5e+09.
+// A number past 1e+1000 or under 1e-1000,
+// which the decoder reads as an infinity or zero, would be written as null or 0.0.
+// YAML 1.1's base-60 floats, and its octal, hex and binary integers, are still converted through their value.
 func decimalJSON(text string, typ token.Type) (string, bool) {
 	if typ != token.FloatType && typ != token.IntegerType {
 		return "", false
@@ -513,10 +490,9 @@ func decimalJSON(text string, typ token.Type) (string, bool) {
 	return withFraction(spelled), true
 }
 
-// jsonNumberText rewrites a YAML decimal float as JSON spells it: no "+", no
-// "_", one digit at least and no leading zero before the point, and no point
-// with nothing after it. It reports false when the result is not a JSON
-// number.
+// jsonNumberText rewrites a YAML decimal float as a JSON number:
+// no "+", no "_", at least one digit and no leading zero before the point, and no point with nothing after it.
+// It reports false when the result is not a JSON number.
 func jsonNumberText(text string) (string, bool) {
 	s := strings.ReplaceAll(text, "_", "")
 
@@ -557,8 +533,7 @@ func jsonNumberText(text string) (string, bool) {
 	return out, isJSONNumber(out)
 }
 
-// digitsFrom reads one or more digits from text[i:] and returns the index where
-// they end, or -1 when there are none.
+// digitsFrom returns the index just past the digits at the start of text[i:], or -1 when there are none.
 func digitsFrom(text string, i int) int {
 	start := i
 	for i < len(text) && text[i] >= '0' && text[i] <= '9' {
@@ -588,15 +563,10 @@ func withFraction(digits string) string {
 // canonical form: the same characters, without the line breaks allowed by
 // RFC 2045.
 //
-// JSON has no binary type and no way to spell arbitrary bytes, because a JSON
-// string is UTF-8. The token therefore carries the encoded text. encoding/json
-// writes the same for a []byte, and JSON APIs commonly use it for binary data. The bytes
-// are not decoded and re-encoded. The document already holds the canonical
-// spelling apart from the breaks, and ast.TagNode.Resolve has already read it as
-// base64, so writing the text back cannot invent a spelling.
-//
-// binaryToken used to write a sequence of the byte values: "!!binary aGVsbG8="
-// gave [104,101,108,108,111]. No other JSON writer produces that.
+// JSON has no binary type, and a JSON string is UTF-8, so it cannot hold arbitrary bytes.
+// The token therefore holds the encoded text, as encoding/json writes a []byte.
+// binaryToken does not decode the bytes and encode them again:
+// ast.TagNode.Resolve has already read the text as base64, and only the line breaks differ from the canonical form.
 func binaryToken(text string) JSONToken {
 	canonical := token.CanonicalBase64(text)
 	if _, err := base64.StdEncoding.DecodeString(canonical); err != nil {
@@ -624,7 +594,7 @@ func appendJSONString(out []byte, s string) []byte {
 	return append(out, text...)
 }
 
-// plainJSONString reports whether s may be written between quotes as it stands.
+// plainJSONString reports whether s can be written between quotes without an escape.
 func plainJSONString(s string) bool {
 	for i := range len(s) {
 		if c := s[i]; c < 0x20 || c > 0x7e || c == '"' || c == '\\' {

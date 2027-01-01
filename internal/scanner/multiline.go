@@ -14,9 +14,9 @@ import (
 
 // scanMultiLine reads one character of a block scalar's content.
 //
-// Six things a character can be, and the switch below is that list.
-// The indentation the header announced decides between most of them: a space at the head of a line is indentation until
-// the block's width is reached and content after it, and a tab is refused in the first case and kept in the second.
+// The indentation of the block decides most of the cases below.
+// A space at the start of a line is indentation up to the block's width, and content after it.
+// A tab is an error inside that width, and content after it.
 func (s *Scanner) scanMultiLine(ctx *Context, c rune) error {
 	state := ctx.getMultiLineState()
 
@@ -35,8 +35,7 @@ func (s *Scanner) scanMultiLine(ctx *Context, c rune) error {
 		s.readMultiLineBreak(ctx, state, c)
 
 	case s.isFirstCharAtLine && c == ' ':
-		// Still inside the indentation the header announced, or a space past
-		// it, which is content.
+		// addIndent returns true for a space past the indentation, which is content.
 		if state.addIndent(ctx, s.column) {
 			state.beganSpace(s.pos())
 		}
@@ -46,12 +45,15 @@ func (s *Scanner) scanMultiLine(ctx *Context, c rune) error {
 		return s.refuseMultiLine(ctx, "found a tab character where an indentation space is expected")
 
 	case s.isFirstCharAtLine && c == '\t' && state.firstLineIndentColumn == 0:
-		// Past the parent's column on the first content line, so the tab is the first character of the content and
-		// settles the content's column. Left to the character after it, the column fell one too far: "k: |" over " \tx"
-		// over " \ty" refused the second tab, and over "  y" read "\tx\ny\n" for "\tx\n y\n".
+		// The tab is past the parent's column on the first content line,
+		// so it is the first character of the content and sets the content's column.
+		// If the next character set it, the column would be one too far:
+		// "k: |" over " \tx" over " \ty" would be rejected at the second tab,
+		// and over "  y" it would read "\tx\ny\n" instead of "\tx\n y\n".
 		//
-		// The line's own column is still left to that character, as for any line opening with a tab: a folded scalar
-		// keeps the break around a line that opens with white space, and folds lines standing at one column.
+		// The next character still sets the line's own column, as for any line that starts with a tab:
+		// a folded scalar keeps the break around a line that starts with white space,
+		// and folds lines at the same column.
 		if err := state.validateIndentAfterSpaceOnly(s.column); err != nil {
 			return s.refuseMultiLine(ctx, err.Error())
 		}
@@ -60,15 +62,15 @@ func (s *Scanner) scanMultiLine(ctx *Context, c rune) error {
 		fallthrough
 
 	case c == '\t' && !state.isIndentColumn(s.column):
-		// Past the indentation, so the tab is content and is kept as written.
+		// The tab is past the indentation, so it is content and is kept as written.
 		ctx.addBufWithTab(c)
 		if s.isFirstCharAtLine {
-			// A content tab among the line's leading whitespace opens a blank block's content, as a space past the
-			// indentation does: "|" over an empty line and "\t " started at the space, past the tab.
+			// A content tab in the line's leading whitespace starts the content of a blank block,
+			// as a space past the indentation does.
+			// Without this, "|" over an empty line and "\t " would start at the space, after the tab.
 			state.beganSpace(s.pos())
-			// Among the line's leading whitespace, the tab counts one column of it, as the scan loop's tab arm
-			// counts one: indentNum and the column moved apart at it, and "  \t bar" under ">" read indentNum 2
-			// at column 4.
+			// In leading whitespace the tab adds one to indentNum, as in the tab case of the scan loop.
+			// Without this, indentNum would be 2 at column 4 for "  \t bar" under ">".
 			s.indentNum++
 		}
 		s.progressColumn(ctx, 1)
@@ -80,10 +82,9 @@ func (s *Scanner) scanMultiLine(ctx *Context, c rune) error {
 	return nil
 }
 
-// normalizeMultiLineBreak reads CR and CRLF as the LF the rest of the scan works in, taking the second byte of a CRLF
-// with it.
+// normalizeMultiLineBreak returns LF for a CR or a CRLF, and steps over the second byte of a CRLF.
 //
-// The origin buffer keeps both bytes: the value is normalized, the text the document wrote is not.
+// The origin keeps both bytes: only the value is normalized, and not the source text.
 func (s *Scanner) normalizeMultiLineBreak(ctx *Context, c rune) rune {
 	if c != '\r' {
 		return c
@@ -99,9 +100,8 @@ func (s *Scanner) normalizeMultiLineBreak(ctx *Context, c rune) rune {
 
 // closeMultiLineAtEOS ends the block on the last character of the source.
 func (s *Scanner) closeMultiLineAtEOS(ctx *Context, state *MultiLineState, c rune) error {
-	// The line has held nothing but spaces up to here: updateIndent leaves
-	// isFirstCharAtLine set for every space of the run, so this is true of the
-	// whole line and not of its first character alone.
+	// The line holds only spaces up to here:
+	// updateIndent leaves isFirstCharAtLine set for every space of the run, so this tests the whole line.
 	spaceOnlyLine := s.isFirstCharAtLine && c == ' '
 
 	switch {
@@ -113,18 +113,19 @@ func (s *Scanner) closeMultiLineAtEOS(ctx *Context, state *MultiLineState, c run
 		state.began(s.pos())
 		ctx.addBuf(c)
 	default:
-		// A line that ends here without content is empty, and an empty line is allowed less indentation than the header
-		// states: l-empty admits s-indent(<n).
-		// Holding it to the stated width refused every document whose block scalar both states its indentation and keeps its
-		// trailing blank lines.
+		// A line that ends here without content is empty,
+		// and l-empty allows it s-indent(<n), less than the header's width.
+		// Checking it against that width would reject every document
+		// whose block scalar both gives its indentation and keeps its trailing blank lines.
 		//
-		// The source ending on such a line reached here rather than
-		// readMultiLineBreak, which is where a line break marks one empty, so
-		// "k: >1-\n  1\n " was refused where "k: >1-\n  1\n \n" was read.
+		// A source that ends on such a line gets here and not to readMultiLineBreak,
+		// where a line break marks the line as empty.
+		// Both must accept it: "k: >1-\n  1\n " is as valid as "k: >1-\n  1\n \n".
 		//
-		// The checks readMultiLineContent and the tab arm of scanMultiLine make of a line's first character are made
-		// here too: ">-" over "   " over "#" read as "\n#" and ">-" over "   '" over a tab as "'\n\t", both refused
-		// once the source ends on a line break.
+		// Make the same checks on the line's first character
+		// as readMultiLineContent and the tab cases of scanMultiLine.
+		// Without them, ">-" over "   " over "#" would read as "\n#", and ">-" over "   '" over a tab as "'\n\t".
+		// Both are errors when the source ends on a line break.
 		tabOpensLine := s.isFirstCharAtLine && c == '\t'
 		if tabOpensLine && state.isIndentColumn(s.column) {
 			return s.refuseMultiLine(ctx, "found a tab character where an indentation space is expected")
@@ -134,9 +135,10 @@ func (s *Scanner) closeMultiLineAtEOS(ctx *Context, state *MultiLineState, c run
 		}
 		switch {
 		case tabOpensLine:
-			// A line opening with a tab is spaced text, as in scanMultiLine: it settles the content's column if no
-			// line did, and its break stays. Folded, "k: >" over "  x" over "  \t" read "x \t\n" where the same
-			// document ending on a line break reads "x\n\t\n".
+			// A line that starts with a tab is spaced text, as in scanMultiLine:
+			// it sets the content's column if no line has, and its break stays.
+			// If the break were folded, "k: >" over "  x" over "  \t" would read "x \t\n",
+			// where the same document with a final line break reads "x\n\t\n".
 			if state.firstLineIndentColumn == 0 {
 				state.firstLineIndentColumn = s.column
 			}
@@ -145,28 +147,31 @@ func (s *Scanner) closeMultiLineAtEOS(ctx *Context, state *MultiLineState, c run
 			if err := state.validateIndentColumn(); err != nil {
 				return s.refuseMultiLine(ctx, err.Error())
 			}
-			// The character is content, and in a folded scalar the break in front of its line folds as
-			// readMultiLineContent folds it. Skipped here, a last line of one character kept that break: "k: >-" over
-			// " a" over " b" read as "a\nb" where "a b" is the value, and " bc" folded because its first character came
-			// through readMultiLineContent.
+			// The character is content,
+			// and in a folded scalar the break before its line folds as in readMultiLineContent.
+			// Without this, a last line of one character would keep that break:
+			// "k: >-" over " a" over " b" would read "a\nb" instead of "a b".
+			// A last line of two characters, such as " bc", folds in readMultiLineContent,
+			// which reads its first character.
 			state.updateNewLineInFolded(ctx, s.column)
 		}
 		state.began(s.pos())
-		// A tab is content here: addBuf drops one that opens the buffer, and "|" over a lone tab read as "".
+		// A tab is content here.
+		// addBuf would drop one at the start of the buffer, and "|" over a lone tab would read as "".
 		ctx.addBufWithTab(c)
 	}
 
 	if !isNewLineChar(c) {
-		// The source ends inside the scalar's last line, and the scalar reads as it would with the final line break
-		// the stream left out: [76] has processors allow that break to be omitted, and the chomping indicator then
-		// rules the end of the value as it does any other, clip keeping one line feed, keep keeping it and strip
-		// dropping it. "foo: |" over "  x" reads as "x\n" with or without a newline after the x, which is what the
-		// YAML Test Suite asserts with each of its no-final-newline variants (trailing-line-of-spaces/01,
+		// The source ends inside the scalar's last line.
+		// The scalar reads as if the stream had its final line break, which [76] allows a processor to omit.
+		// The chomping indicator then applies as usual: clip keeps one line feed, keep keeps it and strip drops it.
+		// "foo: |" over "  x" reads as "x\n" with or without a newline after the x.
+		// The YAML Test Suite asserts this with each of its no-final-newline variants (trailing-line-of-spaces/01,
 		// trailing-whitespace-in-streams/02).
 		//
-		// Read by [165] alone, b-chomped-last's <end-of-input> alternative gave the value no break to preserve, so a
-		// clipped scalar lost its line feed to how the file happened to end. The break goes into the value only: the
-		// origin is the text the document wrote.
+		// By [165] alone, the <end-of-input> alternative of b-chomped-last gives the value no break to keep,
+		// so a clipped scalar would lose its line feed because of how the file ends.
+		// Add the break to the value only: the origin is the source text.
 		ctx.addBuf('\n')
 		state.sawLineBreak = true
 	}
@@ -177,7 +182,7 @@ func (s *Scanner) closeMultiLineAtEOS(ctx *Context, state *MultiLineState, c run
 	return nil
 }
 
-// readMultiLineBreak ends a content line, and ends the block itself where the next line opens a document.
+// readMultiLineBreak ends a content line, and ends the block if the next line is a document marker.
 func (s *Scanner) readMultiLineBreak(ctx *Context, state *MultiLineState, c rune) {
 	ctx.addBuf(c)
 	state.updateSpaceOnlyIndentColumn(s.column - 1)
@@ -190,8 +195,8 @@ func (s *Scanner) readMultiLineBreak(ctx *Context, state *MultiLineState, c rune
 	}
 }
 
-// readMultiLineContent takes a character that stands past the indentation, the first of them settling where the block's
-// content begins.
+// readMultiLineContent reads a character past the indentation.
+// The first one sets the column of the block's content.
 func (s *Scanner) readMultiLineContent(ctx *Context, state *MultiLineState, c rune) error {
 	if err := state.validateIndentAfterSpaceOnly(s.column); err != nil {
 		return s.refuseMultiLine(ctx, err.Error())
@@ -214,17 +219,17 @@ func (s *Scanner) readMultiLineContent(ctx *Context, state *MultiLineState, c ru
 	return nil
 }
 
-// trailCommentEndsBlock reports whether c, the first character of its line past the indentation, opens a comment that
-// ends the block scalar being read.
+// trailCommentEndsBlock reports whether c, the first character of its line past the indentation,
+// starts a comment that ends the current block scalar.
 //
-// l-chomped-empty(n,t) closes a block scalar on l-trail-comments(n), which is s-indent(<n) c-nb-comment-text: a
-// comment indented less than the content, after which only comment lines follow. The scan ended the block only where
-// a line fell to its parent's indentation, so a comment between the two read as content indented too little:
-// "k: |3-" over "  # c" and "|2-" over "#c" at the root were refused with "the content of a block scalar is indented
-// less than the indicator in its header states".
+// l-chomped-empty(n,t) closes a block scalar with l-trail-comments(n), which is s-indent(<n) c-nb-comment-text:
+// a comment indented less than the content, after which only comment lines follow.
+// The comment may be indented more than the block's parent, so the scan cannot rely on a dedent to end the block.
+// Without this check, "k: |3-" over "  # c" and "|2-" over "#c" at the root would be rejected
+// with "the content of a block scalar is indented less than the indicator in its header states".
 //
-// The content column is known once the header stated a width or a content line set it. Before that, the first
-// non-empty line sets it, and a '#' there is content.
+// The content column is known once the header gives a width or a content line sets it.
+// Before that, the first non-empty line sets it, and a '#' there is content.
 func (s *Scanner) trailCommentEndsBlock(ctx *Context, c rune) bool {
 	if c != '#' || !ctx.isMultiLine() {
 		return false
@@ -234,7 +239,7 @@ func (s *Scanner) trailCommentEndsBlock(ctx *Context, c rune) bool {
 	return state.firstLineIndentColumn != 0 && s.column < state.firstLineIndentColumn
 }
 
-// emitMultiLine hands over the block read so far and starts the buffers again.
+// emitMultiLine emits the token of the block read so far, and clears the buffers.
 func (s *Scanner) emitMultiLine(ctx *Context, state *MultiLineState) {
 	value := ctx.bufferedSrc()
 	tk := token.MakeString(string(value), ctx.origin(), state.from(s.pos()))
@@ -245,21 +250,25 @@ func (s *Scanner) emitMultiLine(ctx *Context, state *MultiLineState) {
 	ctx.clear()
 }
 
-// emptyLinesToken returns the content token of a block scalar whose value is blank, line breaks and the spaces past
-// the indentation alone: the empty lines a "|+" keeps, or "|3-" over a line of four spaces. It returns false for any
-// other.
+// emptyLinesToken returns the content token of a block scalar whose value is blank, and false for any other.
+// Such a value holds only line breaks and the spaces past the indentation:
+// the empty lines a "|+" keeps, or "|3-" over a line of four spaces.
 //
-// Such content holds no character to start the token at, and both ways out of a block got it wrong. Measured from the
-// origin, which counts the breaks it opens with as the gap before the token, it covered nothing: "- |+" over two empty
-// lines at the end of the stream read "\n\n" from a token of no width. Searched for in the source, the value is
-// not found where the document writes "\r\n" or "\r", and the token fell to column 0 with no width. A transform
-// saw the lines as filler between tokens.
+// Such content has no character to start the token at, so the two usual ways to position a token are wrong.
+// token.MeasureOrigin counts the breaks at the start of the origin as the gap before the token:
+// "- |+" over two empty lines at the end of the stream would read "\n\n" from a token of no width.
+// A search in the source does not find the value when the document writes "\r\n" or "\r",
+// and would put the token at column 0 with no width.
+// A transform would then see the lines as filler between tokens.
 //
-// The token starts where the content does: at the first space past the indentation where the value holds one, as
-// TestABlockOfSpacesStartsAtItsFirstContentSpace pins, and otherwise at the first byte after the header's line. It
-// runs past the last line break, whatever the document breaks its lines with, or to the end of the last line's
-// blanks where the value keeps no final break. The breaks count as the token's trailing breaks, as they do
-// where the search finds them. origin is the text read since the header, which starts at originStart.
+// If the value holds a space, the token starts at the first space past the indentation,
+// as TestABlockOfSpacesStartsAtItsFirstContentSpace checks.
+// Otherwise it starts at the first byte after the header's line.
+// It ends after the last line break, whatever the document uses as a line break,
+// or at the end of the last line's blanks when the value keeps no final break.
+// The breaks count as the token's trailing breaks, as they do when the search finds them.
+//
+// origin is the text read since the header, and starts at originStart.
 func (s *Scanner) emptyLinesToken(ctx *Context, value, origin string, originStart int) (token.Token, bool) {
 	if !ctx.isMultiLine() || value == "" || strings.Trim(value, " \t\r\n") != "" {
 		return token.Token{}, false
@@ -274,14 +283,14 @@ func (s *Scanner) emptyLinesToken(ctx *Context, value, origin string, originStar
 	}
 	switch last := strings.LastIndexAny(origin, "\r\n"); {
 	case strings.HasSuffix(value, "\n") && lastLineHoldsContent(value, origin):
-		// The source ends on a line of blank content and no break: the value's final break is the one chomping adds,
-		// and the token runs to the end of that line. "|" over an empty line and "\t " ended before the tab, ahead of
-		// its own start.
+		// The source ends on a line of blank content with no break.
+		// The value's final break is the one chomping adds, so the token ends at the end of that line.
+		// Otherwise the token of "|" over an empty line and "\t " would end before the tab, ahead of its own start.
 		end = start + len(origin)
 	case strings.HasSuffix(value, "\n") && last >= 0:
 		end = start + last + 1
 	case !strings.HasSuffix(value, "\n"):
-		// The last line's blanks end the value: the break after them belongs to no token.
+		// The value ends with the last line's blanks, and the break after them belongs to no token.
 		end = start + len(strings.TrimRight(origin, "\r\n"))
 	}
 
@@ -290,17 +299,18 @@ func (s *Scanner) emptyLinesToken(ctx *Context, value, origin string, originStar
 	}), true
 }
 
-// lastLineHoldsContent reports whether the last line of origin, the text read since a block scalar's header, holds
-// content of value.
+// lastLineHoldsContent reports whether the last line of origin holds content of value.
+// origin is the text read since a block scalar's header.
 //
-// Below its trailing breaks, value has one line break for each break of origin when the last line holds content: the
-// value "\n\t \n" ends with the break that clip chomping adds and origin "\n\t " has no break after the tab. Where
-// origin ends on a break or on a line of indentation, it holds one break more.
+// If the last line holds content, value without its trailing breaks has as many line breaks as origin:
+// the value "\n\t \n" ends with the break that clip chomping adds, and the origin "\n\t " has no break after the tab.
+// If origin ends on a break or on a line of indentation, it has one break more.
 func lastLineHoldsContent(value, origin string) bool {
 	return lineBreaksIn(strings.TrimRight(value, "\n")) == lineBreaksIn(origin)
 }
 
-// lineBreaksIn counts the line breaks of src, a "\r\n" as one.
+// lineBreaksIn counts the line breaks in src.
+// A "\r\n" counts as one.
 func lineBreaksIn(src string) int {
 	var n int
 	for i := range len(src) {
@@ -312,9 +322,9 @@ func lineBreaksIn(src string) int {
 	return n
 }
 
-// refuseMultiLine reports msg against the block read so far.
+// refuseMultiLine returns an error with the message msg for the block read so far.
 //
-// The column moves first, so that the scan stands past the character that was refused.
+// It also moves the cursor past the rejected character.
 func (s *Scanner) refuseMultiLine(ctx *Context, msg string) error {
 	tk := token.Invalid(ctx.origin(), s.pos())
 	s.progressColumn(ctx, 1)
@@ -322,25 +332,28 @@ func (s *Scanner) refuseMultiLine(ctx *Context, msg string) error {
 	return ErrInvalidToken(msg, tk)
 }
 
-// endMultiLine closes the literal or folded scalar being read, where the
-// indentation drops below its content.
+// endMultiLine closes the current literal or folded scalar.
+// fell reports whether the indentation dropped below the content, as opposed to a trailing comment ending the block.
 //
-// Empty literal/folded content adds no string token, so an empty one is
-// added; but a literal/folded indicator at column 1 is invalid at the drop.
+// A block with no content has no content token yet, so endMultiLine adds an empty one.
+// It returns an error for a header at column 1 when the indentation dropped.
 func (s *Scanner) endMultiLine(ctx *Context, fell bool) error {
 	if ctx.strayQuotedOnly {
-		// addTokenValue dropped the content for holding a character only a quoted scalar may hold, so the header
-		// stands as the last token. Refuse the character: ">" over " \x7f" over "0" was refused as a block with no
-		// content.
+		// addTokenValue dropped the content because it holds a character that is valid only in a quoted scalar,
+		// so the header is still the last token.
+		// Return the error for that character.
+		// Otherwise ">" over " \x7f" over "0" would be rejected as a block with no content.
 		return unprintableErr(ctx.src, ctx.quotedOnly[0])
 	}
 	if tk := ctx.lastToken(); tk != nil {
-		// Only the header is asked about its column. A keep scalar holding nothing but empty lines, "keep: |+" over
-		// a blank line, has handed its content over already, and that token stands at column 1 of the blank line.
+		// Test the column of a header only.
+		// For a keep scalar with only empty lines, "keep: |+" over a blank line, the last token is the content,
+		// which is at column 1 of the blank line.
 		//
-		// The question is asked only of a block the indentation ended: a header at column 1 under a key, "a:" over
-		// "|" over "b: c", leaves its value nothing to stand on. A block a trailing comment ended stands at the root
-		// when its header is at column 1, and "|2-" over "#c" is an empty scalar.
+		// Test it only when the indentation ended the block:
+		// a header at column 1 under a key, "a:" over "|" over "b: c", leaves its value no content.
+		// When a trailing comment ended the block, a header at column 1 is at the root,
+		// and "|2-" over "#c" is an empty scalar.
 		if fell && tk.Position.Column == 1 && (tk.Type == token.LiteralType || tk.Type == token.FoldedType) {
 			return ErrInvalidToken("a block scalar header at column 1 has no content below it", token.Invalid(ctx.origin(), s.pos()))
 		}
@@ -362,15 +375,17 @@ func (s *Scanner) scanMultiLineHeader(ctx *Context, header rune) (bool, error) {
 		return false, err
 	}
 	s.progressLine(ctx)
-	// Cut after the cursor has stepped over the whole header line, not inside the scan above: resetBuffer records where
-	// the next origin begins, and until progressLine the indicators and the break closing the header stand in front of the
-	// cursor.
-	// Cutting early said a block scalar's content began at the '|' or '>' that introduced it.
+	// Reset the buffer here, after the cursor has passed the whole header line,
+	// and not inside scanMultiLineHeaderOption.
+	// resetBuffer records the start of the next origin,
+	// and until progressLine the cursor is before the indicators and the break that ends the header.
+	// An earlier reset would start the block scalar's content at its '|' or '>'.
 	ctx.resetBuffer()
 
-	// A "---" or "..." at the start of the line below ends the block before any content, as readMultiLineBreak ends it
-	// after a content line: c-forbidden bars a marker from any content. Without this check "|" over "---" read as
-	// "---\n" in one document, where the block is empty and "---" opens a second document.
+	// A "---" or "..." at the start of the next line ends the block before any content,
+	// as it does in readMultiLineBreak after a content line: c-forbidden excludes a marker from any content.
+	// Without this check, "|" over "---" would read as "---\n" in one document.
+	// The block is empty, and "---" opens a second document.
 	if ctx.isMultiLine() && foundDocumentSeparatorMarker(ctx.src[ctx.idx:]) {
 		s.emitMultiLine(ctx, ctx.getMultiLineState())
 		ctx.breakMultiLine()
@@ -379,24 +394,23 @@ func (s *Scanner) scanMultiLineHeader(ctx *Context, header rune) (bool, error) {
 	return true, nil
 }
 
-// scanMultiLineHeaderOption reads the rest of the line a block scalar's header opens, and hands over the header token.
+// scanMultiLineHeaderOption reads a block scalar's header to the end of its line, and emits the header token.
 //
-// What follows the "|" or ">" is the indicators, then optionally a comment.
-// [MultiLineState] documents the indicators.
-// The line holds nothing else, the content starting on the line below, so this reads to the break and stops there.
+// The indicators follow the "|" or ">", then an optional comment.
+// See [MultiLineState] for the indicators.
+// The content starts on the next line, so this function stops at the line break.
 func (s *Scanner) scanMultiLineHeaderOption(ctx *Context, header rune) error {
-	// headerIndex records the position of the indicator in the origin buffer, which also holds the indentation
-	// written before it.
-	// The comment's position counts from the indicator, so the two must be told apart.
+	// headerIndex is the position of the indicator in the origin, which also holds the indentation before it.
+	// The comment's position counts from the indicator.
 	headerIndex := len(ctx.origin())
 	ctx.addOriginBuf(header)
-	// As in scanTag: the offset takes the indicator, and the header's own position is taken before the step.
+	// As in scanTag, the offset advances over the indicator, and the header's own position is taken before that step.
 	headerPos := s.pos()
 	s.progress(ctx, 1) // skip '|' or '>' character
 
-	// The range gives idx in bytes, which endPos slices with, while progressColumn advances in characters.
+	// The range gives idx in bytes, which endPos uses to slice, while progressColumn advances in characters.
 	//
-	// The two diverge as soon as the header carries a comment holding anything but ASCII.
+	// The two differ when the header has a comment that is not all ASCII.
 	var (
 		bytesRead int
 		progress  int
@@ -422,9 +436,9 @@ func (s *Scanner) scanMultiLineHeaderOption(ctx *Context, header rune) error {
 	}
 
 	if !endOfLine {
-		// The header ends the source, not the line, so every character read belongs to it.
-		// Stopping at the last one instead dropped it: a header ending "1#" was read as "1", which lost the '#' that makes it
-		// malformed and made the comment out of what came before it.
+		// The source ends with the header and no line break, so every character read belongs to the header.
+		// Stopping at the last one would drop it:
+		// the header "1#" would read as "1", without the '#' that makes it malformed.
 		bytesRead, progress = len(ctx.src)-ctx.idx, chars
 	}
 	endPos := ctx.idx + bytesRead
@@ -436,11 +450,11 @@ func (s *Scanner) scanMultiLineHeaderOption(ctx *Context, header rune) error {
 	commentValueIndex := strings.Index(value, "#")
 	opt := value
 	if commentValueIndex > 0 {
-		// s-b-comment puts s-separate-in-line in front of c-nb-comment-text, so a '#' pressed up against the indicators
-		// starts no comment and is just a character the header may not hold.
+		// s-b-comment requires s-separate-in-line before c-nb-comment-text.
+		// So a '#' right after the indicators starts no comment, and is a character the header may not hold.
 		if prev := value[commentValueIndex-1]; prev != ' ' && prev != '\t' {
 			invalidMsg := "a comment must be separated from a block scalar header by a space"
-			// headerPos, as for the option below: s.pos() has the offset past the indicator and the column on it.
+			// Use headerPos, as for the option below: s.pos() has the offset after the indicator and the column on it.
 			invalidTk := token.Invalid(ctx.origin(), headerPos)
 			s.progressColumn(ctx, progress)
 
@@ -456,9 +470,9 @@ func (s *Scanner) scanMultiLineHeaderOption(ctx *Context, header rune) error {
 	if len(opt) != 0 {
 		if err := validateMultiLineHeaderOption(opt); err != nil {
 			invalidMsg := err.Error()
-			// At the indicator, where the header begins. s.pos() had stepped the offset past it and left the column on
-			// it, so the two addressed different bytes: "folded: > first line" put the column on the '>' and the
-			// offset on the space after it.
+			// Use headerPos, the position of the indicator, and not s.pos().
+			// s.pos() has the offset after the indicator and the column on it:
+			// for "folded: > first line" the column would be that of the '>' and the offset that of the space after it.
 			invalidTk := token.Invalid(ctx.origin(), headerPos)
 			s.progressColumn(ctx, progress)
 			return ErrInvalidToken(invalidMsg, invalidTk)
@@ -466,15 +480,15 @@ func (s *Scanner) scanMultiLineHeaderOption(ctx *Context, header rune) error {
 	}
 
 	if s.column == 1 {
-		// A header at column 1 is the document's own node, which nothing encloses: its content has no level to be indented
-		// past, and may start at column 1 itself.
-		// Zero is the root, as everywhere else here.
+		// A header at column 1 is the root of the document.
+		// Its content has no level to be indented past, and may start at column 1 itself.
+		// As elsewhere in the scanner, 0 means the root.
 		s.lastDelimColumn = 0
 	}
 
-	// commentValueIndex indexes value, commentIndex indexes the origin buffer, which also holds the indentation before the
-	// header.
-	// Both are needed, and the comment is emitted only where value has one to emit.
+	// commentValueIndex is an index in value, and commentIndex an index in the origin,
+	// which also holds the indentation before the header.
+	// The comment is emitted only when value holds one.
 	commentIndex := strings.IndexByte(ctx.origin(), '#')
 	headerBuf := ctx.origin()
 	if commentValueIndex > 0 && commentIndex > 0 {
@@ -489,16 +503,18 @@ func (s *Scanner) scanMultiLineHeaderOption(ctx *Context, header rune) error {
 		ctx.setFolded(s.lastDelimColumn, opt)
 	}
 
-	// The break that ends the header line belongs to the header, c-b-block-header ending on s-b-comment, and not to
-	// the content: "k: |+" over "x: 1" holds no line at all and reads as "", as yaml/yaml-reference-parser,
-	// go.yaml.in/yaml/v3 and PyYAML read it. Counted as content, it gave the keep scalar a "\n" it does not hold.
-	// A break of the content's own, an empty line under the header, sets the flag where scanMultiLine reads it.
+	// The break that ends the header line belongs to the header and not to the content:
+	// c-b-block-header ends with s-b-comment.
+	// So "k: |+" over "x: 1" holds no line and reads as "",
+	// as in yaml/yaml-reference-parser, go.yaml.in/yaml/v3 and PyYAML.
+	// Counted as content, that break would give the keep scalar a "\n" it does not hold.
+	// scanMultiLine sets the flag when it reads a break of the content itself, such as an empty line under the header.
 	ctx.getMultiLineState().sawLineBreak = false
 	if commentValueIndex > 0 && commentIndex > 0 {
 		comment := value[commentValueIndex+1:]
-		// The comment stands after the header, on the same line.
-		// Position it there without moving the scanner.
-		// progressColumn below advances past the whole line, header included, so a bump here would count twice.
+		// The comment is after the header, on the same line.
+		// Compute its position without moving the scanner:
+		// progressColumn below advances past the whole line, header included, so moving here would count twice.
 		pos := headerPos
 		fromHeader := headerBuf[headerIndex:]
 		pos.SetOffset(pos.Offset() + len(fromHeader))
@@ -512,75 +528,78 @@ func (s *Scanner) scanMultiLineHeaderOption(ctx *Context, header rune) error {
 	return nil
 }
 
-// MultiLineState holds what a block scalar's header settled, for as long as its content is read.
+// MultiLineState holds the settings from a block scalar's header, and the state of the scan through its content.
 //
-// A block scalar is written as "|" or ">" and then lines below it, indented:
+// A block scalar is a "|" or a ">" followed by indented lines:
 //
 //	text: |
 //	  first line
 //	  second line
 //
-// "|" keeps the line structure and ">" folds it, so those two lines read back as "first line\nsecond line\n" under "|"
-// and "first line second line\n" under ">". isLiteral records which of the two, and a block that is not literal folds.
+// "|" keeps the line breaks and ">" folds them:
+// those two lines read as "first line\nsecond line\n" under "|" and "first line second line\n" under ">".
+// isLiteral is true for "|" and false for ">".
 //
 // The header may carry up to two indicators after the "|" or ">", in either order.
-// opt holds them as the document wrote them: "", "-", "+", "2", "2-", "-2".
+// opt holds them as written: "", "-", "+", "2", "2-", "-2".
 // The spec calls the pair c-b-block-header(m,t), where m is the indentation indicator and t the chomping indicator.
 //
 // The indentation indicator is one digit, 1 to 9.
-// Without it, the block takes its indentation from the first content line, which is ambiguous when the content itself
-// begins with spaces: the text alone cannot separate indentation from content.
+// Without it, the block takes its indentation from the first content line.
+// That is ambiguous when the content itself begins with spaces:
+// the text alone cannot separate indentation from content.
 //
-// The digit settles it, counted from the column of whatever encloses the block, and everything past that width is
-// content:
+// The digit gives the width, counted from the column of the node that encloses the block.
+// Everything past that width is content:
 //
 //	"a: |\n    text\n"    reads "text\n"      four spaces, all indentation
 //	"a: |2\n    text\n"   reads "  text\n"    two stated, so two are content
 //
-// The chomping indicator governs the line breaks the block ends on.
-// "-" strips them all, "+" keeps them all, and writing neither clips them to one:
+// The chomping indicator applies to the line breaks at the end of the block.
+// "-" strips them all, "+" keeps them all, and with neither the block keeps one:
 //
 //	"a: |-\n  text\n\n\n"  reads "text"
 //	"a: |\n  text\n\n\n"   reads "text\n"
 //	"a: |+\n  text\n\n\n"  reads "text\n\n\n"
 //
-// Both indicators are rare in documents people write, and neither can be ignored: a document using them denotes
-// something different from the same document without them.
+// Both indicators are rare in documents written by hand, but each one changes the value of the scalar.
 type MultiLineState struct {
-	// opt is the header's indicators as the document wrote them, "" where it wrote none.
+	// opt holds the header's indicators as written, or "" if there are none.
 	//
-	// At most one of each and at most two characters, in either order, which validateMultiLineHeaderOption enforces.
+	// It holds at most one of each, in either order.
+	// validateMultiLineHeaderOption checks this.
 	opt string
-	// indentIndicator holds the width the header stated, 0 when it stated none.
-	// firstLineIndentColumn cannot stand in for it: a header without a width leaves that 0, and the first content line
-	// then sets it.
+	// indentIndicator holds the width given in the header, or 0 if there is none.
+	// Do not use firstLineIndentColumn instead:
+	// without a width in the header it starts at 0, and the first content line then sets it.
 	indentIndicator int
-	// parentColumn is the column of whatever encloses the block, 0 at the root of a document, which nothing encloses.
-	// Content stands past it.
+	// parentColumn is the column of the node that encloses the block, or 0 at the root of a document.
+	// Content must be past it.
 	parentColumn                     int
 	firstLineIndentColumn            int
 	prevLineIndentColumn             int
 	lineIndentColumn                 int
 	lastNotSpaceOnlyLineIndentColumn int
 	spaceOnlyIndentColumn            int
-	// start records where the block scalar's content begins in the source, taken when the first byte of it is read.
+	// start is the position of the content's first byte in the source, recorded when that byte is read.
 	//
-	// The scan cuts the token at the end of the block, and by then the cursor no longer gives the content's start.
+	// The scan cuts the token at the end of the block, when the cursor no longer gives the content's start.
 	start token.Position
-	// spaceStart records where the first space past the indentation stands, for a block whose content holds no other
-	// byte. See beganSpace.
+	// spaceStart is the position of the first space past the indentation, for a block whose content is only spaces.
+	// See beganSpace.
 	spaceStart token.Position
 
-	// The six fields below take one byte each and stand together, as in Scanner and Context. Context holds a
-	// MultiLineState by value, in block, so the 8 bytes of padding saved here are saved there.
+	// The five fields below take one byte each.
+	// Keep them together, as in Scanner and Context.
+	// Context holds a MultiLineState by value, in block, so the 8 bytes of padding this saves are also saved there.
 
 	hasSpaceStart bool
 	foldedNewLine bool
 
-	// sawLineBreak records that a line break was read as part of this block scalar's content.
+	// sawLineBreak records that the content of this block scalar held a line break.
 	//
-	// Under '+' an empty buffer then still keeps one break; where the header ended the source there was never a break to
-	// keep.
+	// Under '+', a block with an empty buffer then still keeps one break.
+	// If the source ended at the header, there was no break to keep.
 	sawLineBreak bool
 	hasStart     bool
 	isLiteral    bool
@@ -609,11 +628,11 @@ func (s *MultiLineState) updateSpaceOnlyIndentColumn(column int) {
 	s.spaceOnlyIndentColumn = column
 }
 
-// validateIndentAfterSpaceOnly refuses a block scalar whose leading empty lines are indented past its content.
+// validateIndentAfterSpaceOnly returns an error if a leading empty line of a block scalar is indented past its content.
 //
-// YAML 1.2 admits s-indent(<n) for l-empty, so an empty line may hold fewer spaces than the block. More is an error:
-// the block takes its indentation from the first non-empty line, and a deeper empty line above it would leave that
-// indentation ambiguous.
+// YAML 1.2 allows s-indent(<n) for l-empty, so an empty line may hold fewer spaces than the block, and not more.
+// The block takes its indentation from the first non-empty line,
+// and a deeper empty line above it would make that indentation ambiguous.
 func (s *MultiLineState) validateIndentAfterSpaceOnly(column int) error {
 	if s.firstLineIndentColumn != 0 {
 		return nil
@@ -624,11 +643,12 @@ func (s *MultiLineState) validateIndentAfterSpaceOnly(column int) error {
 	return nil
 }
 
-// validateIndentColumn holds a block scalar's content to the width its header stated.
+// validateIndentColumn returns an error if a content line is indented less than the width given in the header.
 //
-// c-indentation-indicator names the block's indentation outright, counted from the column of whatever encloses it, so
-// a content line indented less than that is not content of this block. A header stating no width sets indentIndicator
-// to 0 and takes its indentation from the first content line instead, which is nothing to check.
+// c-indentation-indicator gives the block's indentation, counted from the column of the node that encloses it,
+// so a line indented less is not content of this block.
+// Without a width in the header indentIndicator is 0, the first content line gives the indentation,
+// and there is nothing to check.
 func (s *MultiLineState) validateIndentColumn() error {
 	if s.indentIndicator == 0 {
 		return nil
@@ -648,11 +668,13 @@ func (s *MultiLineState) updateNewLineState() {
 	s.lineIndentColumn = 0
 }
 
-// isIndentColumn reports whether column, at the head of a line, stands inside the block's indentation.
+// isIndentColumn reports whether column, at the start of a line, is inside the block's indentation.
 //
-// Before the first content line settles the indentation, the columns up to the parent's are. A root block scalar's
-// content may stand at column 1: s-l+block-node(-1, block-in) gives it n = -1, and s-indent(0) matches nothing, so "|"
-// over a tab and "x" reads "\tx\n". 6.1 keeps a tab out of the indentation, and this tab stands after it.
+// Before the first content line sets the indentation, the columns up to the parent's are inside it.
+// The content of a root block scalar may start at column 1:
+// s-l+block-node(-1, block-in) gives it n = -1,
+// and s-indent(0) matches nothing, so "|" over a tab and "x" reads "\tx\n".
+// Section 6.1 forbids a tab in the indentation, and this tab is after it.
 func (s *MultiLineState) isIndentColumn(column int) bool {
 	if s.firstLineIndentColumn == 0 {
 		return column <= s.parentColumn
@@ -660,21 +682,20 @@ func (s *MultiLineState) isIndentColumn(column int) bool {
 	return s.firstLineIndentColumn > column
 }
 
-// addIndent takes a space at the head of a line, and reports whether it keeps it
-// as content: a space past the width the block's first line settled is
-// content, and one inside it is indentation.
+// addIndent reads a space at the start of a line, and reports whether it is content.
+// A space past the width set by the block's first line is content, which addIndent adds to the buffer.
+// A space inside that width is indentation.
 func (s *MultiLineState) addIndent(ctx *Context, column int) bool {
 	if s.firstLineIndentColumn == 0 {
 		return false
 	}
 
-	// If the first line of the document has already been evaluated, the number is treated as the threshold, since the
-	// `firstLineIndentColumn` is a positive number.
+	// firstLineIndentColumn is set, so it is the column where the content starts.
 	if column < s.firstLineIndentColumn {
 		return false
 	}
 
-	// `c.foldedNewLine` is a variable that is set to true for every newline.
+	// updateNewLineState sets foldedNewLine at every line break.
 	if !s.isLiteral && s.foldedNewLine {
 		s.foldedNewLine = false
 	}
@@ -685,8 +706,8 @@ func (s *MultiLineState) addIndent(ctx *Context, column int) bool {
 	return true
 }
 
-// updateNewLineInFolded folds the break above this line into a space, for a folded block whose content starts in the
-// same column as the line before it.
+// updateNewLineInFolded folds the break above this line into a space, in a folded block
+// when this line starts at the same column as the previous one.
 func (s *MultiLineState) updateNewLineInFolded(ctx *Context, column int) {
 	if s.isLiteral {
 		return
@@ -714,8 +735,8 @@ func (s *MultiLineState) updateNewLineInFolded(ctx *Context, column int) {
 			ctx.buf[len(ctx.buf)-1] = ' '
 		}
 	} else if s.prevLineIndentColumn == 0 && s.lastNotSpaceOnlyLineIndentColumn == column {
-		// if previous line is indent-space and new-line-char only, prevLineIndentColumn is zero.
-		// In this case, last new-line-char is removed.
+		// prevLineIndentColumn is 0 when the previous line holds only indentation and a line break.
+		// In this case, remove the last line break.
 		// ---
 		// >
 		//  a
@@ -729,20 +750,22 @@ func (s *MultiLineState) updateNewLineInFolded(ctx *Context, column int) {
 	s.foldedNewLine = false
 }
 
-// hasTrimAllEndNewlineOpt reports whether the header strips every line break the block ends on: the "-" of "|-",
-// which may stand before or after the indentation indicator.
+// hasTrimAllEndNewlineOpt reports whether the header has the "-" of "|-",
+// which strips every line break at the end of the block.
+// The "-" may be before or after the indentation indicator.
 func (s *MultiLineState) hasTrimAllEndNewlineOpt() bool {
 	return strings.HasPrefix(s.opt, "-") || strings.HasSuffix(s.opt, "-")
 }
 
-// hasKeepAllEndNewlineOpt reports whether the header keeps every line break the block ends on: the "+" of "|+".
+// hasKeepAllEndNewlineOpt reports whether the header has the "+" of "|+",
+// which keeps every line break at the end of the block.
 //
-// Writing neither "+" nor "-" clips instead, keeping one break whatever the document ended with.
+// With neither "+" nor "-" the block is clipped: it keeps one break however many the document has.
 func (s *MultiLineState) hasKeepAllEndNewlineOpt() bool {
 	return strings.HasPrefix(s.opt, "+") || strings.HasSuffix(s.opt, "+")
 }
 
-// began records where the block scalar's content starts, the first time a byte of it is read.
+// began records pos as the start of the block scalar's content, on the first call only.
 func (s *MultiLineState) began(pos token.Position) {
 	if s == nil || s.hasStart {
 		return
@@ -750,14 +773,13 @@ func (s *MultiLineState) began(pos token.Position) {
 	s.start, s.hasStart = pos, true
 }
 
-// beganSpace records where a space past the block's indentation stands, the
-// first time one is kept as content.
+// beganSpace records pos as the position of the first space past the block's indentation, on the first call only.
 //
-// began does not run for such a space: a content line may open with spaces
-// past the indentation before its first character, and the pinned positions
-// have the token start at that character. A block whose content is nothing but
-// such spaces reads no character at all, and this is then the only record of
-// where its content begins.
+// Callers do not call began for such a space.
+// A content line may start with spaces past the indentation,
+// and the token starts at the first character after them, as the position tests check.
+// In a block with only such spaces there is no other character,
+// and spaceStart is the only record of the content's start.
 func (s *MultiLineState) beganSpace(pos token.Position) {
 	if s == nil || s.hasSpaceStart {
 		return
@@ -765,9 +787,9 @@ func (s *MultiLineState) beganSpace(pos token.Position) {
 	s.spaceStart, s.hasSpaceStart = pos, true
 }
 
-// from returns where the content began, or now where nothing was read.
+// from returns the start of the content, or now if the block has none.
 //
-// A block whose content is spaces alone began at the first of them.
+// Content of only spaces starts at the first one past the indentation.
 func (s *MultiLineState) from(now token.Position) token.Position {
 	switch {
 	case s == nil:
@@ -781,8 +803,7 @@ func (s *MultiLineState) from(now token.Position) token.Position {
 	}
 }
 
-// spaceOnlyStart returns where a block whose content is spaces alone began, and
-// false for any other block.
+// spaceOnlyStart returns the start of the content of a block that holds only spaces, and false for any other block.
 func (s *MultiLineState) spaceOnlyStart() (token.Position, bool) {
 	if s == nil || s.hasStart || !s.hasSpaceStart {
 		return token.Position{}, false
@@ -791,18 +812,18 @@ func (s *MultiLineState) spaceOnlyStart() (token.Position, bool) {
 	return s.spaceStart, true
 }
 
-// validateMultiLineHeaderOption checks the indicators a block scalar header carries.
+// validateMultiLineHeaderOption checks the indicators of a block scalar header.
 //
-// c-b-block-header(m,t) takes one indentation indicator and one chomping indicator, in either order, and either may be
-// left out.
+// c-b-block-header(m,t) allows one indentation indicator and one chomping indicator, both optional, in either order.
 //
-// This refuses a header carrying anything but those two, and one carrying two of either.
+// Any other character is an error, and so are two indicators of the same kind.
 //
-// opt holds everything between the "|" or ">" and the end of its line, with any comment already cut off:
-// at most one digit 1 to 9, and at most one of "-" or "+", in either order.
-// [MultiLineState] documents what each of them does.
+// opt is the text between the "|" or ">" and the end of its line, without any comment.
+// A valid one has at most one digit 1 to 9, and at most one of "-" or "+".
+// See [MultiLineState] for their effects.
 //
-// Example: "|--" is refused. Trimming one indicator off each end and testing what is left in the middle would admit it.
+// Example: "|--" is an error.
+// Trimming one indicator off each end and testing the rest would accept it.
 func validateMultiLineHeaderOption(opt string) error {
 	var chomping, indentation bool
 
@@ -814,7 +835,7 @@ func validateMultiLineHeaderOption(opt string) error {
 			}
 			chomping = true
 		case c >= '1' && c <= '9':
-			// c-indentation-indicator is ns-dec-digit less '0': a block cannot be introduced by no indentation at all.
+			// c-indentation-indicator is ns-dec-digit without '0', because a block needs some indentation.
 			if indentation {
 				return fmt.Errorf("a block scalar header cannot take this option: %q", opt)
 			}

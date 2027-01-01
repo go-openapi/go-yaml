@@ -20,12 +20,13 @@ import (
 // walkStream reads a stream into Go values by walking it, one document for each
 // Decode, without building a tree.
 //
-// One walk serves the whole stream. It pauses at the end of each document and
-// resumes when the next Decode passes the destination for the next one. Each
-// document goes straight into the caller's own value: the fields set by the
-// caller before Decode stay set where the document does not write them. The
-// walk reads a document only once its Decode asks for it. When the parse
-// rejects a document, the Decode that reads it returns the error.
+// One walk reads the whole stream.
+// It pauses at the end of each document, and resumes when the next Decode passes its destination.
+// It reads a document only once a Decode asks for it.
+// When the parse rejects a document, the Decode that reads it returns the error.
+//
+// Each document is written straight into the caller's own value:
+// the fields the caller set before Decode stay set where the document does not write them.
 //
 // The walk runs in a coroutine, through iter.Pull, and the coroutine holds
 // walkStream's state and never the Decoder. A Decoder dropped before the end of
@@ -34,8 +35,9 @@ type walkStream struct {
 	next func() (struct{}, bool)
 	stop func()
 	st   *walkState
-	// cleanup stops the walk once the Decoder is collected. close cancels it, so a Decoder reset many times
-	// does not hold one cleanup, and the stream it names, for each stream it read.
+	// cleanup stops the walk once the Decoder is collected.
+	// close cancels it, so that a Decoder reset many times does not keep one cleanup,
+	// and its stream, for each stream it read.
 	cleanup runtime.Cleanup
 }
 
@@ -48,9 +50,9 @@ func (w *walkStream) close() {
 // walkState holds the state shared by the paused walk and the Decoder that
 // resumes it. Nothing in it points at the Decoder.
 //
-// Each document goes to one of two builders, picked by its destination. A bare
-// "any" goes to a valueBuilder made for the document, which reads every node of
-// it, anchors and aliases included. Anything else goes to typedBuilder.
+// The destination of a document selects its builder.
+// A bare "any" gets a valueBuilder made for the document, which reads every node of it, anchors and aliases included.
+// Any other destination gets typedBuilder.
 type walkState struct {
 	p *parser.Parser
 	b typedBuilder
@@ -66,7 +68,7 @@ type walkState struct {
 	budget   int
 
 	mergeBudget int
-	// built and merged hold what the earlier documents read into a bare "any" have used of them.
+	// built and merged count what the earlier documents read into a bare "any" have used of both budgets.
 	built, merged int
 	// stringKeys names every key of an "any" mapping by its text. See codec.UseStringKeys.
 	stringKeys bool
@@ -81,13 +83,13 @@ type walkState struct {
 	// yield pauses the walk at the end of a document, and is nil for a walk
 	// that reads the stream through without pausing.
 	yield func(struct{}) bool
-	// rest is set once a walk that does not pause has read the requested
-	// document. The walk reads the documents after it and sends them nowhere.
+	// rest is set once a walk that does not pause has read the requested document.
+	// The walk reads the documents after it, and drops them.
 	rest bool
 	// others counts the documents after the requested one, for a walk that does not pause.
 	others int
-	// delivered counts the documents passed to a Decode, those kept by
-	// ast.DocumentNode.HoldsValue, as decode's streamIndex counts them.
+	// delivered counts the documents passed to a Decode:
+	// those for which ast.DocumentNode.HoldsValue returns true, as in Decoder.streamIndex.
 	delivered int
 	// needsTree records that the current document needs a tree. err holds the
 	// first error, from the parse or from a builder.
@@ -104,8 +106,8 @@ type walkState struct {
 
 // newWalkStream returns a walk over src that pauses after each document.
 //
-// The stream holds its parser while the decoder reads it. The parser is the decoder's own: the first stream builds
-// it, and a stream after [Decoder.ResetWithReader] resets it.
+// The stream uses the decoder's own parser.
+// The first stream builds it, and a stream after [Decoder.ResetWithReader] resets it.
 func newWalkStream(d *Decoder, src []byte) *walkStream {
 	if d.walkParser == nil {
 		d.walkParser = parser.New(walkOptions(d)...)
@@ -165,9 +167,8 @@ func newWalkState(d *Decoder, src []byte, p *parser.Parser) *walkState {
 	return st
 }
 
-// unmarshalWalking reads the first document of src into v and then the rest of
-// the stream, without pausing. Unmarshal reads one document, and still rejects
-// a stream when the parse rejects a later part of it.
+// unmarshalWalking reads the first document of src into v, then reads the rest of the stream without pausing.
+// Unmarshal decodes one document, and returns an error when the parse rejects a later part of the stream.
 //
 // The parser comes from the pool, and goes back to it when the decode returns no error.
 func unmarshalWalking(d *Decoder, src []byte, v reflect.Value) (*walkState, error) {
@@ -211,8 +212,7 @@ func (w *walkStream) decode(v reflect.Value) error {
 	case st.err != nil:
 		return st.err
 	case st.delivered == 0:
-		// An empty stream holds no document, so decode sets the destination
-		// to its zero, as on the tree.
+		// An empty stream holds no document, so set the destination to its zero value, as the tree decoder does.
 		codecutils.SetZero(v.Elem())
 	}
 
@@ -250,8 +250,7 @@ func (st *walkState) Leave(node ast.Node, at parser.Closing) error {
 	return st.handed(err, st.b.err)
 }
 
-// LeaveDocument passes the document just read to the waiting Decode, and
-// pauses the walk until the next Decode.
+// LeaveDocument ends the Decode waiting for this document, and pauses the walk until the next one.
 func (st *walkState) LeaveDocument(doc *ast.DocumentNode, _ int) error {
 	if !doc.HoldsValue() {
 		return nil
@@ -282,16 +281,16 @@ func (st *walkState) LeaveDocument(doc *ast.DocumentNode, _ int) error {
 	return nil
 }
 
-// idle reports whether the walk passes nothing to the builders. It does so for the documents after the requested
-// one, once rest is set, and for the rest of a document stopped by broken. Neither is an error of the current node:
-// the walk skips the node, and the Decode that reads the document returns broken.
+// idle reports whether the walk passes nothing to the builders:
+// for the documents after the requested one, once rest is set, and for the rest of a document that broken stopped.
+// Neither is an error of the current node.
+// The walk skips the node, and the Decode that reads the document returns broken.
 func (st *walkState) idle() bool { return st.rest || st.broken != nil }
 
-// reset readies the walk to read the next document into v, with the builder
-// chosen by its destination.
+// reset prepares the walk to read the next document into v, and selects its builder.
 func (st *walkState) reset(v reflect.Value) {
 	if st.values != nil {
-		// The budgets cover the stream, so the next document counts from where this one stopped.
+		// The budgets cover the stream, so the next document adds to the counts of this one.
 		st.built, st.merged = st.values.built, st.values.merged
 	}
 	previous := st.values
@@ -343,10 +342,11 @@ func (st *walkState) settle(empty bool) {
 	}
 }
 
-// handed passes on the error returned by a builder for a node. failed holds the
-// builder's own error. errNeedsTheTree ends the walk where it stands. Any other
-// error stops only the current document: the walk skips to its end, and the
-// next Decode reads the next document, as on the tree.
+// handed converts the error a builder returned for a node into the error for the walk.
+// failed holds the builder's own error.
+// errNeedsTheTree ends the walk.
+// Any other error stops only the current document:
+// the walk skips to its end, and the next Decode reads the next document, as the tree decoder does.
 func (st *walkState) handed(err, failed error) error {
 	switch {
 	case failed == nil:

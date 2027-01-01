@@ -5,11 +5,11 @@
 //
 // # Tokens
 //
-// A [Token] holds its [Type], its Value -- the text with the syntax resolved, a quoted scalar without its quotes
-// -- and the [Position] it starts at. It also records the offset its text ends at ([Token.EndOffset]) and five
-// facts about the lines around it: the line it ends on, the line breaks taken by the comments above it and by the
-// whitespace after it, whether a blank line stands above it, and whether a scanner cut it from a document
-// ([Token.FromSource]).
+// A [Token] holds its [Type], its Value and the [Position] where it starts.
+// Value is the text with the syntax resolved: a quoted scalar has no quotes.
+// The token also records the offset where its text ends ([Token.EndOffset]) and five facts about the lines around it:
+// the line it ends on, the line breaks in the comments above it and in the whitespace after it,
+// whether a blank line is above it, and whether a scanner cut it from a document ([Token.FromSource]).
 //
 // The scanner in internal/scanner builds tokens with [Make], [Assemble] and the MakeX constructors, such as
 // [MakeMappingValue]. The parser builds the AST from them, and every node of package

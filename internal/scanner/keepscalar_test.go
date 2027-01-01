@@ -15,18 +15,19 @@ import (
 // TestAKeepScalarOfEmptyLinesEndsAtTheNextEntry covers a block scalar with the "+" indicator whose content is only
 // empty lines, followed by another entry.
 //
-// The keep indicator holds the empty lines, so the scalar hands its content over before the next entry ends it, and
-// that token stands at column 1 of the empty line. endMultiLine refused a scalar ending on a column-1 token -- a check
-// meant for a "|" or ">" written at column 1 -- and so refused "keep: |+" over a blank line over "x: 1". The strip
-// and clip forms of the same document read.
+// The keep indicator holds the empty lines, so the scanner emits the scalar's content before the next entry ends it,
+// and that token stands at column 1 of the empty line.
+// endMultiLine rejects a "|" or ">" written at column 1,
+// and that check must not reject "keep: |+" over a blank line over "x: 1".
 //
-// The break that ends the header line belongs to the header and not to the content, so a keep header with nothing
-// under it is the empty value: "keep: |+" over "x: 1" read as "\n". A line of blanks the end of the stream cuts
-// short is an empty line all the same, which is yaml-test-suite's trailing-whitespace-in-streams/02.
+// The break that ends the header line belongs to the header and not to the content,
+// so a keep header with nothing under it is the empty value, as in "keep: |+" over "x: 1".
+// A line of blanks the end of the stream cuts short is an empty line all the same,
+// which is yaml-test-suite's trailing-whitespace-in-streams/02.
 //
-// yaml/yaml-reference-parser reads every case here, and agrees on every value but the folded one, which it reads as
-// "\n\n". go.yaml.in/yaml/v3 reads "\n", as this library already did for the same scalar at the end of a document,
-// and the case keeps that reading: the fix lets the entry follow, and changes no value.
+// yaml/yaml-reference-parser reads every case here,
+// and agrees on every value but the folded one, which it reads as "\n\n".
+// This library and go.yaml.in/yaml/v3 read "\n".
 func TestAKeepScalarOfEmptyLinesEndsAtTheNextEntry(t *testing.T) {
 	t.Parallel()
 

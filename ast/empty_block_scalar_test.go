@@ -12,20 +12,14 @@ import (
 	"github.com/go-openapi/go-yaml/parser"
 )
 
-// TestEmptyBlockScalarSurvivesRendering checks the one block scalar that cannot
-// be written back as it was read.
+// TestEmptyBlockScalarSurvivesRendering renders a block scalar with a "|+" header and no content but line breaks.
 //
-// "|+" keeps every trailing line break of its content, and the break that ends
-// the header line is not one of them: it belongs to the header. "|+" with
-// nothing after it is the empty value whether the header ends the source or its
-// line, and an empty line under it holds the one break the value keeps. The
-// renderer drops the '+' where the value is empty: clipping an empty value
-// leaves it empty, and the document then survives being read back.
+// "|+" keeps every trailing line break of its content, and the break that ends the header line belongs to the header.
+// "|+" with nothing after it is the empty value, whether the source ends on the header or on the header's line break.
+// An empty line under it holds the one break that the value keeps.
+// When the value is empty, the renderer drops the '+' and keeps the width of the header: "|1+" renders as "|1".
 //
-// The header's break was counted as content until 2026-11-18, so "--- |1+" over
-// a final break read as "\n" and rendered as "|3+" over an empty line. The
-// width the header states is kept: "|1".
-// yaml/yaml-reference-parser, go.yaml.in/yaml/v3 and PyYAML all read it as "".
+// yaml/yaml-reference-parser, go.yaml.in/yaml/v3 and PyYAML read "--- |1+" over a final break as "".
 func TestEmptyBlockScalarSurvivesRendering(t *testing.T) {
 	tests := map[string]struct {
 		src    string

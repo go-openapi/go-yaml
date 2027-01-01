@@ -91,8 +91,8 @@ func requireSize(v any) error {
 // TestAMissingFieldIsReportedAtTheSamePlaceWithComments decodes a struct that leaves out a field the validator
 // requires, and checks that the error position does not depend on CommentToMap.
 //
-// The parser keeps the "- " node of a sequence entry only when it reads comments, so the error once pointed at the
-// "-" with CommentToMap and at the struct's first key without it.
+// The parser keeps the "- " node of a sequence entry only when it reads comments.
+// The error must point at the struct's first key in both cases, and not at the "-".
 func TestAMissingFieldIsReportedAtTheSamePlaceWithComments(t *testing.T) {
 	for tc := range missingFieldCases() {
 		for path := range decodePaths() {

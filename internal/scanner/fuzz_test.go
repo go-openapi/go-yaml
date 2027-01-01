@@ -21,7 +21,7 @@ func FuzzScannerScan(f *testing.F) {
 		assertTokenInvariants(t, tokens, src)
 
 		// Scanning is a pure function of the input: the same source must produce the same tokens every time.
-		// This is the cheapest instrument we have against the flaky-parse class of report.
+		// A difference here is the cheapest way to catch a flaky parse.
 		again := scanAll(t, src)
 		require.Equalf(t, len(tokens), len(again), "token count is not stable for %q", src)
 
@@ -48,12 +48,14 @@ func addSuiteSeeds(f *testing.F) {
 
 // assertTokenInvariants checks the properties that hold for every token the scanner emits, whatever the input.
 //
-// Positions advance monotonically, and that is asserted here. It held over 10,896 seeds and 75,099 tokens when the
-// check was added on 2026-09-07, and TestPositionLedger holds it over the YAML Test Suite as well.
+// Positions advance monotonically.
+// TestPositionLedger checks the same property over the YAML Test Suite.
 //
-// Deliberately absent: Position.Column >= 1. Thirty tokens of the fuzz corpus still report column 0, every one a block
-// scalar whose content is whitespace only, such as "- |1-\r  \r". Such a block reads no content byte, so it records
-// no start for Scanner.multiLinePosition to take, and the fallback leaves the column at its 0 sentinel.
+// Deliberately absent: Position.Column >= 1.
+// Thirty tokens of the fuzz corpus report column 0, every one a block scalar
+// whose content is whitespace only, such as "- |1-\r  \r".
+// Such a block reads no content byte, so it records no start for Scanner.multiLinePosition to take,
+// and the fallback leaves the column at its 0 sentinel.
 func assertTokenInvariants(t *testing.T, tokens []token.Token, src string) {
 	t.Helper()
 

@@ -23,9 +23,9 @@ if err != nil {
 fmt.Println(string(out)) // "a: 1\nb: hello\n"
 ```
 
-A field with no tag is written under its Go name, lowercased. That is
-`go.yaml.in/yaml/v3`'s rule, and it is the default here — see
-[Struct tags](../struct-tags/) for the two options that change it.
+A field with no tag is written under its Go name, lowercased. `go.yaml.in/yaml/v3`
+does the same. See [Struct tags](../struct-tags/) for the two options that change
+it.
 
 ## Decode
 
@@ -120,23 +120,22 @@ the codec calls it instead of using reflection.
 | `codec.GoYAMLMarshaler` / `codec.GoYAMLUnmarshaler` | another Go value | `gopkg.in/yaml.v2` |
 
 `codec.NodeUnmarshaler` receives an
-[`ast.Node`](../../documents/ast/) rather than bytes, and a type with an
-`IsZero() bool` method — `codec.IsZeroer`, which `time.Time` satisfies — decides
-what `omitempty` skips.
+[`ast.Node`](../../documents/ast/) instead of bytes. A type with an
+`IsZero() bool` method, such as `time.Time`, decides when `omitempty` skips it.
+`codec.IsZeroer` declares that method.
 
-**The two families differ in cost, not in meaning.** Indentation is significant
-in YAML, so a fragment returned by a `codec.Marshaler` cannot be spliced into its
-parent as text — the encoder has to parse it back to work out how to place it. A
-`codec.GoYAMLMarshaler` returns a Go value and skips that parse. For a type
-marshalled in a loop, prefer the second; for a config file written once, the
-first is easier to write.
+**A `codec.GoYAMLMarshaler` is faster than a `codec.Marshaler`.** The encoder must
+indent the text that a `codec.Marshaler` returns, so it parses that text first. A
+`codec.GoYAMLMarshaler` returns a Go value and needs no parse. Prefer it for a type
+you marshal often. A `codec.Marshaler` is easier to write, and fast enough for a
+configuration file written once.
 
 ## Registering a marshaler for a type you do not own
 
 `codec.CustomMarshaler[T]` and `codec.CustomUnmarshaler[T]` take a function for
 one type, as an option on one call. `codec.RegisterCustomMarshaler[T]` does the
-same globally, for every call in the process — which is why two packages
-registering for the same type is a conflict neither can see. Prefer the option.
+same for every call in the process. If two packages register a function for the
+same type, one replaces the other with no error. Prefer the option.
 
 ## Ordered mappings
 

@@ -32,9 +32,8 @@ func (d positionDefects) empty() bool { return d == positionDefects{} }
 //   - No token reports a column below 1. Columns count from 1, so 0 addresses nothing.
 //   - No token is positioned before the token in front of it.
 //
-// It held twelve entries until 2026-09-06, every one a block scalar whose content token carried column 0. They were
-// one defect at one site, not twelve cases: Scanner.bufferedToken worked the position out again for a block a dedent
-// had ended, where the block had already recorded it. See Scanner.multiLinePosition.
+// A block scalar's content token is the tricky case when a dedent ends the block.
+// It takes the position the block recorded: see Scanner.multiLinePosition.
 //
 // An entry added here has to carry a comment saying why the defect stands, and "not fixed yet" is not one.
 var positionLedger = map[string]positionDefects{} //nolint:gochecknoglobals // an immutable map is fine as a global

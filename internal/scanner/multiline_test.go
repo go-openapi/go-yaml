@@ -17,11 +17,9 @@ import (
 
 // TestBlockScalarHeaderEndingTheSource checks a block scalar header that ends the source with no line break after it.
 //
-// The header scan stopped at the last character it read instead of past it, so the header lost its final
-// character.
-// A header written "|1+" was read as "|1", losing the chomping indicator; one written ">1#" was read as ">1", losing
-// the '#' that makes it malformed, and the comment was then built out of what came before it.
-// Each case is paired with the same document written with a trailing line break, which was always read correctly.
+// The header's last character is the last byte of the source, and the header must include it.
+// Without it, "|1+" would lose its chomping indicator, and ">1#" the '#' that makes it malformed.
+// Each case is paired with the same document written with a trailing line break.
 func TestBlockScalarHeaderEndingTheSource(t *testing.T) {
 	for test := range blockHeaderTestCases() {
 		t.Run(test.name, func(t *testing.T) {
@@ -39,7 +37,7 @@ func TestBlockScalarHeaderEndingTheSource(t *testing.T) {
 				}
 			}
 
-			// The same document, written with the line break it was missing.
+			// The same document, with a trailing line break.
 			withBreak, _ := scanTokens(test.withBreak)
 			require.NotEmpty(t, withBreak)
 			assert.Equal(t, got[0].Type, withBreak[0].Type, "the trailing break should not change what the header is")
@@ -604,8 +602,8 @@ s: >-3
 	})
 }
 
-// blockHeaderTestCase is a block scalar header ending the source, paired with the same document written with the
-// line break it was missing.
+// blockHeaderTestCase is a block scalar header ending the source,
+// paired with the same document written with a trailing line break.
 type blockHeaderTestCase struct {
 	name      string
 	src       string

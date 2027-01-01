@@ -103,11 +103,12 @@ func TestParseEmptyKeysCarryingProperties(t *testing.T) {
 	}
 }
 
-// TestATagLedKeyBelowAnEmptyNestedValueOpensAnOuterEntry holds a key led by a tag, written further out than the key
-// above it, where that key has no value: the key opens the next entry of the enclosing mapping.
+// TestATagLedKeyBelowAnEmptyNestedValueOpensAnOuterEntry reads a key that starts with a tag,
+// below a key with no value and indented less than it.
+// The tagged key opens the next entry of the enclosing mapping.
 //
-// The value check read the key group by its first token, the tag, and refused it as a tag standing below a key with
-// "tag is not indented past its key". An untagged key and an anchor-led one read fine in the same place.
+// The parser must not take the tag for the value of the key above.
+// A key with no tag, or with an anchor first, reads the same way.
 // yaml/yaml-reference-parser, libfyaml and go.yaml.in/yaml/v3 read each document below.
 func TestATagLedKeyBelowAnEmptyNestedValueOpensAnOuterEntry(t *testing.T) {
 	for source, want := range map[string]any{
@@ -509,8 +510,7 @@ func TestParseReadsAnAnchorNamingNothingInAFlowCollection(t *testing.T) {
 		"{a: !!bool &x}\n",
 		"[!!str &x]\n",
 		"[!!str &x, 1]\n",
-		// Neighboring spellings: the other property order, an unresolved tag, a collection tag, block context.
-		// They are held so that a fix cannot trade one for another.
+		// Similar documents: the other property order, an unresolved tag, a collection tag, block context.
 		"{a: &x !!str}\n",
 		"{a: !foo &x}\n",
 		"{a: !!seq &x}\n",
@@ -574,7 +574,7 @@ func TestParseReadsATaggedMappingEntryOnTheTagsOwnLine(t *testing.T) {
 			"!!str\n- 1\n",
 			"a: !!str\n- 1\n",
 			"- !!str\n  - 1\n",
-			// Neighboring shapes, held so that a fix cannot trade one for another.
+			// Similar documents.
 			"!foo &a [1]: v\n",
 			"!!str [1]: v\n",
 			"&a [1]: v\n",
@@ -640,13 +640,12 @@ func TestParseReadsATaggedMappingEntryOnTheTagsOwnLine(t *testing.T) {
 	})
 }
 
-// TestATagBeforeAnImplicitKeyTagsTheKey parses a tag standing before an implicit key on its line, and finds it on the
-// key, as yaml.v3 and YAML 1.2 read it.
+// TestATagBeforeAnImplicitKeyTagsTheKey parses a tag written before an implicit key on its line.
+// The tag goes on the key and not on the mapping that the key opens, as go.yaml.in/yaml/v3 and YAML 1.2 read it.
 //
-// A collection tag or a "!!" tag no schema defines stood on its own, and the parser put it on the mapping the key
-// opens: "&a1 !!se q: 1" anchored and tagged the mapping. A tag on a line of its own still tags the mapping.
-//
-// So did such a tag written ahead of an anchor, "!!se &a1 q: 1": the anchor group was read as no inline scalar.
+// The same holds for a collection tag, for a "!!" tag that no schema defines,
+// and for a tag ahead of an anchor, as in "!!se &a1 q: 1".
+// A tag on a line of its own tags the mapping.
 func TestATagBeforeAnImplicitKeyTagsTheKey(t *testing.T) {
 	t.Parallel()
 
@@ -679,7 +678,7 @@ func TestATagBeforeAnImplicitKeyTagsTheKey(t *testing.T) {
 	})
 
 	t.Run("a block scalar after the anchor stays outside the tag", func(t *testing.T) {
-		// The parser reads what the tag stands on, as before the anchor was looked through.
+		// The parser reads the block scalar as the value of the anchor, and accepts the document.
 		_, err := parser.ParseBytes([]byte("!!seq &a |\n x\n"))
 		require.NoError(t, err)
 	})

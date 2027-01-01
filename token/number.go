@@ -34,11 +34,10 @@ func IntegerBase(text string, schema Schema) (Type, bool) {
 // FloatBase returns the type whose spelling rules a float scalar's text
 // follows, and false where schema reads it as no number at all.
 //
-// Like [IntegerBase], it reads the text under the document's schema. It takes the three number families a float
-// tag may stand over: FloatType,
-// the InfinityType and NanType spellings, and an integer type, since a whole
-// number is a real number. "!!float 017" is 15.0 under 1.1 and 17.0 under 1.2,
-// each following the base its own schema gave the digits.
+// Like [IntegerBase], it reads the text under the document's schema.
+// It accepts the three families of numbers that a float tag allows:
+// FloatType, the InfinityType and NanType spellings, and an integer type, since a whole number is a real number.
+// "!!float 017" is 15.0 under 1.1 and 17.0 under 1.2, each following the base its own schema gave the digits.
 func FloatBase(text string, schema Schema) (Type, bool) {
 	switch typ := ScalarType(text, schema); typ {
 	case FloatType, InfinityType, NanType:
@@ -138,8 +137,7 @@ func mayBeNumber(value string) bool {
 
 // numberShape records what a number's text holds: its kind, its base, and the characters that carry the digits.
 //
-// digits is a slice of the text -- the sign and any base prefix taken off, and
-// nothing else -- so reading a number costs no allocation.
+// digits is a slice of the text without its sign and base prefix, so reading a number allocates nothing.
 type numberShape struct {
 	typ      numberKind
 	base     int
@@ -261,17 +259,15 @@ func shapeOfNumber(value string, schema Schema) (numberShape, bool) {
 //	       [-+]? 0x [0-9a-fA-F_]+
 //	float  [-+]? ( [0-9] [0-9_]* )? \. [0-9_]* ( [eE] [-+] [0-9]+ )?
 //
-// Three differences from 1.2 do the work. A "_" may stand between digits. A
-// leading zero opens an octal number rather than a decimal one. And a float
-// must carry a point, and a sign on its exponent, so "1e10" and "6.02e23" are
-// strings here and floats there.
+// It differs from 1.2 in three ways.
+// A "_" may separate digits.
+// A leading zero starts an octal number, and not a decimal one.
+// A float must have a point, and a sign on its exponent, so "1e10" and "6.02e23" are strings here and floats in 1.2.
 //
-// A point with digits on neither side is not read as a float, which is the
-// reading PyYAML settled on: the type's own regular expression matches a bare
-// ".", and no document means 0 by it.
+// A point with no digit on either side is not a float, as in PyYAML.
+// The type's own regular expression matches a bare ".", but no document means 0 by it.
 //
-// Base 60 -- "190:20:30", which 1.1 reads as 685230 -- is read by
-// [shapeOfSexagesimal].
+// [shapeOfSexagesimal] reads base 60, such as "190:20:30", which is 685230 in 1.1.
 func shapeOfNumber11(value string) (numberShape, bool) {
 	var negative bool
 	body := value
@@ -463,8 +459,8 @@ func countDigits11(s string, i int) (int, int) {
 	return i, digits
 }
 
-// unseparate removes YAML 1.1's "_" digit separators. A number written without
-// them is handed back as it stands, so it costs no allocation.
+// unseparate removes YAML 1.1's "_" digit separators.
+// It returns a number without them unchanged, and allocates nothing.
 func unseparate(s string) string {
 	if !strings.Contains(s, "_") {
 		return s
@@ -482,12 +478,12 @@ func countDigits(s string, i int) int {
 	return i
 }
 
-// shapeOfTypedNumber returns the shape of text as a number of type typ, taking
-// the base from the type rather than resolving the text again.
+// shapeOfTypedNumber returns the shape of text as a number of type typ, and takes the base from typ.
 //
-// The schema that typed the scalar set the base: 16 behind "0x", 8 behind "0o" or a leading zero, 2 behind
-// "0b" and 60 between colons. Conversion reads the digits in that base and does not resolve the text again,
-// so "0100" reads as 64 in a "%YAML 1.1" document and as 100 in a 1.2 one.
+// The schema that typed the scalar set the base:
+// 16 after "0x", 8 after "0o" or a leading zero, 2 after "0b" and 60 between colons.
+// shapeOfTypedNumber reads the digits in that base and does not resolve the text again,
+// so "0100" is 64 in a "%YAML 1.1" document and 100 in a 1.2 one.
 func shapeOfTypedNumber(text string, typ Type) (numberShape, bool) {
 	if text == "" {
 		return numberShape{}, false
@@ -537,8 +533,7 @@ func shapeOfTypedNumber(text string, typ Type) (numberShape, bool) {
 	return numberShape{typ: kind, base: base, digits: body, negative: negative}, true
 }
 
-// ParseBool returns what a boolean scalar means, and reports false where text
-// is not one.
+// ParseBool returns the value of a boolean scalar, and reports false where text is not one.
 //
 // Do not use strconv.ParseBool for a YAML boolean: it reads "1", "t" and "T" as true, which YAML resolves to no
 // boolean, and rejects "yes", "y" and "on", which YAML 1.1 reads as true.
@@ -551,17 +546,17 @@ func ParseBool(text string) (bool, bool) {
 	return b, ok
 }
 
-// ParseInteger returns what an integer scalar means: an int64 where the text
-// carries a sign, a uint64 where it does not. It reports false where text is
-// not an integer of type typ.
+// ParseInteger returns the value of an integer scalar:
+// an int64 where the text carries a sign, a uint64 where it does not.
+// It reports false where text is not an integer of type typ.
 //
 // typ is the token's type, which gives the base the digits are written in. The scanner types a scalar without
 // converting it, and ParseInteger converts it when a caller asks, so a number nothing reads is never converted.
 func ParseInteger(text string, typ Type) (any, bool) {
 	u, negative, ok := ParseWholeNumber(text, typ)
 
-	// The digits are read unsigned and negated here, rather than read again
-	// with the sign put back, which would mean building a string for strconv.
+	// Negate the unsigned value here.
+	// Parsing the digits again with their sign would mean building a string for strconv.
 	switch {
 	case !ok:
 		return nil, false
@@ -584,8 +579,7 @@ func ParseInteger(text string, typ Type) (any, bool) {
 // any, which boxes every integer of a document, so a caller that writes the digits back out uses this one.
 // README.md in this directory gives the cost of the boxing.
 //
-// The magnitude is returned rather than the value so that the smallest int64
-// fits: its magnitude is 1<<63, which int64 cannot hold.
+// It returns the magnitude so that the smallest int64 fits: its magnitude is 1<<63, which int64 cannot hold.
 func ParseWholeNumber(text string, typ Type) (uint64, bool, bool) {
 	shape, ok := shapeOfTypedNumber(text, typ)
 	if !ok || shape.typ == kindFloat {
@@ -647,14 +641,12 @@ func ParseBigInteger(text string, typ Type) (*big.Int, bool) {
 	return n, true
 }
 
-// bigFloatPrecision is how many mantissa bits [ParseBigFloat] reads a number
-// into: four per decimal digit, which is more than the 3.33 a digit carries, so
-// nothing is lost up to the cap.
+// bigFloatMinPrecision and bigFloatMaxPrecision bound the mantissa bits [ParseBigFloat] reads a number into.
+// It uses four bits per decimal digit, and a digit needs 3.33, so it loses nothing up to the cap.
 //
-// 1024 bits is around 308 decimal digits. Past that the mantissa is rounded --
-// the exponent is not, so the number keeps its magnitude -- and the cap is
-// there so that a document holding a megabyte of digits does not ask for half
-// a megabyte of mantissa.
+// 1024 bits hold around 308 decimal digits.
+// Past that, the mantissa is rounded and the exponent is not, so the number keeps its magnitude.
+// Without the cap, a document holding a megabyte of digits would need half a megabyte of mantissa.
 const (
 	bigFloatMinPrecision = 64
 	bigFloatMaxPrecision = 1024
@@ -671,13 +663,13 @@ const (
 // text by [KeyNameOfDecimal], and does not go through a big.Float.
 const maxFloatExponent = 1000
 
-// FloatPastRange returns the float64 a float scalar reads as where the decimal
-// exponent of its value is past ±1000: an infinity of its sign for an
-// overflow, as IEEE 754 rounds one, and zero for an underflow. It reports false
-// where text is not a float of type typ, is zero, or is inside the range.
+// FloatPastRange returns the float64 value of a float whose decimal exponent is above 1000 or below -1000.
 //
-// The exponent is the value's and not the one written: "0.001e1002" is 1e999,
-// inside the range, and a 2,000-digit number written with a point is past it.
+// An overflow gives an infinity of the same sign, as IEEE 754 rounds it, and an underflow gives zero.
+// It returns false when text is not a float of type typ, is zero, or is inside the range.
+//
+// The exponent is that of the value, not the one written:
+// "0.001e1002" is 1e999, inside the range, and a 2,000-digit number written with a point is outside it.
 func FloatPastRange(text string, typ Type) (float64, bool) {
 	shape, ok := shapeOfTypedNumber(text, typ)
 	if !ok || shape.typ != kindFloat {
@@ -701,10 +693,10 @@ func FloatPastRange(text string, typ Type) (float64, bool) {
 	}
 }
 
-// decimalExponent returns E where digits write a value d.ddd × 10^E, and false
-// where every digit of the mantissa is zero. The written exponent saturates, so
-// a thousand-digit one cannot overflow, and an underscore between digits, which
-// YAML 1.1 allows, is not counted.
+// decimalExponent returns E for digits that write a value d.ddd * 10^E,
+// and false when every digit of the mantissa is zero.
+// The written exponent saturates, so a thousand-digit one cannot overflow.
+// An underscore between digits, which YAML 1.1 allows, is not counted.
 func decimalExponent(digits string) (int, bool) {
 	mantissa, exponent := digits, ""
 	if i := strings.IndexAny(digits, "eE"); i >= 0 {
@@ -812,9 +804,8 @@ func parseDigits(shape numberShape) (uint64, error) {
 	return strconv.ParseUint(shape.digits, shape.base, 64)
 }
 
-// floatDigits returns the digits as text strconv can read as a float. Base 60
-// is turned into its decimal value first, which is what "190:20:30.5" means:
-// 685230.5.
+// floatDigits returns the digits as text that strconv can read as a float.
+// It converts base 60 to decimal first: "190:20:30.5" gives 685230.5.
 func floatDigits(shape numberShape) (string, bool) {
 	if shape.base != sexagesimalBase {
 		return shape.digits, true
@@ -828,9 +819,8 @@ func floatDigits(shape numberShape) (string, bool) {
 	return strconv.FormatUint(whole, 10) + fraction, true
 }
 
-// ParseFloat returns what a float scalar means, and reports false where text is
-// not a float of type typ. See [ParseInteger] for typ and for when the
-// conversion happens.
+// ParseFloat returns the value of a float scalar, and reports false where text is not a float of type typ.
+// See [ParseInteger] for typ and for when the conversion happens.
 func ParseFloat(text string, typ Type) (float64, bool) {
 	shape, ok := shapeOfTypedNumber(text, typ)
 	if !ok || shape.typ != kindFloat {
@@ -847,10 +837,9 @@ func ParseFloat(text string, typ Type) (float64, bool) {
 		return 0, false
 	}
 	if f == 0 && nonZeroMantissa(digits) {
-		// Too small for a float64, which strconv rounds to zero without calling
-		// it an error -- 1.0e-400 comes back as (0, nil). Reporting false sends
-		// the caller to ParseBigFloat rather than handing over a zero the
-		// document did not write.
+		// The number is too small for a float64, and strconv rounds it to zero without an error:
+		// 1.0e-400 gives (0, nil).
+		// Return false, so that the caller uses ParseBigFloat and does not get a zero the document did not write.
 		return 0, false
 	}
 	if shape.negative {
@@ -860,8 +849,7 @@ func ParseFloat(text string, typ Type) (float64, bool) {
 	return f, true
 }
 
-// nonZeroMantissa reports whether the digits in front of the exponent hold
-// anything but zeros.
+// nonZeroMantissa reports whether the digits before the exponent include one other than zero.
 func nonZeroMantissa(digits string) bool {
 	for i := range len(digits) {
 		c := digits[i]
@@ -876,8 +864,7 @@ func nonZeroMantissa(digits string) bool {
 	return false
 }
 
-// numberType reports which kind of number value is, and false where it is not
-// one.
+// numberType returns the kind of number value is, and false when value is not a number.
 //
 // It reads and checks the text without converting it, and allocates nothing. The caller converts the number,
 // from [Token.Value] or [github.com/go-openapi/go-yaml/ast.ScalarNode.Text].
@@ -890,9 +877,8 @@ func numberType(value string, schema Schema) (numberKind, bool) {
 	return shape.typ, true
 }
 
-// inBase reports whether every character of digits is one base admits. digits
-// carries no sign, no base prefix and no underscore -- shapeOfNumber has taken
-// all three off -- so anything that is not a digit of the base fails.
+// inBase reports whether every character of digits is a digit of base.
+// shapeOfNumber has already removed the sign, the base prefix and the underscores.
 func inBase(digits string, base int) bool {
 	if digits == "" {
 		return false
@@ -907,7 +893,8 @@ func inBase(digits string, base int) bool {
 	return true
 }
 
-// digitValue returns the value of c as a digit, or 16 where c is no digit, which no base here admits.
+// digitValue returns the value of c as a digit.
+// It returns 16 when c is not a digit, which is out of range for every base used here.
 func digitValue(c byte) int {
 	const notADigit = 16
 

@@ -9,21 +9,20 @@ import (
 	"github.com/go-openapi/go-yaml/token"
 )
 
-// scanPlainFirst refuses an indicator that no other scan function claimed.
+// scanPlainFirst returns an error for an indicator that no other scan function consumed.
 //
-// ns-plain-first(c) is ns-char less c-indicator, so a plain scalar cannot open on an indicator.
-// Once a scalar is under way those characters are ordinary text: "a: b}c" holds a '}' and means it.
-// So this refuses only an indicator that would open a token: a '}' outside a flow mapping, or a ',' outside a flow
-// collection.
+// ns-plain-first(c) is ns-char without c-indicator, so a plain scalar cannot start with an indicator.
+// Inside a scalar those characters are ordinary text: "a: b}c" holds a '}'.
+// So scanPlainFirst rejects an indicator only where a token starts:
+// a '}' outside a flow mapping, or a ',' outside a flow collection.
 //
-// A buffer holding an anchor or an alias name is not a scalar under way.
-// Such a name ends at a flow indicator, so an indicator arriving there opens the next token and does not continue the
-// name.
-// Inside a flow collection another scan function claims the indicator first, which keeps "[&a, b]", an anchor on an
-// empty node, apart from "&a," at the root.
+// An anchor or alias name in the buffer is not a scalar.
+// A flow indicator ends such a name, so it starts the next token and does not continue the name.
+// Inside a flow collection another scan function consumes the indicator first.
+// So "[&a, b]" is valid, with an anchor on an empty node, and "&a," at the root is an error.
 func (s *Scanner) scanPlainFirst(ctx *Context, c rune) error {
-	// The two guards do not fold into the "existsBuffer() || inAnchorName(c)" its neighbors use, and the difference is
-	// the point: a name ended by c leaves a buffer behind, and c still opens the next token. "&a," is refused there.
+	// Do not merge the two guards into the "existsBuffer() || inAnchorName(c)" the neighbor functions use.
+	// A name that c ends is still in the buffer, and c starts the next token: that is how "&a," is rejected.
 	if s.inAnchorName(c) {
 		return nil
 	}
@@ -34,10 +33,10 @@ func (s *Scanner) scanPlainFirst(ctx *Context, c rune) error {
 	return s.refuse(ctx, c, fmt.Sprintf("a plain scalar cannot begin with %q", c))
 }
 
-// refuse buffers c, steps over it, and returns the error naming it.
+// refuse buffers c, steps over it, and returns an error with the message msg.
 //
-// The five scan steps that refuse a character all end this way. ctx.origin() is read before the step, so the token
-// carries the text as it stands in the source.
+// The scan functions that reject a character end with this call.
+// It reads ctx.origin() before the step, so the token holds the text as written in the source.
 func (s *Scanner) refuse(ctx *Context, c rune, msg string) error {
 	ctx.addBuf(c)
 	ctx.addOriginBuf(c)

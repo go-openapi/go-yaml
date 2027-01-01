@@ -15,11 +15,10 @@ import (
 
 // TestNodeFrontier sizes what a node arena would have to hold.
 //
-// Under a walk a collection keeps none of its entries, so a node is reusable
-// once Leave returns for it. The most nodes alive at once is therefore the
-// deepest run of Enters without their Leaves -- the walk's own depth, not the
-// document's size. This counts it, against the nodes the walk hands over
-// altogether, which is what the arena allocates today.
+// Under a walk a collection keeps none of its entries, so a node is reusable once Leave returns for it.
+// The most nodes alive at once is therefore the deepest run of Enters without their Leaves -- the walk's own depth,
+// not the document's size.
+// This counts it, against all the nodes the walk passes to the visitor.
 func TestNodeFrontier(t *testing.T) {
 	all, err := workloads.All()
 	require.NoError(t, err)

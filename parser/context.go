@@ -20,11 +20,11 @@ type context struct {
 	path     *ast.PathNode
 	isFlow   bool
 	// inFlowSequence distinguishes "[a: b]" from "{a: b}".
-	// A pair written inside a flow sequence is an implicit key, which a flow mapping's key is not,
-	// and the two follow different rules.
+	// A pair written inside a flow sequence has an implicit key.
+	// A flow mapping's key is not one, and follows different rules.
 	inFlowSequence bool
 	// depth counts the groups stepped into to reach here, and selects the token reference this context reads.
-	// It sits beside the flags, in what would otherwise be padding.
+	// It is placed beside the flags, in space that would otherwise be padding.
 	depth int32
 	// arena allocates the nodes the descent builds. Every context of one parse shares it.
 	arena *ast.Arena
@@ -32,13 +32,13 @@ type context struct {
 	// It is nil without [WithComments], and a nil map reads as empty.
 	lineComments map[*group.TapeToken]*token.Token
 	// keyBase indexes the first key of the mapping being parsed in the parser's key stack.
-	// parseMap and parseFlowMap set it, every entry of that mapping is parsed under it, and a nested mapping raises it.
+	// parseMap and parseFlowMap set it for every entry of that mapping, and a nested mapping raises it.
 	keyBase int
 }
 
 // tokenRef holds the parser's position in a run of tokens.
 //
-// The run is either a group's members, already in hand, or a stream drawn from as it is read.
+// The run is either a group's members, already in memory, or a stream that the parser reads token by token.
 // Either way the parser reads forward from idx, one token ahead at most, and never reads a token below idx again.
 type tokenRef struct {
 	// idx, cur and held come first so that the three share one cache line, since at reads all three on its fast path.
@@ -53,20 +53,23 @@ type tokenRef struct {
 	// forget moves base and the slice together, so the token at idx keeps its place and its pointer.
 	cur  *group.TapeToken
 	held bool
-	// drained records that the stream behind pull has ended. It sits beside held, in what would otherwise be padding.
+	// drained records that the stream behind pull has ended.
+	// It is placed beside held, in space that would otherwise be padding.
 	drained bool
 	// base is the index of tokens[0], so tokens holds [base, base+len) and idx is never below base.
 	base int
-	// tokens is the run in hand, or as much of a stream as has been drawn.
+	// tokens holds a group's members, or the part of a stream read so far and not yet dropped by forget.
 	tokens []*group.TapeToken
-	// pair receives a group's two members, so reading a group needs no slice of its own. tokens then points into it.
+	// pair receives a group's two members, so reading a group allocates no slice.
+	// tokens then points into it.
 	pair [2]*group.TapeToken
-	// pull draws the next token when the run is a stream. It is nil for a run already in hand.
+	// pull reads the next token when the run is a stream.
+	// It is nil for a group's members.
 	pull func() (*group.TapeToken, bool)
 }
 
-// at returns the i'th token of the run, drawing from the stream where there is one.
-// It returns nil past the end of the run.
+// at returns the i'th token of the run, and nil past its end.
+// It reads from the stream when the run is one.
 //
 // The token at idx comes from cur.
 func (r *tokenRef) at(i int) *group.TapeToken {
@@ -77,8 +80,8 @@ func (r *tokenRef) at(i int) *group.TapeToken {
 	return r.draw(i)
 }
 
-// draw returns the i'th token, reading the stream up to it where the run is a stream,
-// and stores it in cur when i is idx.
+// draw returns the i'th token, and stores it in cur when i is idx.
+// When the run is a stream, draw reads the stream up to that token.
 //
 // The store is here and not in at, so that at stays within the inliner's budget.
 func (r *tokenRef) draw(i int) *group.TapeToken {
@@ -103,13 +106,13 @@ func (r *tokenRef) draw(i int) *group.TapeToken {
 	return tk
 }
 
-// forget drops what the run holds below idx.
+// forget drops the tokens below idx.
 //
-// A run drawn from a stream would otherwise keep every token it drew, which is the whole document.
-// Nothing below idx is read again: the parser reads forward from idx,
-// and nextNotCommentToken reads further ahead but never back.
+// Without it, a run read from a stream would keep every token of the document.
+// Nothing below idx is read again:
+// the parser reads forward from idx, and nextNotCommentToken reads further ahead but never back.
 //
-// A run already in hand is left alone: it holds a group's members, which the group owns.
+// forget leaves a group's members alone, because the group owns them.
 func (r *tokenRef) forget() {
 	if r.pull == nil {
 		return
@@ -123,8 +126,8 @@ func (r *tokenRef) forget() {
 	r.base = r.idx
 }
 
-// end returns the index just past the run, drawing the rest of the stream where
-// there is one.
+// end returns the index just past the run.
+// When the run is a stream, end reads the rest of it.
 func (r *tokenRef) end() int {
 	for r.pull != nil && !r.drained {
 		tk, ok := r.pull()
@@ -151,8 +154,8 @@ func (c context) nextToken() *group.TapeToken {
 	return c.tokenRef.at(c.tokenRef.idx + 1)
 }
 
-// drawPast reads the stream to the token after tk, the next token, so the grouper has staged the comment closing
-// tk's line.
+// drawPast reads the stream one token past tk when tk is the next token.
+// The grouper has then recorded the comment closing tk's line.
 func (c context) drawPast(tk *group.TapeToken) {
 	if c.nextToken() == tk {
 		c.tokenRef.at(c.tokenRef.idx + 2)
@@ -195,7 +198,7 @@ func (c context) withGroup(p *Parser, g *group.TokenGroup) context {
 	return c
 }
 
-// withPull returns a context reading a run drawn one token at a time, instead of a run already in hand.
+// withPull returns a context that reads its run from pull, one token at a time, instead of from a group's members.
 func (c context) withPull(p *Parser, pull func() (*group.TapeToken, bool)) context {
 	c.depth++
 	c.tokenRef = p.tokenRefFrom(c.depth, pull)
@@ -216,8 +219,8 @@ func (c context) withChild(p *Parser, key string) context {
 }
 
 // withPath returns a context at path, which the caller has already built.
-// parseMapKey stores a key's path on the key node, and the entry's value hangs under the same path,
-// so reusing it saves building the path twice.
+// parseMapKey stores a key's path on the key node,
+// and the entry's value has the same path, so reusing it saves building the path twice.
 func (c context) withPath(path *ast.PathNode) context {
 	c.path = path
 
@@ -259,7 +262,7 @@ func (c context) withFlowSequence() context {
 
 func (p *Parser) newContext() context {
 	// The arena is sized from the tokens of the stream, not from its documents: most streams hold one document.
-	// ResetWithOptions kept the arena of the previous parse, and its cells are handed out again.
+	// After a reset, p.arena is the arena of the previous parse, and this parse reuses its cells.
 	if p.arena == nil {
 		p.arena = ast.NewArena(p.tokens.Len())
 	} else {
@@ -277,13 +280,13 @@ func (p *Parser) newContext() context {
 	return ctx
 }
 
-// lineComment returns the comment closing the line tk stands on, or nil where there is none.
+// lineComment returns the comment that closes tk's line, or nil when there is none.
 // A stream read without [WithComments] has none.
 func (c context) lineComment(tk *group.TapeToken) *token.Token {
 	return c.lineComments[tk]
 }
 
-// takeLineComment returns the comment closing the line tk stands on, and drops it from the index.
+// takeLineComment returns the comment that closes tk's line, and drops it from the index.
 //
 // A comment goes to one node, so the index needs it only until the parse reaches that node.
 // Dropping it there releases the token it points at,
@@ -304,8 +307,8 @@ func (c context) takeLineComment(tk *group.TapeToken) *token.Token {
 	return comment
 }
 
-// passed moves past the group a parse function has just read, and returns that
-// function's node and error. It does not move on an error.
+// passed moves past the group that a parse function has just read, and returns that function's node and error.
+// It does not move on an error.
 func (c context) passed(node ast.Node, err error) (ast.Node, error) {
 	if err != nil {
 		return nil, err
@@ -317,7 +320,7 @@ func (c context) passed(node ast.Node, err error) (ast.Node, error) {
 
 func (c context) goNext() {
 	ref := c.tokenRef
-	// The lookahead is the token the parser is about to stand on.
+	// next becomes the current token.
 	// It goes straight into cur, so the currentToken call that almost always follows does not resolve it again.
 	next := ref.at(ref.idx + 1)
 	if next == nil {
@@ -335,8 +338,9 @@ func (c context) next() bool {
 
 // insertNullToken returns the implicit null of a mapping or sequence entry written without a value.
 //
-// The token is not put into the run. The descent reads forward and never reads a token twice,
-// so the only reader of this one is the node built from it, which holds it directly.
+// insertNullToken does not add the token to the run.
+// The descent reads forward and never reads a token twice,
+// so only the node built from this token uses it, and holds it directly.
 func (c context) insertNullToken(tk *group.TapeToken) *group.TapeToken {
 	return c.createImplicitNullToken(tk)
 }
@@ -387,10 +391,10 @@ func (p *Parser) tokenRefAt(depth int32, g *group.TokenGroup) *tokenRef {
 }
 
 // tokenRefFrom returns the reference for a run read at depth from pull,
-// which draws one token at a time and returns false at the run's end.
+// which returns one token at a time, and false at the run's end.
 //
-// The run is not held: [tokenRef.forget] drops what the parser has read past,
-// so a run read this way holds only the window the descent is reading.
+// [tokenRef.forget] drops the tokens the parser has passed,
+// so the reference holds only the window the descent is reading.
 func (p *Parser) tokenRefFrom(depth int32, pull func() (*group.TapeToken, bool)) *tokenRef {
 	for int(depth) >= len(p.refs) {
 		p.refs = append(p.refs, new(tokenRef))

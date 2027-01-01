@@ -9,7 +9,8 @@ import (
 	"github.com/go-openapi/go-yaml/token"
 )
 
-// MergeCost holds what reading a node costs in merges. See [limits.Merges].
+// MergeCost counts the entries that merges read from a node.
+// See [limits.Merges].
 type MergeCost struct {
 	// Source counts the entries a "<<" reads when it names the node: one for the mapping and one for each entry
 	// written in it. A sequence adds up its elements. It is 0 for a scalar.
@@ -21,7 +22,7 @@ type MergeCost struct {
 // Merged returns the cost of a "<<" that names the node.
 func (c MergeCost) Merged() int { return limits.Add(c.Source, c.Held) }
 
-// AliasMeter measures what the aliases of a tree cost, without expanding them.
+// AliasMeter counts the values and the merged entries that the aliases of a tree produce, without expanding them.
 //
 // It measures each aliased node once, so a chain of aliases takes a time proportional to the tree.
 // Make one with [NewAliasMeter]. The nodes must not change while the meter is in use.
@@ -29,19 +30,22 @@ type AliasMeter struct {
 	target func(*ast.AliasNode) ast.Node
 	merges map[ast.Node]MergeCost
 	values map[ast.Node]int
-	// written holds what AliasValues returns for each aliased node, the node included.
+	// written holds, for each aliased node, the count of AliasValues plus the values of the node itself.
 	written map[ast.Node]int
-	// last holds a copy of the token of the last alias measured: a walk recycles the alias after.
+	// last holds a copy of the token of the last alias measured, because a walk recycles the alias.
 	last token.Token
 }
 
-// NewAliasMeter returns a meter that finds the node named by an alias with target. target returns nil for none.
+// NewAliasMeter returns a meter that calls target to find the node an alias refers to.
+// target returns nil for an alias with no node.
 func NewAliasMeter(target func(*ast.AliasNode) ast.Node) *AliasMeter {
 	return &AliasMeter{target: target}
 }
 
-// LastAlias returns the token of the last alias measured by [AliasMeter.MergeCost] or [AliasMeter.AliasValues], for the error past a limit.
-// Reset keeps it. A document without an alias costs less than its size, and never goes past a limit by itself.
+// LastAlias returns the token of the last alias measured by [AliasMeter.MergeCost] or [AliasMeter.AliasValues],
+// for the error past a limit.
+// Reset keeps it.
+// A document without an alias costs less than its size, and never goes past a limit by itself.
 func (m *AliasMeter) LastAlias() *token.Token {
 	tk := m.last
 
@@ -55,7 +59,8 @@ func (m *AliasMeter) Reset() {
 	clear(m.written)
 }
 
-// MergeCost returns what the merges under node cost. An alias costs as much as the node it names.
+// MergeCost returns the cost of the merges under node.
+// An alias costs as much as the node it refers to.
 func (m *AliasMeter) MergeCost(node ast.Node) MergeCost {
 	var cost MergeCost
 	switch n := node.(type) {
@@ -75,7 +80,7 @@ func (m *AliasMeter) MergeCost(node ast.Node) MergeCost {
 		if m.merges == nil {
 			m.merges = make(map[ast.Node]MergeCost)
 		}
-		// An alias inside the node it names finds this zero, which ends the recursion.
+		// An alias inside its own anchored node finds this zero, which ends the recursion.
 		m.merges[target] = cost
 		cost = m.MergeCost(target)
 		m.merges[target] = cost
@@ -97,7 +102,8 @@ func (m *AliasMeter) MergeCost(node ast.Node) MergeCost {
 	return cost
 }
 
-// TargetValues returns the number of values under target, a node named by an alias, as [CountValues] counts them.
+// TargetValues returns the number of values under target, a node an alias refers to.
+// It counts them as [CountValues] does.
 func (m *AliasMeter) TargetValues(target ast.Node) int {
 	if known, measured := m.values[target]; measured {
 		return known
@@ -113,7 +119,7 @@ func (m *AliasMeter) TargetValues(target ast.Node) int {
 
 // AliasValues returns the number of values written for the aliases under node when node is written out in full.
 //
-// It follows the aliases inside the nodes they name, and counts each node every time it is written.
+// It follows the aliases inside the aliased nodes too, and counts each node every time it is written.
 func (m *AliasMeter) AliasValues(node ast.Node) int {
 	switch n := node.(type) {
 	case *ast.AnchorNode:
@@ -132,7 +138,7 @@ func (m *AliasMeter) AliasValues(node ast.Node) int {
 		if m.written == nil {
 			m.written = make(map[ast.Node]int)
 		}
-		// As in MergeCost, an alias inside the node it names finds this zero.
+		// As in MergeCost, an alias inside its own anchored node finds this zero.
 		m.written[target] = 0
 		count := limits.Add(m.TargetValues(target), m.AliasValues(target))
 		m.written[target] = count
@@ -209,7 +215,8 @@ func CountValues(node ast.Node) int {
 	}
 }
 
-// CountText adds up the bytes of the tokens under node. It counts nothing for the node an alias names.
+// CountText adds up the bytes of the tokens under node.
+// It does not follow an alias.
 func CountText(node ast.Node) int {
 	var n textCount
 	ast.Walk(&n, node)

@@ -1,7 +1,6 @@
-// Module analysis holds the measurements behind ANALYSIS-go-openapi.md.
+// Module analysis measures the speed and the memory use of go-yaml.
 //
-// It is a separate module on purpose: it depends on go.yaml.in/yaml/v3 for comparison, and
-// the library itself takes no runtime dependencies -- a property worth keeping.
+// It is a separate module because it compares against go.yaml.in/yaml/v3, and the library must not depend on it.
 module github.com/go-openapi/go-yaml/internal/analysis
 
 go 1.26.0

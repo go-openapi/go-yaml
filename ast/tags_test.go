@@ -31,14 +31,9 @@ func tagOf(t *testing.T, src string) *ast.TagNode {
 	return tag
 }
 
-// TestResolveClassifiesEveryTaggedNode is the one table the decoder, the JSON
-// converter and anything else reading a tagged node now agree on.
+// TestResolveClassifiesEveryTaggedNode checks the verdict of Resolve for each tag and each kind of scalar.
 //
-// Before it, codec/decode.go and codec/tojson.go each switched on
-// token.ReservedTagOf and converted for themselves. They disagreed:
-// "!!timestamp not-a-date" was refused by one and written as "not-a-date" by
-// the other, and "!!binary" on an empty node was an error to one and "[]" to
-// the other.
+// The decoder and the JSON converter both read this verdict, so they accept and reject the same tagged nodes.
 func TestResolveClassifiesEveryTaggedNode(t *testing.T) {
 	for _, tc := range []struct {
 		src     string
@@ -70,13 +65,9 @@ func TestResolveClassifiesEveryTaggedNode(t *testing.T) {
 		{src: "k: !!int abc\n", tag: token.IntegerTag, verdict: ast.TagValueMismatch, text: "abc"},
 		{src: "k: !!float xyz\n", tag: token.FloatTag, verdict: ast.TagValueMismatch, text: "xyz"},
 
-		// A float under "!!int". tag:yaml.org,2002:int names the whole numbers
-		// and none of these is one. "!!int 1.9" used to resolve and truncate to
-		// 1, which took ".inf" and ".nan" with it -- neither has an integer to
-		// truncate to, and codec.castToInteger read all three through Go's
-		// int(v), whose result outside the integer range the Go specification
-		// leaves to the implementation. On amd64 the three came back as one
-		// value, -9223372036854775808.
+		// A float under "!!int".
+		// tag:yaml.org,2002:int names the whole numbers, and none of these is one.
+		// Resolve rejects them instead of truncating: ".inf" and ".nan" have no integer to truncate to.
 		{src: "k: !!int 1.9\n", tag: token.IntegerTag, verdict: ast.TagValueMismatch, text: "1.9"},
 		{src: "k: !!int -1.9\n", tag: token.IntegerTag, verdict: ast.TagValueMismatch, text: "-1.9"},
 		{src: "k: !!int 1e3\n", tag: token.IntegerTag, verdict: ast.TagValueMismatch, text: "1e3"},
@@ -86,25 +77,19 @@ func TestResolveClassifiesEveryTaggedNode(t *testing.T) {
 		{src: "k: !!int .nan\n", tag: token.IntegerTag, verdict: ast.TagValueMismatch, text: ".nan"},
 		{src: "k: !!int .NAN\n", tag: token.IntegerTag, verdict: ast.TagValueMismatch, text: ".NAN"},
 
-		// A spelling Go reads as an integer and the 1.2 core schema does not.
-		// readsAsInteger sniffed the base with strconv.ParseInt(text, 0, 64),
-		// which is Go's rule: it takes a sign on a hex number, a capital "X", a
-		// "0b" prefix and "_" separators, and 1.2 writes none of them. Each one
-		// resolved and then decoded to 0. The base comes from the type the
-		// scanner gave the scalar now, so the same documents read under
-		// "%YAML 1.1" resolve -- see TestAnIntegerTagReadsTheBaseTheSchemaTyped.
+		// Go reads these as integers, and the 1.2 core schema does not.
+		// strconv.ParseInt(text, 0, 64) takes a sign on a hex number, a capital "X", a "0b" prefix and "_" separators.
+		// Resolve takes the base from the type that the scanner gave the scalar, so these resolve under "%YAML 1.1":
+		// see TestAnIntegerTagReadsTheBaseTheSchemaTyped.
 		{src: "k: !!int -0x10\n", tag: token.IntegerTag, verdict: ast.TagValueMismatch, text: "-0x10"},
 		{src: "k: !!int +0x10\n", tag: token.IntegerTag, verdict: ast.TagValueMismatch, text: "+0x10"},
 		{src: "k: !!int 0X10\n", tag: token.IntegerTag, verdict: ast.TagValueMismatch, text: "0X10"},
 		{src: "k: !!int 0b101\n", tag: token.IntegerTag, verdict: ast.TagValueMismatch, text: "0b101"},
 		{src: "k: !!int 1_000\n", tag: token.IntegerTag, verdict: ast.TagValueMismatch, text: "1_000"},
 
-		// A spelling Go reads as a float and the 1.2 core schema does not.
-		// readsAsFloat called strconv.ParseFloat, which reads Go's
-		// floating-point literals: "0x1p-2" is a hexadecimal float in Go and in
-		// no YAML schema, and "1_0.5" carries separators 1.1 allows and 1.2
-		// does not. Both resolved at either version, and decoded to 0.25 and
-		// 10.5 where the same scalars untagged read as the strings they are.
+		// Go reads the first two as floats, and the 1.2 core schema reads none of the three.
+		// "0x1p-2" is a hexadecimal float in Go and in no YAML schema.
+		// "1_0.5" has separators, which 1.1 allows and 1.2 does not.
 		{src: "k: !!float 0x1p-2\n", tag: token.FloatTag, verdict: ast.TagValueMismatch, text: "0x1p-2"},
 		{src: "k: !!float 1_0.5\n", tag: token.FloatTag, verdict: ast.TagValueMismatch, text: "1_0.5"},
 		{src: "k: !!float 190:20:30.5\n", tag: token.FloatTag, verdict: ast.TagValueMismatch, text: "190:20:30.5"},
@@ -152,15 +137,11 @@ func TestResolveClassifiesEveryTaggedNode(t *testing.T) {
 
 // TestResolveReportsAKindMismatch covers a tag naming a kind its node is not.
 //
-// Grammatically correct YAML and semantically invalid: the document wrote
-// "!!seq" on purpose and the node is not one, so it is reported however laxly
-// the caller wants to read the rest.
+// Such a document is valid YAML by its grammar, and the tag does not fit the node.
+// Resolve reports it, whatever policy the caller reads tags with.
 //
-// Built by hand rather than parsed, for two reasons. The parser refuses
-// "k: !!seq 5" today with "could not find map" and "value is not allowed in
-// this context", neither of which names the tag, and moving that refusal to
-// the loader is the next piece of work. And Resolve reads the node and holds
-// nothing, so a tree nobody parsed is exactly as good a subject.
+// The nodes are built by hand, because Resolve needs only the node.
+// TestParseReadsATagNamingAnotherKind in package parser covers the parsed documents.
 func TestResolveReportsAKindMismatch(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -197,14 +178,10 @@ func TestResolveReportsAKindMismatch(t *testing.T) {
 // TestResolveTellsTheTwoCollectionKindsApart covers a tag naming one collection
 // kind and standing on the other.
 //
-// Resolve asked only whether the node was a scalar, so "!!map" over a sequence
-// and "!!seq" over a mapping both came back resolved and the document read as
-// what it was written as. The comment on the check said "A collection tag on a
-// scalar, and the other way about" over a condition testing only the scalar
-// half.
+// "!!map" on a sequence and "!!seq" on a mapping are kind mismatches, as both are on a scalar.
 //
-// "!!omap" is here for its kind alone. That it names a sequence of one-entry
-// mappings is the codec's rule, and it keeps its own message.
+// "!!omap" is here for its kind alone.
+// The codec checks that it holds a sequence of one-entry mappings, and has its own message for that.
 func TestResolveTellsTheTwoCollectionKindsApart(t *testing.T) {
 	for _, tc := range []struct {
 		src  string
@@ -227,10 +204,8 @@ func TestResolveTellsTheTwoCollectionKindsApart(t *testing.T) {
 	})
 
 	t.Run("a written null is a scalar, and mismatches as one", func(t *testing.T) {
-		// Unchanged by the kind check and settled by the scalar branch above
-		// it: "null" written out is four characters of scalar, where "k: !!map"
-		// with nothing after it leaves the node empty and takes the tag's
-		// default.
+		// "null" written out is a scalar.
+		// "k: !!map" with nothing after it leaves the node empty, and takes the tag's default.
 		assert.Equal(t, ast.TagKindMismatch, tagOf(t, "k: !!map null\n").Resolve().Verdict)
 		assert.Equal(t, ast.TagResolved, tagOf(t, "k: !!map\n").Resolve().Verdict)
 	})

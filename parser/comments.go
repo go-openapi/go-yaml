@@ -11,9 +11,9 @@ import (
 )
 
 // attachTrailingComment attaches a comment written after a ',' to last, the entry before the ',':
-// in "[ a, # note" the note stands on a's line and is about a.
+// in "[ a, # note" the note goes to a.
 //
-// The scanner hangs such a comment on the ',' itself, so the loop reading the collection never sees it.
+// The scanner attaches such a comment to the ',' itself, so the loop reading the collection never sees it.
 // Left there, it would reach a sequence entry node that nothing renders, or the next entry of a mapping.
 func attachTrailingComment(ctx context, entryTk *group.TapeToken, last ast.Node) error {
 	if entryTk == nil || last == nil || ctx.lineComment(entryTk) == nil {
@@ -48,11 +48,12 @@ func (p *Parser) parseComment(ctx context) (ast.Node, error) {
 	if ctx.isTokenNotFound() {
 		return cm, nil
 	}
-	// parseTokenNode, not parseToken: this runs inside parseToken, which hands the node it returns to a walk.
-	// Calling parseToken here would hand the same node over twice.
+	// Call parseTokenNode and not parseToken: parseToken calls parseComment, and passes the node it returns to a walk.
+	// Calling parseToken here would pass the same node twice.
 	//
-	// A walk hands a collection, an anchor or a tag over while it is being built, so the node takes the comment
-	// before its Leave, through pendComment, and only a node the walk did not hand over takes it here.
+	// A walk passes a collection, an anchor or a tag to the visitor while the parser builds it.
+	// Such a node takes the comment before its Leave, through pendComment.
+	// Any other node takes it here.
 	pending := pendingComment{head: cm}
 	var prev pendingComment
 	if cm != nil {

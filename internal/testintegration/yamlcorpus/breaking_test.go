@@ -16,9 +16,8 @@ import (
 
 // TestEveryBreakIsScoredAsARejection checks the labels reach an expectation.
 //
-// Being invisible to the grammar was what made these documents worthless
-// before. What makes them worth generating now is that the corpus can say what
-// they break, so a consumer that reads one is wrong and can be told so.
+// The grammar accepts these documents.
+// Their labels state the rule each one breaks, so a consumer that reads one is wrong.
 func TestEveryBreakIsScoredAsARejection(t *testing.T) {
 	for _, e := range yamlbuild.Generate(1, 400, 0) {
 		if len(e.Tags) == 0 {
@@ -36,12 +35,11 @@ func TestEveryBreakIsScoredAsARejection(t *testing.T) {
 	}
 }
 
-// TestTheLibraryCatchesTheBreaks is the payoff, and the reason a mutation
-// producing no refusals from the oracle was worth keeping.
+// TestTheLibraryCatchesTheBreaks checks that the library rejects the generated documents
+// whose labels state a broken rule.
 //
-// These are documents the grammar cannot fault and a conforming consumer must
-// refuse. Whether a parser catches them is not a question a corpus of grammar
-// verdicts could have asked at all.
+// These are documents the grammar cannot fault and a conforming consumer must refuse.
+// A corpus of grammar verdicts cannot check whether a parser catches them.
 func TestTheLibraryCatchesTheBreaks(t *testing.T) {
 	_, cases, err := yamlembed.CompactSuite()
 	if err != nil {

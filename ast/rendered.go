@@ -63,8 +63,7 @@ type sepKind uint8
 const (
 	// sepNone puts nothing between the parts.
 	sepNone sepKind = iota
-	// sepBreak puts a line break between them, which is how a mapping's entries
-	// and a document's parts are laid out.
+	// sepBreak puts a line break between them, for the entries of a mapping and the parts of a document.
 	sepBreak
 	// sepSpace puts a space between them, for a comment written after a value.
 	sepSpace
@@ -93,18 +92,17 @@ func leaf(text string) rendered {
 
 // join writes the parts one after another with sep between them.
 //
-// join copies the parts it keeps, so the variadic slice stays on the caller's
-// stack: a mapping entry passes seven or eight parts of 64 bytes each, and most
-// of them are comments and blank lines that write nothing. Use [joinAll] to hand
-// over a slice the caller built and holds nowhere else.
+// join copies the parts it keeps, so the variadic slice stays on the caller's stack:
+// a mapping entry passes seven or eight parts of 64 bytes each,
+// and most of them are comments and blank lines that write nothing.
+// Use [joinAll] for a slice the caller built and does not use again.
 func join(sep sepKind, parts ...rendered) rendered {
 	if sep != sepNone {
 		return joinAll(sep, append([]rendered(nil), parts...))
 	}
 
-	// Nothing separates the parts, so a part that writes nothing changes
-	// nothing. A plain "k: v" entry is built from seven parts and four of them
-	// are the comments and the blank line it does not have.
+	// With no separator, an empty part changes nothing, so drop it.
+	// A plain "k: v" entry has seven parts, and four of them are the comments and the blank line it does not have.
 	kept, last := 0, 0
 	for i, part := range parts {
 		if part.size > 0 {
@@ -117,7 +115,7 @@ func join(sep sepKind, parts ...rendered) rendered {
 		return rendered{}
 	case 1:
 		// The join would add no indent and no separator to its only part.
-		return parts[last]
+		return parts[last] //nolint:gosec // false positive G602: slice index out of range: last is necessarily in parts.
 	}
 
 	out := make([]rendered, 0, kept)

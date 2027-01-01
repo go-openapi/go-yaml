@@ -23,7 +23,7 @@ import (
 // It holds the text, not the bytes, for three reasons:
 //
 //   - The text is comparable, so a "!!binary" scalar can key a mapping. A []byte cannot, because Go hashes no slice.
-//   - It survives a round trip: a Base64 tells the encoder to write "!!binary", where a string or a []byte does not.
+//   - It survives a round trip: the encoder writes "!!binary" for a Base64, where a string or a []byte does not.
 //   - JSON writes binary as base64 text, so [ToJSON] and a decode followed by a JSON encode write the same thing.
 //
 // The underlying type is string, so you can compare two values, use one as a map key, and print one without decoding
@@ -31,7 +31,7 @@ import (
 // [Base64.Canonical] removes them.
 type Base64 string
 
-// Bytes returns the bytes the text stands for.
+// Bytes returns the decoded bytes.
 //
 // The bytes are decoded here, not when the document is read, so a caller that only passes the value on never pays for
 // the decode. Bytes returns an error when the text is not RFC 2045 base64. A decoded "!!binary" is always valid, so
@@ -75,7 +75,7 @@ func (b *Base64) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// RawMessage holds an encoded YAML value as it stands, as [encoding/json.RawMessage] does for JSON.
+// RawMessage holds an encoded YAML value without decoding it, as [encoding/json.RawMessage] does for JSON.
 //
 // Use it to delay the decoding of part of a document, or to write YAML text that is already encoded. It implements
 // [Marshaler] and [Unmarshaler], and also [encoding/json.Marshaler] and [encoding/json.Unmarshaler].
@@ -141,8 +141,8 @@ type MapSlice struct {
 // while [MapSlice.Set] replaces the value on purpose.
 func NewMapSlice(items ...MapItem) (MapSlice, error) {
 	if len(items) == 0 {
-		// Return the zero value, so that an empty MapSlice built here compares
-		// equal to the one built by a decode for an empty mapping.
+		// Return the zero value,
+		// so that an empty MapSlice built here equals the one a decode builds for an empty mapping.
 		return MapSlice{}, nil
 	}
 	m := orderedBuilder{items: make([]MapItem, 0, len(items))}
@@ -162,7 +162,7 @@ func NewMapSlice(items ...MapItem) (MapSlice, error) {
 // Len returns the number of entries.
 func (s MapSlice) Len() int { return len(s.items) }
 
-// At returns the entry standing at position i, counting from 0.
+// At returns the entry at position i, counting from 0.
 //
 // It panics where a slice index panics. Range over [MapSlice.All] unless you need the position.
 func (s MapSlice) At(i int) MapItem { return s.items[i] }
@@ -184,8 +184,8 @@ func (s MapSlice) Get(key any) (any, bool) {
 // Where the map already holds the key, the entry keeps its position and takes the new value. Otherwise the entry goes
 // at the end. Set returns an error for a key Go cannot hash.
 //
-// Set scans the entries, so filling a map of n entries with it takes n²/2 comparisons. Use [NewMapSlice] to build a
-// large one.
+// Set scans the entries, so filling a map of n entries with it takes about n*n/2 comparisons.
+// Use [NewMapSlice] to build a large one.
 func (s *MapSlice) Set(key, value any) error {
 	if !codecutils.HashableKey(key) {
 		return codecutils.UnusableKey(key)
@@ -309,7 +309,8 @@ func (s *MapSlice) UnmarshalJSON(b []byte) error {
 
 // index returns the position of key, or -1.
 //
-// It scans the entries: a MapSlice carries no lookup table, which every Set and Delete would have to keep.
+// It scans the entries.
+// A MapSlice has no lookup table, because every Set and Delete would have to maintain it.
 // A decode builds its mappings with an orderedBuilder, which has one.
 func (s MapSlice) index(key any) int {
 	for i := range s.items {
@@ -341,7 +342,7 @@ func NewMapSliceSeq(items ...MapItem) (MapSliceSeq, error) {
 // Len returns the number of entries.
 func (s MapSliceSeq) Len() int { return MapSlice(s).Len() }
 
-// At returns the entry standing at position i, counting from 0.
+// At returns the entry at position i, counting from 0.
 func (s MapSliceSeq) At(i int) MapItem { return MapSlice(s).At(i) }
 
 // Get returns the value stored under key, and whether the map holds one.

@@ -177,10 +177,8 @@ func newOf(t reflect.Type) any {
 // `yaml` tag vocabulary can take, with this library and with
 // go.yaml.in/yaml/v3, and requires the same verdict and the same value.
 //
-// go.yaml.in/yaml/v3 is the reference for what a `yaml` tag means here: a
-// caller swapping the import has to find their types filled from the same keys,
-// or refused for the same reason. That claim was measured by hand and is
-// asserted here instead.
+// go.yaml.in/yaml/v3 is the reference for what a `yaml` tag means here:
+// a caller swapping the import has to find their types filled from the same keys, or rejected for the same reason.
 //
 // The document writes every key the shapes below use, so an inline map sees the
 // keys the other shapes claim and has to leave them alone. Every value in it is

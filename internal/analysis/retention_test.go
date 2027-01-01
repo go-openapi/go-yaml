@@ -18,12 +18,8 @@ import (
 
 // TestTokenRetention measures how much of the token stream the tree keeps.
 //
-// It was written for the parser that drained the whole iter.Seq[token.Token]
-// into a rawTokens slice before grouping started -- the largest single
-// allocation site of a parse, 23.3% of allocated bytes on azure_swagger -- to
-// size the headroom for reading from the stream instead. The parser reads from
-// the stream now, so the number this reports is what the tape still hands the
-// tree rather than a saving still to be had.
+// The parser reads from the stream,
+// so the number this reports is the share of the tokens that the tape leaves in the tree.
 //
 // Run with -v for the table.
 func TestTokenRetention(t *testing.T) {

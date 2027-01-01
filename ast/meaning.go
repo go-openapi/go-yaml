@@ -27,11 +27,11 @@ func IsNull(n Node) bool {
 	return false
 }
 
-// IsEmpty reports whether d holds no node and is a document all the same.
+// IsEmpty reports whether d is a document with no content, such as "---\n...\n".
 //
-// "---" opens a document and "..." closes one, so a document written with either marker exists whatever stands
-// between them: "---\n...\n" holds the empty node, which is null. A run of comments carries no marker and is no
-// document at all -- l-yaml-stream puts those in a document prefix -- so "# c\n" is not an empty document.
+// A "---" or a "..." makes a document, whatever is between them: "---\n...\n" holds the empty node, which is null.
+// Comments alone make no document, because YAML's l-yaml-stream production puts them in a document prefix,
+// so IsEmpty returns false for "# c\n".
 func (d *DocumentNode) IsEmpty() bool {
 	if d.Start == nil && d.End == nil {
 		return false
@@ -47,9 +47,8 @@ func (d *DocumentNode) IsEmpty() bool {
 
 // HoldsValue reports whether d denotes a value: any document but one of directives alone or of comments alone.
 //
-// A document of directives opens their scope and denotes no value, and a source holding only comments is not a
-// document at all. Everything else is one, including a tag or an anchor standing on nothing: "!!null" and "&a"
-// denote null exactly as "~" does.
+// Every other document has a value, including one that holds only a tag or an anchor:
+// "!!null" and "&a" are null, as "~" is.
 func (d *DocumentNode) HoldsValue() bool {
 	if d.IsEmpty() {
 		return true

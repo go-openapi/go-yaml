@@ -18,8 +18,8 @@ import (
 
 // TestATabMovesTheColumn checks that a tab counts one column, as a space does, wherever it stands.
 //
-// The tab arm of Scanner.scan stepped over a tab that opened a line or separated two tokens without moving the column,
-// so every token after it on the line stood one column early: "k:\tv" put the v at 1:3.
+// The cases cover a tab that opens a line, one that separates two tokens, and one inside a scalar:
+// "k:\tv" puts the v at 1:4.
 func TestATabMovesTheColumn(t *testing.T) {
 	t.Parallel()
 
@@ -35,7 +35,7 @@ func TestATabMovesTheColumn(t *testing.T) {
 		{"[a,\tb]\n", "b", 5},
 		{"- \t\"x\"\n", "x", 4},
 		{"&a\tv\n", "v", 4},
-		// A tab inside a scalar's text counted already, and still does.
+		// A tab inside a scalar's text.
 		{"a\tb: c\n", ":", 4},
 	} {
 		tokens, err := scanTokens(tc.src)
@@ -49,10 +49,8 @@ func TestATabMovesTheColumn(t *testing.T) {
 
 // TestBlockScalarPositionDoesNotDependOnWhatFollows holds the two paths that end a block scalar to the same position.
 //
-// A block ends either at the end of the source, through emitMultiLine, or at a dedent, through
-// Scanner.bufferedToken. Both report where the content began. The second used to work the position out again and get
-// it wrong for a folded scalar: "a: >\n  fold\n  more\n" reported line 2 column 3, and the same scalar with "b: 1"
-// after it reported line 3 column 0.
+// A block ends either at the end of the source, through emitMultiLine, or at a dedent, through Scanner.bufferedToken.
+// Both report where the content began, so adding "b: 1" after a block must not move its position.
 func TestBlockScalarPositionDoesNotDependOnWhatFollows(t *testing.T) {
 	for tc := range blockPositionTestCases() {
 		t.Run(tc.name, func(t *testing.T) {
@@ -89,10 +87,9 @@ func blockContentToken(t *testing.T, src string) token.Token {
 
 // TestTrailingBlanksDoNotMovePosition pins a plain scalar's position on lines that end with blanks.
 //
-// The blanks between a value and the line break belong to no token: the scan reads them, and
-// Context.removeRightSpaceFromBuf cuts them off the buffer before the token is cut. Both halves of the
-// position counted them anyway, so "a: 1   \n" put the 1 at offset 6 and column 7 -- inside the run --
-// where it stands at offset 3, column 4.
+// The blanks between a value and the line break belong to no token:
+// the scan reads them, and Context.removeRightSpaceFromBuf cuts them off the buffer before the token is cut.
+// The position must not count them: in "a: 1   \n" the 1 stands at offset 3, column 4, and not inside the run.
 //
 // A tab moves the two by different amounts, since the scan's tab branch calls Scanner.progress and
 // advances the cursor without the column, so both spellings are pinned here.

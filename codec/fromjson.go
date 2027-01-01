@@ -23,9 +23,9 @@ import (
 
 // fromJSON implements [FromJSON]. It checks src as JSON text when syntax is set.
 //
-// Without the check it reads any YAML with a JSON form, as [ToJSONTokens] does. The encoder converts the output of a
-// MarshalJSON method without the check. json.RawMessage returns its bytes unchecked, and a RawMessage holding YAML
-// has always been written as that YAML.
+// Without the check, it reads any YAML that has a JSON form, as [ToJSONTokens] does.
+// The encoder converts the output of a MarshalJSON method without the check:
+// json.RawMessage returns its bytes unchecked, and a RawMessage holding YAML must be written as that YAML.
 func fromJSON(src []byte, syntax bool, opts ...ast.RenderOption) ([]byte, error) {
 	var parseOpts []parser.Option
 	if syntax {
@@ -146,7 +146,7 @@ func (k *jsonKeySets) track(tok JSONToken) error {
 		}
 	case JSONKey:
 		if depth == 0 || k.sets[depth-1] == nil {
-			// Out of place: the stream rejects it.
+			// A key outside an object: the stream rejects it.
 			return nil
 		}
 		set := k.sets[depth-1]
@@ -160,7 +160,8 @@ func (k *jsonKeySets) track(tok JSONToken) error {
 	return nil
 }
 
-// streamJSONToken hands one JSON token to the stream. It builds a scalar from enc's scratch set when one is set.
+// streamJSONToken passes one JSON token to the stream.
+// It builds a scalar from enc's scratch set when one is set.
 func streamJSONToken(stream *ast.Stream, enc *Encoder, tok JSONToken) error {
 	switch tok.Kind {
 	case JSONObjectStart:
@@ -190,9 +191,9 @@ func streamJSONToken(stream *ast.Stream, enc *Encoder, tok JSONToken) error {
 // fromJSONText implements [FromJSON]: it reads src with the JSON lexer of github.com/go-openapi/core/json, which is
 // several times faster than the YAML parser's walk, and writes the YAML through [FromJSONTokens].
 //
-// A lexer error, and a token sequence the YAML stream cannot take, such as an empty input or two values in a row,
-// return an error wrapping [yamlerrors.ErrNotJSONSyntax]. A repeated member name returns one wrapping
-// [yamlerrors.ErrDuplicateKey].
+// It returns an error wrapping [yamlerrors.ErrNotJSONSyntax] for a lexer error,
+// and for tokens that are not one JSON value, such as an empty input or two values in a row.
+// It returns one wrapping [yamlerrors.ErrDuplicateKey] for a repeated member name.
 func fromJSONText(src []byte, opts ...ast.RenderOption) ([]byte, error) {
 	l, release := lexer.BorrowLexerWithBytes(src)
 	defer release()
@@ -224,10 +225,11 @@ func notOneJSONValue(err error) error {
 
 // coreJSONTokens adapts the core lexer's tokens to [JSONToken], dropping the "," and ":" tokens.
 //
-// src is the text l reads. A key, a string or a number the lexer returns as a window into src is used in place; one it
-// decoded into its own buffer, which it reuses, is copied. Nearly every value of a JSON document is a window: all of
-// them on the benchmark workloads but one with escaped strings. The tokens are valid while src is neither changed nor
-// freed, which holds for the call of [FromJSON] that reads them.
+// src is the text l reads.
+// A key, a string or a number that the lexer returns as a window into src is used in place.
+// One that the lexer decoded into its own buffer is copied, because the lexer reuses the buffer.
+// On the benchmark workloads, every value is a window, except in one workload with escaped strings.
+// The tokens are valid while src is neither changed nor freed, which holds for the call of [FromJSON] that reads them.
 //
 // A nil src copies every value, for a lexer that reads an [io.Reader].
 func coreJSONTokens(l *lexer.L, src []byte) iter.Seq[JSONToken] {

@@ -44,10 +44,7 @@ func identityCases() []string {
 		"a: \"\\u0041\\x42\"\n",
 		"\n\n\n",
 		"a: 1 # trailing comment with no newline",
-		// A scalar or a directive standing behind a comment went over twice
-		// until parser e6dc619. transform keys a label by offset, so the second
-		// handover wrote over the first and nothing here moved -- these hold
-		// that, from both sides of the fix.
+		// A scalar or a directive after a comment must reach the writer once.
 		"# c\nfoo\n",
 		"# c\n# d\nfoo\n",
 		"# c\n%YAML 1.2\n---\na: 1\n",

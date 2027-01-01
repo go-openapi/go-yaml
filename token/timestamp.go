@@ -15,7 +15,7 @@ import "time"
 //	([ \t]*(Z|[-+][0-9][0-9]?(:[0-9][0-9])?))?
 //
 // So a date alone takes two-digit month and day fields, and a date with a time may take one-digit ones.
-// The zone may be written "-5", "-05" or "-05:00", and any run of spaces or tabs may stand before it.
+// The zone may be written "-5", "-05" or "-05:00", after any run of spaces or tabs.
 //
 // The fraction of a second may be a dot with no digit after it, as in "21:59:43.Z".
 // ParseTimestamp keeps the first nine digits of a fraction and drops the rest.
@@ -71,7 +71,7 @@ func scanTimestamp(text string) (timestampFields, bool) {
 	ts.year, ts.month, ts.day = year, month, day
 
 	if c.done() {
-		// A date alone spells its month and day with two digits each.
+		// A date without a time writes its month and day with two digits each.
 		return ts, monthDigits == 2 && dayDigits == 2 && ts.validDate()
 	}
 

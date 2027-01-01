@@ -33,8 +33,8 @@ func newMappingValueNode(ctx context, colonTk, entryTk *group.TapeToken, key ast
 
 		// The ':' has a token of its own, so a comment on it belongs to the ':' line and not to the key or the value.
 		// It goes in the entry's own LineComment slot.
-		// On the value it would collide with a head comment written under the ':',
-		// and on BaseNode.Comment with a head comment written above the '?'.
+		// On the value it would conflict with a head comment written under the ':',
+		// and in the entry's BaseNode.Comment with a head comment written above the '?'.
 		if err := setEntryLineComment(ctx, node, colonTk); err != nil {
 			return nil, err
 		}
@@ -64,10 +64,10 @@ func newMappingKeyNode(ctx context, tk *group.TapeToken) (*ast.MappingKeyNode, e
 // takeIndicatorComment returns the comment closing the line of an explicit key's '?', and drops it from the index.
 //
 // stageLineComments records the comment against the bare '?', before anything is grouped.
-// By the time parseMapKey reaches the key, the '?' has been wrapped twice,
-// once with the key's body and again with the entry's ':', so tk is the outer wrapper.
+// When parseMapKey reaches the key, the '?' has been grouped twice,
+// once with the key's body and again with the entry's ':', so tk is the outer group.
 //
-// A group reports the type it opens with, so a type test cannot tell the wrapper from the '?' it wraps.
+// A group returns the type of its first token, so a type test cannot tell the group from the '?' inside it.
 // The loop follows First() down to the bare '?' and compares pointers.
 func takeIndicatorComment(ctx context, tk *group.TapeToken) *token.Token {
 	for tk != nil && tk.Group != nil && tk.Group.Len() > 0 {
@@ -81,12 +81,13 @@ func takeIndicatorComment(ctx context, tk *group.TapeToken) *token.Token {
 	return ctx.takeLineComment(tk)
 }
 
-// openerComment returns the comment closing the line a flow collection opens on, as in "{ # why".
+// openerComment returns the comment that closes the opening line of a flow collection, as in "{ # why".
+//
 // It goes to MappingNode.StartComment or SequenceNode.StartComment, and the renderer writes it back after the bracket.
 //
-// A group token reports the type of the token it opens with,
-// so the "{" in hand may wrap the token the comment was recorded against.
-// The loop looks the comment up at each step down First(), since only pointer identity tells the two apart.
+// A group token returns the type of its first token,
+// so tk may be a group around the "{" that the comment was recorded against.
+// Only the pointers tell the two apart, so the loop looks the comment up at each step down First().
 func openerComment(ctx context, tk *group.TapeToken) *ast.CommentGroupNode {
 	for tk != nil {
 		if cm := ctx.takeLineComment(tk); cm != nil {
@@ -237,13 +238,14 @@ func newSequenceNode(ctx context, tk *group.TapeToken, isFlow bool) (*ast.Sequen
 	return node, nil
 }
 
-// newTagDefaultScalarValueNode builds the node a tag stands on when nothing
-// follows it: "!!str" alone is the empty string, "!!null" and a tag the core
-// schema does not resolve stand on an implicit null.
+// newTagDefaultScalarValueNode builds the value of a tag with nothing after it.
 //
-// "!!int", "!!float", "!!bool" and "!!timestamp" stand on the empty string too,
-// as §7.2 reads the empty node. [ast.TagNode.Resolve] rejects it, as it rejects
-// "!!int ”", and the renderer writes "k: !!int" back as it was read.
+// "!!str" alone is the empty string.
+// "!!null", and a tag that the core schema does not resolve, take an implicit null.
+//
+// "!!int", "!!float", "!!bool" and "!!timestamp" take the empty string too, as section 7.2 reads the empty node.
+// [ast.TagNode.Resolve] rejects it, as it rejects "!!int" before a quoted empty string,
+// and the renderer writes "k: !!int" back as it was read.
 //
 // uri is the tag resolved against the document's handles, so "!!int" and
 // "!<tag:yaml.org,2002:int>" build the same node.
@@ -266,8 +268,8 @@ func newTagDefaultScalarValueNode(ctx context, uri string, tag *token.Token) (as
 		}
 		node = n
 	case token.NullTag:
-		// The empty node is a null as it stands, so the token is the implicit null and the renderer writes nothing for
-		// it. With a "null" token, "k: !!null" over "j: 1" came back as "k: !!null null".
+		// The empty node is already a null, so use the implicit null token, for which the renderer writes nothing.
+		// With a "null" token, "k: !!null" over "j: 1" renders as "k: !!null null".
 		nullTk := token.New("null", "null", pos)
 		nullTk.Type = token.ImplicitNullType
 		tk = group.NewSynthetic(nullTk)
@@ -352,8 +354,8 @@ func attachComment(cm *ast.CommentGroupNode, value ast.Node, above bool) error {
 		return n.SetComment(cm)
 	case *ast.SequenceNode:
 		if takesFirstHeadComment(n) {
-			// As for a mapping, the first entry takes it: SequenceNode.Remove(0) takes it along, as it takes the head
-			// comment of any later entry.
+			// As for a mapping, the first entry takes it.
+			// SequenceNode.Remove(0) then removes the comment with its entry, as for any later entry.
 			cm.SetPathNode(n.Values[0].GetPathNode())
 			setFirstHeadComment(n, cm)
 
@@ -374,9 +376,10 @@ func attachComment(cm *ast.CommentGroupNode, value ast.Node, above bool) error {
 	return value.SetComment(cm)
 }
 
-// takesFirstHeadComment reports whether the comment above a block sequence goes to its first entry: the sequence has
-// one, and neither the sequence nor that entry holds a comment yet. A flow sequence keeps it, since "[" opens the line
-// under the comment, not an entry.
+// takesFirstHeadComment reports whether the comment above a sequence goes to its first entry.
+//
+// It does for a block sequence with an entry, when neither the sequence nor that entry holds a comment yet.
+// A flow sequence keeps the comment itself, since the line under the comment starts with "[" and not with an entry.
 func takesFirstHeadComment(n *ast.SequenceNode) bool {
 	if n.IsFlowStyle || len(n.Values) == 0 || n.GetComment() != nil {
 		return false
@@ -388,9 +391,10 @@ func takesFirstHeadComment(n *ast.SequenceNode) bool {
 	return len(n.Entries) == 0 || n.Entries[0] == nil || n.Entries[0].HeadComment == nil
 }
 
-// holdsHeadComment reports whether n holds the comment written above it: in its Comment, or, for a block sequence,
-// at its first entry, where attachComment moves it. A comment that comes later, such as the one closing the line of a
-// "?" over the sequence, then stays where it went before the move.
+// holdsHeadComment reports whether n holds the comment written above it.
+//
+// The comment is in n's Comment or, for a block sequence, on its first entry, where attachComment puts it.
+// The caller then leaves a later comment, such as the one closing the line of a "?" over the sequence, where it is.
 func holdsHeadComment(n ast.Node) bool {
 	if n.GetComment() != nil {
 		return true
@@ -413,8 +417,7 @@ func setFirstHeadComment(n *ast.SequenceNode, cm *ast.CommentGroupNode) {
 
 // meansBeside reports whether the node's Comment field holds the comment written beside the node, not above it.
 //
-// An anchor and a tag are properties standing in front of a node,
-// and ast.Renderer.withOwnComment writes their Comment at the end of the line they end.
+// An anchor or a tag comes before its node, and ast.Renderer.withOwnComment writes its Comment at the end of its line.
 // A head comment stored there renders on that line, as in "&a q # c2 # c1",
 // and a comment runs to the end of its line, so the next read takes both for one comment.
 func meansBeside(n ast.Node) bool {
@@ -471,8 +474,9 @@ func headCommentTarget(value ast.Node) ast.Node {
 
 // countFootAttached records that a foot comment reached a node.
 //
-// The census compares comment.scanned with the counter of each route a comment is attached by.
-// parseFootComment counts what it reads, and this counts where it goes, so a kept foot comment is not counted as lost.
+// The comment census compares comment.scanned with one counter for each way to attach a comment.
+// parseFootComment counts the comments it reads, and countFootAttached those that reach a node,
+// so a kept foot comment is not counted as lost.
 // A comment on a "---" or "..." line needs no counter of its own: markerComment takes it through comment.taken.
 func countFootAttached(cm *ast.CommentGroupNode) {
 	if !probe.Enabled || cm == nil {
@@ -483,7 +487,8 @@ func countFootAttached(cm *ast.CommentGroupNode) {
 
 // markerComment returns the comment closing a "---" or "..." line, as a group.
 //
-// A marker is not a node, so no node takes the comment recorded against it, and the document parse takes it here.
+// A marker is not a node, so no node takes its comment.
+// parseDocument calls markerComment to read it.
 func markerComment(ctx context, tk *group.TapeToken) *ast.CommentGroupNode {
 	if tk == nil {
 		return nil
@@ -514,7 +519,7 @@ func (p *Parser) newPathNode() *ast.PathNode {
 	return n
 }
 
-// nextPathSlab returns a slab the previous parse filled, cleared, where Reset kept one, and a new slab otherwise.
+// nextPathSlab returns a cleared slab kept from the previous parse, or a new slab when none is left.
 //
 // The setters of ast.PathNode each write only some of its fields, so a reused step must start cleared.
 func (p *Parser) nextPathSlab() []ast.PathNode {

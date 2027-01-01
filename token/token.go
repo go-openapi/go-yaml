@@ -9,6 +9,26 @@ import (
 	"unsafe"
 )
 
+// Token is one lexical token of a YAML document.
+//
+// It takes 56 bytes and passes in eight registers. README.md in this directory describes the layout, and why a
+// new field belongs in spans.
+type Token struct {
+	// Value is the token's text with the syntax resolved: a quoted scalar without its quotes and escapes, a block
+	// scalar folded and chomped, a plain scalar as written.
+	Value string
+	// Position records where the token starts in the source.
+	Position Position
+	// end is the offset just past the token's text: src[Offset:end] is the text in the document.
+	// Read it with [Token.EndOffset].
+	end int
+	// spans packs five facts in one word. Read them with [Token.EndLine], [Token.CommentBreaksAbove],
+	// [Token.TrailingBreaks], [Token.BlankLineAbove] and [Token.FromSource]. See the constants below.
+	spans uint64
+	// Type identifies what the token is.
+	Type Type
+}
+
 // New returns a pointer to the token [Make] returns.
 func New(value string, org string, pos Position) *Token {
 	tk := Make(value, org, pos)
@@ -24,33 +44,13 @@ func Make[T Text](value string, org T, pos Position) Token {
 	return Assemble(ScalarType(value, Schema12), value, pos, MeasureOrigin(org, pos))
 }
 
-// Token is one lexical token of a YAML document.
-//
-// It takes 56 bytes and passes in eight registers. README.md in this directory describes the layout, and why a
-// new field belongs in spans.
-type Token struct {
-	// Value is the token's text with the syntax resolved: a quoted scalar without its quotes and escapes, a block
-	// scalar folded and chomped, a plain scalar as written.
-	Value string
-	// Position records where the token starts in the source.
-	Position Position
-	// end is the offset just past the token's text, so that src[Offset:end] is
-	// what the document wrote it as. Read it with [Token.EndOffset].
-	end int
-	// spans packs five facts in one word. Read them with [Token.EndLine], [Token.CommentBreaksAbove],
-	// [Token.TrailingBreaks], [Token.BlankLineAbove] and [Token.FromSource]. See the constants below.
-	spans uint64
-	// Type identifies what the token is.
-	Type Type
-}
-
 // FromSource reports whether the scanner cut this token from a document.
 //
-// A token built by hand or by the encoder answers false, and it cannot be told
-// apart any other way: [github.com/go-openapi/go-yaml/codec.ValueToNode] gives
-// every node a token at line 1, column 1, offset 0, which is exactly what a
-// real token at the start of a document reports. A reader that writes a
-// document back as it was written needs to know which of the two it holds.
+// It returns false for a token built by hand or by the encoder.
+// The position does not tell the two apart:
+// [github.com/go-openapi/go-yaml/codec.ValueToNode] places every token at the start of a document,
+// where a real token may also be.
+// A renderer that copies the source calls FromSource to choose the tokens it can copy.
 func (t *Token) FromSource() bool {
 	if t == nil {
 		return false
@@ -61,9 +61,9 @@ func (t *Token) FromSource() bool {
 
 // MarkFromSource records that this token was cut from a document.
 //
-// The scanner calls it at the one place every token it reads passes through.
-// Nothing else should: a token that claims a source it does not have is one a
-// verbatim reader will try to place by a position that means nothing.
+// The scanner calls it for every token it reads.
+// Do not call it elsewhere:
+// a verbatim renderer would place a token that has no source by a position that means nothing.
 func (t *Token) MarkFromSource() {
 	if t == nil {
 		return
@@ -73,10 +73,9 @@ func (t *Token) MarkFromSource() {
 
 // TextBytes returns s as bytes without copying it.
 //
-// The bytes are the string's own. A Go string is immutable, and a token's text
-// is usually a window into the document rather than a copy of it, so writing
-// through them corrupts the value and every other value cut from the same
-// source. Read them. Copy them before keeping them past the document.
+// Do not write to the bytes: they are the string's own.
+// A token's text is usually a slice of the document, so a write corrupts every other value cut from it.
+// Copy the bytes to keep them past the document.
 func TextBytes(s string) []byte {
 	if len(s) == 0 {
 		return nil
@@ -95,14 +94,12 @@ func (t *Token) Bytes() []byte {
 	return TextBytes(t.Value)
 }
 
-// Detached returns a copy of t that claims no document.
+// Detached returns a copy of t with no source.
 //
-// A token cut from a source carries the offsets it was read at, and a verbatim
-// rendering writes it by copying those bytes back. A copy of a node put
-// somewhere else in the tree must not do that: the bytes at those offsets stand
-// where the document wrote the original, and the copy of the source runs
-// forward past them once. Detached clears [Token.FromSource] so the node it
-// belongs to is laid out where it was put instead. See [ast.Clone].
+// A verbatim rendering copies a token from the offsets it was read at, in one forward pass over the source.
+// A copied node put elsewhere in the tree must not be written that way, because those bytes belong to the original.
+// Detached clears [Token.FromSource], so the renderer lays the node out where it is.
+// See [ast.Clone].
 func (t *Token) Detached() *Token {
 	if t == nil {
 		return nil
@@ -154,10 +151,11 @@ func (t *Tokens) add(tk *Token) {
 	*t = append(*t, tk)
 }
 
-// Text holds what a token was written as: the document's own string, or the buffer a scanner filled reading it.
+// Text is the type of a token's source text: the document's own string, or the buffer a scanner filled reading it.
 //
-// The token keeps neither. The functions that take a Text measure it, so a scanner passes its buffer as it
-// stands: converting it to a string would copy the bytes, an allocation for every token too long for the stack.
+// The token keeps neither.
+// A function that takes a Text only measures it, so a scanner passes its buffer as it is.
+// Converting the buffer to a string would allocate for every token too long for the stack.
 type Text interface{ ~string | ~[]byte }
 
 // isBlank reports whether c is whitespace or part of a line break.
@@ -182,10 +180,9 @@ const (
 	fromSourceShift = blankLineShift + 1
 )
 
-// EndLine is the line the token's text ends on, counting from 1 as
-// [Position.Line] does. A token written on one line ends on the line it starts
-// on, so EndLine equals Position.Line for all but block scalars, multi-line
-// quoted scalars and comments.
+// EndLine returns the last line of the token's text, counting from 1 as [Position.Line] does.
+// A token written on one line ends on the line it starts on,
+// so EndLine equals Position.Line for all but block scalars, multi-line quoted scalars and comments.
 //
 // The scanner records it as it builds the token, so no caller counts it again. Leading and trailing whitespace
 // does not count: those breaks belong to the gap around the token.
@@ -194,10 +191,8 @@ const (
 // starts, having no text in the document at all.
 func (t Token) EndLine() int32 { return int32(t.spans & endLineMask) }
 
-// CommentBreaksAbove counts the line breaks taken up by the comments written
-// immediately above this token. A document rendered without those comments
-// still has to leave the lines they stood on, or what was written under them
-// runs into what was written before.
+// CommentBreaksAbove counts the line breaks taken up by the comments written immediately above this token.
+// A renderer that drops those comments must still write their line breaks, or the text below them joins the text above.
 func (t Token) CommentBreaksAbove() int32 {
 	return int32(t.spans >> commentShift & commentMask)
 }
@@ -240,12 +235,9 @@ func (t *Token) SetBlankLineAbove(blank bool) {
 	}
 }
 
-// trailingRun returns where the blank run org ends with begins, and how many
-// line breaks stand in it.
+// trailingRun returns the index where the trailing blanks of org start, and the number of line breaks in them.
 //
-// The run is taken from the end of the whole origin rather than from what a
-// leading walk left, so an origin that is nothing but blanks counts every break
-// in it as trailing.
+// It scans the whole origin from its end, so in an origin of blanks only, every break counts as trailing.
 func trailingRun[T Text](org T) (int, int) {
 	tail := len(org)
 	var trailing int
@@ -266,30 +258,27 @@ func trailingRun[T Text](org T) (int, int) {
 	return tail, trailing
 }
 
-// TrailingBreaksIn counts the line breaks in the blank run org ends with: what
-// stands between the token's last line and whatever is read next.
+// TrailingBreaksIn counts the line breaks in the blanks at the end of org.
 //
-// A scanner that tracks the line its cursor is on needs only this, since the
-// token's text ends that many breaks above the cursor. Reading the whole
-// origin, as [MeasureOrigin] does, serves a caller with no cursor to count
-// back from.
+// A scanner that tracks the line of its cursor needs only this,
+// since the token's text ends that many breaks above the cursor.
+// Without a cursor, use [MeasureOrigin], which reads the whole origin.
 func TrailingBreaksIn[T Text](org T) int {
 	_, trailing := trailingRun(org)
 
 	return trailing
 }
 
-// Extent is how far a token reaches through the source, past the offset its
-// [Position] gives.
+// Extent records where a token ends in the source.
+// Its [Position] gives the start.
 //
-// A scanner has all three as it cuts a token and passes them to [Assemble]. A caller holding only the text
-// the token was written as reads them with [MeasureOrigin].
+// A scanner has all three fields as it cuts a token, and passes them to [Assemble].
+// Use [MeasureOrigin] to compute them from the source text of the token.
 type Extent struct {
-	// End is the byte just past the token's text, so that src[Offset:End] is
-	// what the document wrote the token as.
+	// End is the offset just past the token's text, so src[Offset:End] holds the token as the document wrote it.
 	End int
-	// EndLine is the line the token's text ends on. A token written on one
-	// line ends on the line it starts on.
+	// EndLine is the last line of the token's text.
+	// A token written on one line ends on the line it starts on.
 	EndLine int
 	// Trailing counts the line breaks between the token's last line and
 	// whatever the scanner reads next.

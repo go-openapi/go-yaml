@@ -14,15 +14,14 @@ import (
 	v3 "go.yaml.in/yaml/v3"
 )
 
-// commentedFrom is the workload the commented one is written over, and
-// commentedName is what the result is stored as.
+// commentedFrom is the source workload, and commentedName is the name of its commented version.
 const (
 	commentedFrom = "azure_swagger"
 	commentedName = "commented_swagger"
 )
 
-// Comments are placed every so many candidate lines. The three strides are
-// coprime, so a heading, a note and a closing remark rarely land together.
+// Each constant sets how many candidate lines separate two comments of one kind.
+// The strides are coprime, so a heading, a note and a closing remark rarely land together.
 const (
 	headingStride = 9
 	noteStride    = 13
@@ -30,8 +29,7 @@ const (
 	entryStride   = 11
 )
 
-// annotate writes comments into one stored workload and saves the result beside
-// it.
+// annotate adds comments to one stored workload and saves the result with the others.
 func annotate(dir string) error {
 	src, err := readGzip(filepath.Join(dir, commentedFrom+".yaml.gz"))
 	if err != nil {
@@ -49,12 +47,10 @@ func annotate(dir string) error {
 	return writeGzip(filepath.Join(dir, commentedName+".yaml.gz"), out)
 }
 
-// injectComments returns src with comments written into it, the way someone
-// annotating a specification writes them: a block at the top, a heading before
-// a section, a note at the end of a value's line, and a remark closing a block.
+// injectComments returns src with comments placed as a person annotating a specification would:
+// a block at the top, a heading before a section, a note at the end of a value's line, and a remark closing a block.
 //
-// Which lines get one is decided by counting candidates, so the file comes out
-// the same every time this runs.
+// It counts candidate lines to choose where a comment goes, so the output is the same on every run.
 func injectComments(src []byte) []byte {
 	lines := strings.Split(strings.TrimSuffix(string(src), "\n"), "\n")
 
@@ -66,9 +62,8 @@ func injectComments(src []byte) []byte {
 		indent := indentOf(line)
 		key := keyOf(line)
 
-		// A sequence entry takes a heading of its own. It is the one comment
-		// the parse files under SequenceNode.ValueHeadComments, so a corpus
-		// without one leaves that slice empty everywhere.
+		// A sequence entry gets a heading of its own.
+		// Only this comment fills SequenceNode.ValueHeadComments, which would otherwise stay empty in every workload.
 		if isEntry(line) {
 			entries++
 			if entries%entryStride == 0 {
@@ -96,8 +91,7 @@ func injectComments(src []byte) []byte {
 		}
 		out = append(out, line)
 
-		// A remark closing the block that ends here is written at the block's
-		// own indent, deeper than the line that follows it.
+		// Write a closing remark at the indent of the block that ends here, deeper than the line that follows it.
 		if i+1 < len(lines) && indentOf(lines[i+1]) < indent {
 			closings++
 			if closings%closingStride == 0 {
@@ -109,8 +103,7 @@ func injectComments(src []byte) []byte {
 	return []byte(strings.Join(out, "\n") + "\n")
 }
 
-// header is the block every annotated specification seems to carry: what the
-// file is and where it came from.
+// header is the comment block at the top of the file, which describes the file and its origin.
 var header = []string{
 	"# Azure Network management API, annotated.",
 	"#",
@@ -163,7 +156,7 @@ var (
 	}
 )
 
-// phrase picks one of a set and fills the key into it where it takes one.
+// phrase returns a phrase of set chosen by n, with the key filled in if the phrase takes one.
 func phrase(set []string, key string, n int) string {
 	out := set[n/len(set)%len(set)]
 	if strings.Contains(out, "%s") {
@@ -177,8 +170,8 @@ func phrase(set []string, key string, n int) string {
 	return out
 }
 
-// indentOf returns how far a line is indented. A blank line has no indent of
-// its own and takes the deepest, so it never reads as the end of a block.
+// indentOf returns the number of spaces that indent a line.
+// A blank line returns the deepest indent, so it never looks like the end of a block.
 func indentOf(line string) int {
 	if strings.TrimSpace(line) == "" {
 		const deepestIndent = 1 << 30
@@ -189,8 +182,7 @@ func indentOf(line string) int {
 	return len(line) - len(strings.TrimLeft(line, " "))
 }
 
-// keyOf returns the key a line opens, or "" where the line is a sequence entry
-// or carries no key at all.
+// keyOf returns the key a line opens, or "" when the line is a sequence entry or has no key.
 func keyOf(line string) string {
 	trimmed := strings.TrimLeft(line, " ")
 	if isEntry(line) || strings.HasPrefix(trimmed, "#") {
@@ -215,7 +207,7 @@ func isEntry(line string) bool {
 	return strings.HasPrefix(strings.TrimLeft(line, " "), "- ")
 }
 
-// hasValue reports whether a line ends in a value a note may be written after.
+// hasValue reports whether a line ends with a value, so that a note can follow it.
 func hasValue(line string) bool {
 	trimmed := strings.TrimRight(line, " ")
 	if trimmed == "" || strings.HasSuffix(trimmed, ":") {
@@ -238,11 +230,10 @@ func commentLines(data []byte) int {
 	return n
 }
 
-// sameValue checks that a rewrite, named by change, left the value of the
-// document as it was.
+// sameValue returns an error if before and after decode to different values.
+// change names the rewrite, for the error message.
 //
-// Read back with go.yaml.in/yaml/v3 rather than with this library, so the check
-// does not rest on the parser the corpus exists to measure.
+// It decodes with go.yaml.in/yaml/v3, so the check does not depend on the parser that the corpus measures.
 func sameValue(before, after []byte, change string) error {
 	var a, b any
 	if err := v3.Unmarshal(before, &a); err != nil {

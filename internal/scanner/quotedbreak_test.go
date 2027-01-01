@@ -14,9 +14,10 @@ import (
 // TestAQuotedScalarReadsACRLFAsOneLineBreak compares a quoted scalar running over several lines written with "\r\n"
 // against the same document written with "\n": the same tokens, the same values, on the same lines and columns.
 //
-// Both quoted scans read the '\r' and the '\n' of a "\r\n" as two breaks. A single break folds to a space, so
-// "\"\r\n\"" read "\n" where "\"\n\"" reads " ", and every token after the scalar stood one line too low:
-// FuzzScannerScan found `"` over `" #` and a DEL, where the comment at 3:3 came before the invalid DEL at 2:4.
+// A "\r\n" is one break, and a single break folds to a space, so "\"\r\n\"" reads " ".
+// Counted as two breaks, it would read "\n", and every token after the scalar would stand one line too low.
+//
+// The last case holds a '"' over '" #' and a DEL: the comment has to come before the invalid DEL.
 func TestAQuotedScalarReadsACRLFAsOneLineBreak(t *testing.T) {
 	for _, src := range []string{
 		"\"\n\" #c\n",

@@ -28,12 +28,10 @@ import (
 // asking returns src rewritten so the table's reading applies to it, and
 // reports whether it could be asked at all.
 //
-// Two kinds cannot. A document that declares its own version: "%YAML 1.1" above
-// a "%YAML 1.2" line is two directives, which the library refuses with "YAML
-// version has already been specified". And a document opening with a byte order
-// mark: 5.2 puts the mark in l-document-prefix, so prepending a directive above
-// it leaves the mark inside the document, where it is refused with "found a
-// byte order mark where no document begins".
+// Two kinds cannot.
+// A document that declares its own version would carry two "%YAML" directives, and a document takes at most one.
+// A document opening with a byte order mark would hold the mark inside the document.
+// Section 5.2 puts the mark in l-document-prefix, and the directive would stand above it.
 //
 // Style.Version and Style.ByteOrderMark write such documents, so the corpus
 // holds them and they are left unscored rather than counted as a failure.
@@ -61,7 +59,7 @@ func TestTheLibraryMeansWhatTheCorpusSaysUnderEachReading(t *testing.T) {
 	header, cases := storedCases(t)
 
 	for _, table := range []stance.Table{yamlcorpus.GoYAML, yamlcorpus.GoYAML11} {
-		scored, departed, declared := 0, 0, 0
+		scored, unasked := 0, 0
 
 		for _, c := range cases {
 			meaning, states := header.MeaningFor(c, table.Reads)
@@ -76,32 +74,9 @@ func TestTheLibraryMeansWhatTheCorpusSaysUnderEachReading(t *testing.T) {
 				continue
 			}
 
-			// A root scalar under a 1.1 directive is a recorded departure: the
-			// directive does not reach the one scalar directly under it. See
-			// TestDefectAVersionDirectiveMissesTheRootScalar, which pins it
-			// exactly, and Departures. A meaning that renders as neither an
-			// object nor an array is a document whose root is that scalar.
-			if table.Reads == yamlcorpus.GoYAML11.Reads && rootIsAScalar(meaning.JSON) {
-				departed++
-
-				continue
-			}
-
-			// A tab between a node's properties and the node: the parse refuses
-			// it after a tag and loses the value after an anchor, where the
-			// grammar, the reference parser, libfyaml and go.yaml.in/yaml/v3
-			// all read it. The corpus's meaning is right and the library cannot
-			// reach it. See the two entries of ledger in yamlgen/ledger_test.go and
-			// yamlgen_test.TestDefectATabAfterANodesPropertiesIsMishandled.
-			if propertyFollowedByTab(string(c.Src)) {
-				declared++
-
-				continue
-			}
-
 			src, askable := asking(table, c.Src)
 			if !askable {
-				declared++
+				unasked++
 
 				continue
 			}
@@ -136,18 +111,9 @@ func TestTheLibraryMeansWhatTheCorpusSaysUnderEachReading(t *testing.T) {
 			t.Errorf("%s scored no case at all, so nothing above was exercised", table.Name)
 		}
 
-		t.Logf("%s: %d cases scored under %s, %d left to the recorded departure, %d it cannot ask",
-			table.Name, scored, table.Reads, departed, declared)
+		t.Logf("%s: %d cases scored under %s, %d it cannot ask",
+			table.Name, scored, table.Reads, unasked)
 	}
-}
-
-// rootIsAScalar reports whether a stated meaning renders as neither an object
-// nor an array, which is what a document with a bare scalar at its root
-// denotes.
-func rootIsAScalar(encoded []byte) bool {
-	trimmed := bytes.TrimSpace(encoded)
-
-	return len(trimmed) > 0 && trimmed[0] != '{' && trimmed[0] != '['
 }
 
 // TestTheTwoReadingsActuallyDisagree keeps the test above from passing because
@@ -183,31 +149,6 @@ func TestTheTwoReadingsActuallyDisagree(t *testing.T) {
 	}
 
 	t.Logf("%d cases state a different answer under the two readings", differed)
-}
-
-// propertyFollowedByTab reports whether a tag or an anchor ends at a tab.
-//
-// Crude on purpose, for the reason every hold-out in this suite is: one wrongly
-// held out is a document the rest of the suite still scores, and one let through
-// reports a known defect as a fresh disagreement.
-func propertyFollowedByTab(src string) bool {
-	for i := range len(src) {
-		if src[i] != '&' && src[i] != '!' {
-			continue
-		}
-
-		for j := i + 1; j < len(src); j++ {
-			if src[j] == '\t' {
-				return true
-			}
-
-			if src[j] == ' ' || src[j] == '\n' || src[j] == '\r' {
-				break
-			}
-		}
-	}
-
-	return false
 }
 
 // sameMeaning reports whether the library read a document as the corpus says it

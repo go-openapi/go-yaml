@@ -126,8 +126,7 @@ func TestPinsCount(t *testing.T) {
 	assert.Positive(t, a.Stats().Free)
 }
 
-// TestAFullScanIsAPinThatIsNeverGivenBack checks the mode the parser has today
-// falls out of the same mechanism.
+// TestAFullScanIsAPinThatIsNeverGivenBack checks that a pin held to the end keeps every token of a scan.
 func TestAFullScanIsAPinThatIsNeverGivenBack(t *testing.T) {
 	a := tokenarena.New[token.Token](8)
 	a.Pin()
@@ -235,9 +234,9 @@ func TestSavesCountPerChunk(t *testing.T) {
 // TestASaveCostsTheChunksItCovers checks that Save and Release look at the chunks their run covers, and not
 // at every chunk in hand.
 //
-// A pin keeps every chunk in hand, and the parser saves one token for each collection it opens. Walking the
-// lists made a walk under an anchor or a kept node quadratic in the node's size: golang_source took 430 ms
-// under one anchor against 130 ms without.
+// A pin keeps every chunk in hand, and the parser saves one token for each collection it opens.
+// If each save walked the lists, a walk under an anchor or a kept node would be quadratic in the node's size:
+// golang_source takes 430 ms that way under one anchor, against 130 ms.
 func TestASaveCostsTheChunksItCovers(t *testing.T) {
 	const chunk, chunks, saves = 4, 200, 1000
 

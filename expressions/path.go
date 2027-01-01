@@ -39,12 +39,14 @@ func (p *Path) String() string {
 // it whole: it skips every branch off the path, keeps only the match, and stops there. A syntax error after the
 // answer is not reported; parse the stream and call FilterFile to have all of it checked.
 //
-// ReadNode holds more than its answer. It reads all of r first, and the walk records the path of every
-// node it reads before the answer, so the node returned carries the paths FilterFile's does: on golang_source,
-// 3.6 MiB of text and, for a match at its end, 3.5 MiB of path steps.
+// ReadNode reads all of r into memory first.
+// The walk also records the path of every node it reads before the answer,
+// so that the returned node carries the same paths as one from FilterFile.
+// On golang_source that is 3.6 MiB of text and, for a match at its end, 3.5 MiB of path steps.
 //
-// The node is a copy that owns its tokens. Where the node is most of the document, the copy costs more than a
-// parse: 206 ms against 155 ms for the whole of golang_source, and 4 MB against 60 MB for one scalar of it.
+// The node is a copy that owns its tokens.
+// When the node is most of the document, the copy costs more than a parse:
+// 206 ms against 155 ms for the whole of golang_source, and 4 MB against 60 MB for one scalar of it.
 func (p *Path) ReadNode(r io.Reader) (ast.Node, error) {
 	if p.engine == nil {
 		return nil, ErrInvalidPath
@@ -110,8 +112,8 @@ func (p *Path) ReplaceWithReader(dst *ast.File, src io.Reader) error {
 	return p.engine.ReplaceWithReader(dst, src)
 }
 
-// ReplaceWithFile replaces the nodes p addresses in dst with each document of src in turn, so the last
-// document stands where src holds several.
+// ReplaceWithFile replaces the nodes p addresses in dst with each document of src in turn,
+// so only the last document is kept when src holds several.
 func (p *Path) ReplaceWithFile(dst *ast.File, src *ast.File) error {
 	if p.engine == nil {
 		return ErrInvalidPath
@@ -121,7 +123,7 @@ func (p *Path) ReplaceWithFile(dst *ast.File, src *ast.File) error {
 }
 
 // ReplaceWithNode replaces the nodes p addresses in each document of dst with node, skipping a directive.
-// A document node stands for its body.
+// When node is a document, its body is used.
 func (p *Path) ReplaceWithNode(dst *ast.File, node ast.Node) error {
 	if p.engine == nil {
 		return ErrInvalidPath
@@ -210,8 +212,7 @@ func (b *PathBuilder) Build() *Path {
 	return &Path{engine: b.builder().Build()}
 }
 
-// builder returns the engine's builder, starting one where the zero value is
-// still in hand.
+// builder returns the engine's builder, and creates it for a zero PathBuilder.
 func (b *PathBuilder) builder() *yamlpath.PathBuilder {
 	if b.inner == nil {
 		b.inner = &yamlpath.PathBuilder{}

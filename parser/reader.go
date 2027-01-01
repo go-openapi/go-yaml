@@ -13,10 +13,10 @@ import (
 	"github.com/go-openapi/go-yaml/token"
 )
 
-// reader turns a document into the tokens the descent reads, as the descent pulls them.
+// reader scans and groups the tokens of a stream as the descent pulls them.
 //
-// It scans a token into the arena, feeds it to the grouping, and passes the grouped result on a token at a time.
-// It never reads further than the descent has pulled,
+// It scans a token into the arena, feeds it to the grouping, and returns the grouped tokens one at a time.
+// It reads only as far as needed to return the next token,
 // so the scanner, the grouping and the parse run together and the tape can be refilled behind them.
 //
 // A document opens at "---" or at the first token of the stream,
@@ -46,8 +46,8 @@ type reader struct {
 	// afterHeader and afterEnd hold the marker just read,
 	// so that the token after it can be checked against the marker's line.
 	afterHeader, afterEnd *group.TapeToken
-	// taken is set once any token has been read:
-	// an empty stream is one empty document, and a "..." closing nothing is none.
+	// taken is set once any token has been read.
+	// An empty stream holds one empty document, but a stream holding only a "..." holds none.
 	// ended is set when the current document has run out.
 	// tail is set once the empty document at the end of a stream has been returned.
 	taken, ended, tail bool
@@ -58,7 +58,7 @@ type reader struct {
 	// json checks each token against JSON's grammar under WithJSONSyntax, and is nil otherwise.
 	json *jsonSyntax
 
-	// err holds an error bodyToken cannot return, since the descent's pull returns a token or nothing.
+	// err holds an error from bodyToken, which can only return a token or nothing to the descent.
 	err error
 }
 
@@ -89,7 +89,7 @@ func newReader(
 	return r
 }
 
-// reset prepares r for another stream over arena, and keeps the grouper's cells and the room r's buffers have grown.
+// reset prepares r for another stream over arena, and keeps the grouper's cells and the capacity of r's buffers.
 func (r *reader) reset(arena *tokenarena.TokenArena[group.TapeToken], keepComments bool, onToken func(token.Token)) {
 	r.g.Reset()
 	clear(r.out[:cap(r.out)])
@@ -103,7 +103,8 @@ func (r *reader) reset(arena *tokenarena.TokenArena[group.TapeToken], keepCommen
 	}
 }
 
-// checkJSON turns the JSON check on or off for the stream src, and keeps the room a previous check grew.
+// checkJSON turns the JSON check on or off for the stream src.
+// It reuses the state of a previous check.
 func (r *reader) checkJSON(on bool, src string) {
 	if !on {
 		r.json = nil
@@ -145,7 +146,7 @@ func (r *reader) take() (*group.TapeToken, error) {
 // openDocument begins the next document and returns the "---" that opened it, if there is one.
 // The bool is false at the end of the stream.
 func (r *reader) openDocument() (*group.TapeToken, bool, error) {
-	// A "..." where no document is open closes nothing:
+	// A "..." with no document open closes nothing:
 	// l-yaml-stream allows a run of suffixes, and only the first closes a document.
 	for {
 		tk, err := r.peek()
@@ -190,7 +191,7 @@ func (r *reader) openDocument() (*group.TapeToken, bool, error) {
 	}
 	r.afterHeader = head
 
-	// Return the tape token, not its raw one: the comment closing the "---" line is staged against this token.
+	// Return the tape token, not its raw one: the comment closing the "---" line is recorded against this token.
 	// judgeNext clears afterHeader, so the caller cannot find the marker there.
 	return head, true, r.judgeNext()
 }
@@ -198,7 +199,7 @@ func (r *reader) openDocument() (*group.TapeToken, bool, error) {
 // bodyToken returns the next token of the current document,
 // and false where the document ends: at "...", at the "---" opening the next one, or at the end of the stream.
 //
-// The descent's run pulls from it, so it returns a token or nothing and keeps an error in err for the parse to find.
+// The descent's run pulls from it, so bodyToken stores an error in err, and parseDocument checks it.
 func (r *reader) bodyToken() (*group.TapeToken, bool) {
 	if r.ended || r.err != nil {
 		return nil, false
@@ -272,7 +273,7 @@ func (r *reader) closeDocument() (*group.TapeToken, error) {
 	}
 	r.afterEnd = end
 
-	// The tape token, for the reason openDocument gives.
+	// Return the tape token, as openDocument does: the comment closing the "..." line is recorded against it.
 	return end, r.judgeNext()
 }
 
@@ -306,13 +307,10 @@ func (r *reader) judgeNext() error {
 	return nil
 }
 
-// fill reads tokens until the grouping emits one, or the scanner runs dry.
+// finish ends the scan.
 //
-// It feeds the grouping one token at a time,
-// since the grouping is a state machine and takes a token as soon as it is read.
-// The scanner is therefore never read further than the descent has pulled,
-// which lets a grouping stage query the scanner about the token in hand.
-// finish ends the scan: it checks the JSON text is whole under WithJSONSyntax, and has the grouping emit what it holds.
+// Under [WithJSONSyntax] it checks that the JSON text is complete.
+// It then makes the grouping emit the tokens it still holds.
 func (r *reader) finish() error {
 	if r.json != nil && r.scan.Err() == nil {
 		if err := r.json.end(); err != nil {
@@ -325,9 +323,9 @@ func (r *reader) finish() error {
 	return nil
 }
 
-// observe hands tk to what reads every token the scanner cuts, before the comment drop: the WithTokens callback, so
-// a consumer tiling the source sees every token the document wrote, and the JSON check, so a comment is rejected too.
-// Both come before the grouping, which is where a token stops standing for itself.
+// observe passes tk to the [WithTokens] callback and to the JSON check, before comments are dropped and tokens grouped.
+//
+// The callback therefore receives every token of the source, and the JSON check rejects a comment too.
 func (r *reader) observe(tk token.Token) error {
 	if r.onToken != nil {
 		r.onToken(tk)
@@ -347,6 +345,11 @@ func (r *reader) observe(tk token.Token) error {
 	return nil
 }
 
+// fill reads tokens until the grouping emits one, or the scanner has no more.
+//
+// It feeds the grouping one token at a time, as soon as the scanner cuts it.
+// The scanner is therefore never read further than the descent has pulled,
+// which lets a grouping stage query the scanner about the current token.
 func (r *reader) fill() error {
 	if r.at == len(r.out) {
 		// Every token emitted has been taken, so the buffer restarts instead of growing with the document.

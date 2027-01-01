@@ -28,15 +28,15 @@ import (
 
 // errNeedsTheTree reports a document or a destination that the walk cannot fill.
 //
-// The walk stops at the first such node, and decodeWalking parses the whole source
-// again into a tree. The tree decodes the current document from its start, over
-// the values written by the walk, and serves every later Decode of the Decoder.
+// The walk stops at the first such node, and decodeWalking parses the whole source again into a tree.
+// The tree decoder decodes the current document from its start, over the values the walk wrote,
+// and runs every later Decode of the Decoder.
 //
 // A fallback costs the walk up to that node, then a tree decode of the source.
-// citm_catalog (0.56 MiB) into its Go types peaks at 1.30 MiB walked and
-// 20.07 MiB on the tree (peakLive, max of 5 runs).
-// canWalk and walkableType choose the tree before any walk when an option or
-// the Go type alone decides. Those decodes cost the tree and no more.
+// citm_catalog (0.56 MiB) into its Go types peaks at 1.30 MiB walked
+// and 20.07 MiB on the tree (peakLive, max of 5 runs).
+// When an option or the Go type already requires the tree, canWalk and walkableType select it before any walk,
+// and the decode costs the tree alone.
 //
 // The walk falls back on these documents:
 //
@@ -59,29 +59,27 @@ import (
 // It falls back on a destination it cannot set, such as an embedded pointer to
 // an unexported struct.
 //
-// A value of another kind than its field does not fall back. The walk passes
-// that one node to the tree decoder, which converts it (a number into a
-// string) or rejects it. A rejected value is written as far as it decoded.
-// The walk keeps the first error for the document to return, and decodes the
-// fields after it, as the tree does. See decodeNode.
+// It does not fall back on a value of another kind than its field.
+// It passes that one node to the tree decoder, which converts it (a number into a string) or rejects it.
+// The part decoded before the error is written.
+// The walk keeps the first error for the document to return, and decodes the next fields, as the tree decoder does.
+// See decodeNode.
 //
-// Nor does a field the tree decoder reads by rules of its own: a time.Time, a
-// time.Duration, a MapSlice, a MapSliceSeq, a MapItem, a yaml.Node of
-// go.yaml.in/yaml/v3, and a type that decodes itself from text or through a
-// value (Unmarshaler, GoYAMLUnmarshaler, encoding.TextUnmarshaler, v3's
-// UnmarshalYAML(*yaml.Node), RegisterCustomUnmarshaler). The walk keeps that
-// field's node whole and passes it to the tree decoder alone. Such a node
-// holding an anchor or an alias falls back, as a tagged node does.
+// It does not fall back either on a field of a type the tree decoder has special rules for:
+// a time.Time, a time.Duration, a MapSlice, a MapSliceSeq, a MapItem, a yaml.Node of go.yaml.in/yaml/v3,
+// and a type that decodes itself from text or through a value (Unmarshaler, GoYAMLUnmarshaler,
+// encoding.TextUnmarshaler, v3's UnmarshalYAML(*yaml.Node), RegisterCustomUnmarshaler).
+// The walk keeps that field's node whole and passes it alone to the tree decoder.
+// It falls back when such a node holds an anchor or an alias, as for a tagged node.
 //
-// walkableType sends a decode to the tree before the walk for a destination
-// handed the node itself, which it may keep: a NodeUnmarshaler or an ast.Node
-// field. The walk recycles its nodes after their Leave. So does a RawMessage,
-// whose source text the walk drops, and a ",inline" field that decodes itself,
-// which reads the whole mapping.
+// walkableType selects the tree before the walk for these destinations.
+// A NodeUnmarshaler or an ast.Node field receives the node itself and may keep it,
+// but the walk recycles its nodes after their Leave.
+// A RawMessage needs the source text, which the walk drops.
+// A ",inline" field that decodes itself reads the whole mapping.
 //
-// The remaining cases guard against shapes that no document has produced so
-// far: an anchor with no node under it, and a lone entry
-// (an ast.MappingValueNode) replayed for an alias.
+// The walk also falls back on two cases that no known document produces:
+// an anchor with no node under it, and a lone entry (an ast.MappingValueNode) replayed for an alias.
 var errNeedsTheTree = errors.New("this decode needs the tree")
 
 // errNotWritten reports a scalar that setScalar does not write itself, because
@@ -94,17 +92,16 @@ const (
 	typedStruct typedFrameKind = iota
 	typedMap
 	typedSlice
-	// typedAnchor marks an anchor around one node. Its frame holds the
-	// destination of the node, read once as the anchor opens. As the anchor
-	// closes, the frame passes the node's value on to the enclosing collection.
-	// An alias decoded from its anchor's node also uses one, with no name.
+	// typedAnchor marks an anchor around one node.
+	// Its frame holds the destination of the node, read once when the anchor opens.
+	// When the anchor closes, the node's value goes to the enclosing collection.
+	// An alias decoded from its anchor's node also pushes this frame, with no name.
 	typedAnchor
 )
 
-// typedAnchored records what an anchor of the document named, for a later
-// alias. node holds a clone of the anchored node, because the parse reuses the
-// original once the anchor's Leave returns. value holds the value written by
-// the walk for it.
+// typedAnchored records an anchored node for a later alias.
+// node holds a clone of it, because the parse reuses the original once the anchor's Leave returns.
+// value holds the value the walk wrote for it.
 type typedAnchored struct {
 	node  ast.Node
 	value reflect.Value
@@ -115,38 +112,38 @@ type typedFrame struct {
 
 	// dst holds the collection being filled, after following the pointers to it.
 	dst reflect.Value
-	// out holds the value passed to the enclosing collection. It is dst again,
-	// unless pointers stood in front of dst: then out is the outermost pointer.
+	// out holds the value passed to the enclosing collection:
+	// dst, or the outermost pointer when the destination is a pointer to dst.
 	out reflect.Value
 
-	// target holds the destination of the entry being read. For a struct it is
-	// the field named by the key; for a map and a slice it is a fresh element.
+	// target holds the destination of the entry being read.
+	// For a struct, it is the field the key selects.
+	// For a map or a slice, it is a new element.
 	target reflect.Value
 	// key holds a map's key until its value arrives.
 	key reflect.Value
-	// skip marks an entry that no field claims. Its value goes nowhere.
-	// dropped marks a whole collection that goes nowhere. The walk looks up
-	// nothing inside it.
+	// skip marks an entry that matches no field, and whose value is dropped.
+	// dropped marks a whole collection to drop, for which the walk looks up no destination.
 	skip    bool
 	dropped bool
-	// got records that the node under an anchor has settled into out. name holds
-	// the anchor's name, and is empty for the frame of an alias.
+	// got records that the value of the node under an anchor is in out.
+	// name holds the anchor's name, and is empty for the frame of an alias.
 	got  bool
 	name string
 
-	// written marks, by ord, the struct fields written by the mapping itself.
-	// A "<<" applied at the close skips them. mergeNext records that the key
-	// just read was a "<<": the node that follows holds the merged entries.
+	// written marks, by ord, the struct fields the mapping itself writes.
+	// A "<<", applied when the mapping closes, skips them.
+	// mergeNext records that the last key was a "<<", so that the next node holds the merged entries.
 	// merges holds those nodes until the mapping closes.
 	written   writtenFields
 	mergeNext bool
 	merges    []heldMerge
-	// field holds the struct field written by the entry being read, for
-	// fieldError to name.
+	// field holds the struct field of the entry being read.
+	// fieldError names it.
 	field structfields.Flat
-	// wrote records the keys written by a mapping into a map that already held
-	// the caller's entries when it opened. A merge uses it to tell the two apart.
-	// It is nil for a map that opened empty, where the walk wrote every key.
+	// wrote records the keys the mapping writes into a map that already holds entries of the caller,
+	// so that a merge can tell the two apart.
+	// It is nil for a map that was empty, where the walk wrote every key.
 	wrote map[string]struct{}
 	// kindBase indexes the first entry of this frame in typedBuilder.keyKinds.
 	kindBase int
@@ -156,12 +153,14 @@ type typedFrame struct {
 	unknown     *token.Token
 	fieldFailed bool
 
-	// place holds what a validator error needs, and is nil unless a validator is set. See walkPlaces.
+	// place holds the tokens for a validation error, and is nil unless a validator is set.
+	// See walkPlaces.
 	place *framePlaces
 }
 
-// framePlaces records, for one struct or map frame, the tokens that place a validator error, as the tree reads
-// them from the mapping again. Every token is a copy, because the walk recycles its tokens.
+// framePlaces records, for one struct or map frame, the tokens that a validation error can point at.
+// The tree decoder reads them from the mapping again.
+// Every token is a copy, because the walk recycles its tokens.
 type framePlaces struct {
 	// key holds the key token of the entry being read, and pending the name of the field its value goes to.
 	key        *token.Token
@@ -174,8 +173,7 @@ type framePlaces struct {
 	firstKey, entryKey, whole *token.Token
 }
 
-// typedBuilder fills a Go value as the parse passes the document over, without
-// a tree in between.
+// typedBuilder fills a Go value during the parse, without building a tree.
 //
 // It holds no Decoder: a walkStream runs it inside a coroutine, which must not
 // keep the Decoder alive. See walkStream.
@@ -196,9 +194,8 @@ type typedBuilder struct {
 	text *aliasText
 	err  error
 
-	// values builds the subtree under a destination of type "any", where the
-	// document decides the value instead of the Go type. The walk creates it on
-	// reaching such a destination and drops it when that subtree closes.
+	// values builds the value of a destination of type "any", whose type depends on the document.
+	// The walk creates it at such a destination, and drops it when that subtree closes.
 	// anyInto holds the destination of the built value.
 	values  *valueBuilder
 	anyInto reflect.Value
@@ -210,49 +207,51 @@ type typedBuilder struct {
 	ordered    bool
 	// allowRepeats passes codec.AllowDuplicateMapKey to values.
 	allowRepeats bool
-	// budget bounds the values decoded again for an alias over the whole
-	// stream, and built counts them. See limits.Values.
+	// budget is the limit on the values decoded again for an alias over the whole stream, and built counts them.
+	// See limits.Values.
 	budget int
 	built  int
-	// mergeBudget bounds the entries read by "<<" keys over the whole stream, and
-	// merged counts them. meter measures them before they are read. expanding is
-	// positive while the nodes being decoded belong to an alias or a merge already
-	// counted. See limits.Merges.
+	// mergeBudget is the limit on the entries read by "<<" keys over the whole stream, and merged counts them.
+	// meter measures them before they are read.
+	// expanding is positive while the builder decodes nodes of an alias or a merge already counted.
+	// See limits.Merges.
 	mergeBudget int
 	merged      int
 	meter       *astutils.AliasMeter
 	expanding   int
-	// anchors holds what each anchor of the document named. reset empties it at
-	// each document, because an anchor belongs to one document. replaying counts
-	// the aliases being decoded from their anchor's node. While it is positive,
-	// record skips an anchor inside that node.
+	// anchors holds the anchored nodes of the document, by name.
+	// reset empties it for each document, because an anchor belongs to one document.
+	// replaying counts the aliases being decoded from their anchor's node.
+	// While it is positive, record skips an anchor inside that node.
 	anchors   map[string]typedAnchored
 	replaying int
-	// declared holds the anchors passed by parser.WithAnchors. Their trees come
-	// from another parse and stay whole, so an alias decodes one as it decodes
-	// a recorded clone. See named.
+	// declared holds the anchors of parser.WithAnchors.
+	// Their trees come from another parse and the walk does not recycle them,
+	// so an alias decodes one like a recorded clone.
+	// See named.
 	declared map[string]ast.Node
-	// keeping records that the walk holds the mapping or sequence of a "<<"
-	// whole, for Leave to clone. pending counts the frames holding merges not
-	// yet applied. While it is positive, an anchor named again sends the decode
-	// to the tree, because the merges read their aliases by name as the mapping
-	// closes.
+	// keeping records that the walk keeps the mapping or sequence of a "<<" whole, for Leave to clone.
+	// pending counts the frames holding merges not yet applied.
+	// While it is positive, a repeated anchor name sends the decode to the tree,
+	// because the merges read their aliases by name when the mapping closes.
 	keeping bool
 	pending int
-	// decoding records that the walk holds a node whole. Leave decodes it into
-	// decodeInto with nodes, a tree decoder made from opts the first time one
-	// is needed. See keepWhole.
+	// decoding records that the walk keeps a node whole.
+	// Leave decodes it into decodeInto with nodes, a tree decoder built from opts on first use.
+	// See keepWhole.
 	decoding   bool
 	decodeInto reflect.Value
-	// docErr holds the first field error of the document. The document returns
-	// it once it is read. See fieldError.
+	// docErr holds the first field error of the document, for Decode to return once the document is read.
+	// See fieldError.
 	docErr error
 	opts   []DecodeOption
 	nodes  *Decoder
-	// schema is the schema of the document being walked, which the node decoder reads a kept node under.
+	// schema is the schema of the document being walked.
+	// The node decoder reads a kept node under it.
 	schema token.Schema
-	// naming records that the walk holds a key whole, an explicit "?" or a
-	// tagged key, for Leave to name the entry by. See keepKey.
+	// naming records that the walk keeps an explicit "?" key or a tagged key whole.
+	// Leave names the entry from it.
+	// See keepKey.
 	naming bool
 }
 
@@ -273,17 +272,17 @@ func (b *typedBuilder) Enter(node ast.Node, at parser.Cursor) error {
 	switch n := node.(type) {
 	case *ast.AnchorNode:
 		if b.values != nil || at.IsKey() {
-			// Inside an "any" subtree, the nested builder would record the anchor
-			// as its own instead of the document's. An anchored key names its
-			// entry through the anchor, and openEntry does not read anchors yet.
+			// Inside an "any" subtree, the nested builder would record the anchor as its own,
+			// and not as the document's.
+			// openEntry does not read the anchor of a key yet.
 			return b.fail(errNeedsTheTree)
 		}
 
 		return b.openAnchor(astutils.AnchorName(n.Name))
 	case *ast.AliasNode:
 		if b.values != nil || at.IsKey() {
-			// Inside an "any" subtree, see the anchor above. An alias as a key
-			// names its entry through the anchor's node.
+			// For an "any" subtree, see the anchor above.
+			// An alias used as a key takes its name from the anchored node.
 			return b.fail(errNeedsTheTree)
 		}
 
@@ -308,14 +307,12 @@ func (b *typedBuilder) Enter(node ast.Node, at parser.Cursor) error {
 		return b.forwardEnter(node, at)
 	}
 
-	// A key names the entry that follows and holds no value. The walk reads
-	// it before looking up the destination.
+	// A key selects the destination of its value, so read it before looking up the destination.
 	if at.IsKey() && len(b.stack) > 0 {
 		return b.openEntry(&b.stack[len(b.stack)-1], node)
 	}
 
-	// Read the destination once and pass it on. destination makes a new
-	// sequence entry on each call, so two calls make two entries.
+	// Call destination only once: in a sequence, each call makes a new element.
 	dst, wanted := b.destination()
 	if wanted && codecutils.HoldsAnything(dst) {
 		b.anyInto = dst
@@ -375,9 +372,9 @@ func (b *typedBuilder) Leave(node ast.Node, at parser.Closing) error {
 	}
 
 	if _, isMapping := node.(*ast.MappingNode); isMapping {
-		// The parser attaches the repeated keys to the mapping as it closes, so
-		// the walk reads them here and not as the mapping opens. A struct and a
-		// string-keyed map key their entries by name. A dropped mapping holds nothing.
+		// The parser records the repeated keys on the mapping when it closes, so check them here.
+		// A struct and a string-keyed map key their entries by name.
+		// A dropped mapping keeps nothing.
 		if err := astutils.RefuseRepeats(node, !b.stack[len(b.stack)-1].dropped); err != nil {
 			return b.fail(err)
 		}
@@ -404,9 +401,9 @@ func (b *typedBuilder) Leave(node ast.Node, at parser.Closing) error {
 	return nil
 }
 
-// forwardEnter and forwardLeave pass a node to the nested value builder, and close the
-// subtree once the builder has finished one. They are two methods because Leave receives
-// a parser.Closing and Enter a parser.Cursor, which lacks HoldsKey.
+// forwardEnter and forwardLeave pass a node to the nested value builder,
+// and close the subtree once the builder has built its value.
+// There are two methods because Leave receives a parser.Closing, and Enter a parser.Cursor, which has no HoldsKey.
 func (b *typedBuilder) forwardEnter(node ast.Node, at parser.Cursor) error {
 	return b.forwarded(b.values.Enter(node, at))
 }
@@ -418,8 +415,8 @@ func (b *typedBuilder) forwardLeave(node ast.Node, at parser.Closing) error {
 // forwarded returns the error of the nested builder for the node passed to it,
 // and closes the subtree once the builder has built a value.
 func (b *typedBuilder) forwarded(err error) error {
-	// Read before closeAny, which drops the builder once it has made a value.
-	// A failed builder has handed its open values up, so closeAny writes what it decoded before the error.
+	// Read the error before closeAny, which drops the builder.
+	// A failed builder has already collected its open values, so closeAny writes the part decoded before the error.
 	if failed := b.values.err; failed != nil {
 		b.closeAny()
 
@@ -430,8 +427,7 @@ func (b *typedBuilder) forwarded(err error) error {
 	return err
 }
 
-// closeAny writes the value built by the nested builder into anyInto, once the
-// builder has built one.
+// closeAny writes the value of the nested builder into anyInto, once it is built.
 func (b *typedBuilder) closeAny() {
 	if b.values == nil || len(b.values.stack) > 0 || len(b.values.docs) == 0 {
 		return
@@ -460,8 +456,7 @@ func (b *typedBuilder) fail(err error) error {
 	return b.err
 }
 
-// destination returns the destination of the current node, and false when the
-// node goes nowhere.
+// destination returns the destination of the current node, and false when the node is dropped.
 func (b *typedBuilder) destination() (reflect.Value, bool) {
 	if len(b.stack) == 0 {
 		return b.root, true
@@ -471,8 +466,7 @@ func (b *typedBuilder) destination() (reflect.Value, bool) {
 		return reflect.Value{}, false
 	}
 	if top.kind == typedSlice && !top.target.IsValid() {
-		// A sequence names nothing before its entries, so destination makes
-		// each one as it arrives.
+		// A sequence element has no key to make its destination, so make one here.
 		top.target = reflect.New(top.dst.Type().Elem()).Elem()
 	}
 	if !top.target.IsValid() {
@@ -491,7 +485,7 @@ func (b *typedBuilder) settle(v reflect.Value) {
 	switch {
 	case top.skip, top.dropped:
 	case top.kind == typedStruct:
-		// The field was written in place.
+		// The field is already written in place.
 	case top.kind == typedMap:
 		if top.key.IsValid() && v.IsValid() {
 			top.dst.SetMapIndex(top.key, v)
@@ -509,8 +503,8 @@ func (b *typedBuilder) settle(v reflect.Value) {
 
 // openAnchor pushes an anchor frame on the destination of the anchored node.
 //
-// It reads the destination here, once, and the node takes it from the frame.
-// A sequence makes a new element on each call to destination.
+// It calls destination once, and the node reads the result from the frame:
+// in a sequence, each call to destination makes a new element.
 func (b *typedBuilder) openAnchor(name string) error {
 	dst, wanted := b.destination()
 	b.stack = append(b.stack, typedFrame{kind: typedAnchor, target: dst, skip: !wanted, name: name})
@@ -518,12 +512,12 @@ func (b *typedBuilder) openAnchor(name string) error {
 	return nil
 }
 
-// closeAnchor passes the value written by the anchored node to the enclosing
-// collection, and records the anchor for later aliases.
+// closeAnchor passes the value of the anchored node to the enclosing collection,
+// and records the anchor for later aliases.
 //
-// It clones the node because the parse reuses its cells once Leave returns.
-// A later alias would read another part of the document through them.
-// The clone costs the anchored subtrees and nothing else.
+// It clones the node, because the parse reuses its cells once Leave returns,
+// and a later alias would read another part of the document through them.
+// Only the anchored subtrees are cloned.
 func (b *typedBuilder) closeAnchor(n *ast.AnchorNode) error {
 	frame := b.stack[len(b.stack)-1]
 	b.stack = b.stack[:len(b.stack)-1]
@@ -534,8 +528,7 @@ func (b *typedBuilder) closeAnchor(n *ast.AnchorNode) error {
 		return nil
 	}
 	if !frame.got {
-		// The anchor stands on nothing, or on a node that the walk does not
-		// pass on its own: "&a" alone.
+		// The anchor has no node, or one that the walk does not pass on its own: "&a" alone.
 		return b.fail(errNeedsTheTree)
 	}
 	b.record(frame.name, n, frame.out)
@@ -544,16 +537,16 @@ func (b *typedBuilder) closeAnchor(n *ast.AnchorNode) error {
 	return b.err
 }
 
-// record keeps what anchor n named. It skips an anchor inside a node replayed
-// for an alias: the walk recorded that anchor where the document wrote it, and
-// keeps that record.
+// record stores the node and the value of anchor n.
+// It skips an anchor inside a node replayed for an alias,
+// because the walk already recorded it at its place in the document.
 func (b *typedBuilder) record(name string, n *ast.AnchorNode, value reflect.Value) {
 	if name == "" || b.replaying > 0 {
 		return
 	}
 	_, again := b.anchors[name]
 	if _, declared := b.declared[name]; (again || declared) && b.pending > 0 {
-		// A merge waiting for its mapping to close would read the new one.
+		// A merge not yet applied would read the new anchor of that name.
 		_ = b.fail(errNeedsTheTree)
 
 		return
@@ -564,12 +557,12 @@ func (b *typedBuilder) record(name string, n *ast.AnchorNode, value reflect.Valu
 	b.anchors[name] = typedAnchored{node: ast.Clone(n.Value), value: value}
 }
 
-// named returns the anchor called name: the one written in the document, or
-// else one declared by parser.WithAnchors, in the order the parse resolves an alias.
+// named returns the anchor called name: one of the document, or else one declared by parser.WithAnchors.
+// The parser resolves an alias in the same order.
 //
-// A declared anchor carries no value. The tree decoder reads its node into each
-// destination again, ShareAliases or not, and so does the walk. named skips a
-// name declared with a nil node, and the tree returns the error.
+// A declared anchor has no value.
+// The walk decodes its node again for each destination, even under ShareAliases, as the tree decoder does.
+// named skips a name declared with a nil node, and the tree decoder returns the error.
 func (b *typedBuilder) named(name string) (typedAnchored, bool) {
 	if anchored, known := b.anchors[name]; known {
 		return anchored, anchored.node != nil
@@ -581,17 +574,16 @@ func (b *typedBuilder) named(name string) (typedAnchored, bool) {
 	return typedAnchored{}, false
 }
 
-// alias writes the value named by alias n into its destination.
+// alias writes the value of the alias n into its destination.
 //
-// Under ShareAliases it passes the value written by the anchor, wherever
-// codecutils.CastToAssignableValue accepts it for the destination: the value itself, or a
-// pointer to it for a pointer destination. The caller then holds one value under
-// both names. Otherwise, and where the cast fails, alias decodes the anchor's
-// node again into the destination, as the tree does. Two aliases of one anchor
-// then give two values.
+// Under ShareAliases, it writes the anchor's own value,
+// or a pointer to it for a pointer destination, when codecutils.CastToAssignableValue accepts it.
+// The caller then holds one value under both names.
+// Otherwise, alias decodes the anchor's node again into the destination,
+// as the tree decoder does, so that two aliases of one anchor give two values.
 //
-// When named finds no anchor (the alias stands inside its own anchor, or
-// names none), the decode goes to the tree, which reads or rejects it.
+// When named finds no anchor (the alias is inside its own anchor,
+// or has none), the decode goes to the tree, which reads or rejects it.
 func (b *typedBuilder) alias(n *ast.AliasNode) error {
 	anchored, known := b.named(astutils.AnchorName(n.Value))
 	if !known {
@@ -621,8 +613,8 @@ func (b *typedBuilder) alias(n *ast.AliasNode) error {
 	return b.replay(anchored.node, dst, n.GetToken())
 }
 
-// replay decodes node, a clone recorded by an anchor, into dst. It passes the
-// nodes to the builder in the order the parse passes a document's nodes.
+// replay decodes node, the recorded clone of an anchored node, into dst.
+// It passes the nodes to the builder in the same order as the parse.
 func (b *typedBuilder) replay(node ast.Node, dst reflect.Value, at *token.Token) error {
 	b.stack = append(b.stack, typedFrame{kind: typedAnchor, target: dst})
 	b.replaying++
@@ -644,14 +636,16 @@ func (b *typedBuilder) replay(node ast.Node, dst reflect.Value, at *token.Token)
 	return nil
 }
 
-// followAlias records that the builder reads the node named by the alias at tk. The long strings read from here on
-// are shared with those of the next alias.
+// followAlias records that the builder reads through the alias at tk.
+// From here on, the aliases share the copies of long strings.
 func (b *typedBuilder) followAlias(tk *token.Token) {
 	b.text.follow(tk)
 	b.strs.Share(true)
 }
 
-// countBuilt adds values to the values built for an alias, whose token is at. It returns an error past limits.Values.
+// countBuilt adds values to the count of values built for aliases.
+// at is the token of the alias.
+// It returns an error past limits.Values.
 func (b *typedBuilder) countBuilt(values int, at *token.Token) error {
 	b.built += values
 	if b.budget > 0 && b.built > b.budget {
@@ -661,11 +655,13 @@ func (b *typedBuilder) countBuilt(values int, at *token.Token) error {
 	return nil
 }
 
-// countMerges adds the entries read by the "<<" keys under node, and by the "<<" naming node where merged is set.
+// countMerges counts the entries read by the "<<" keys under node.
+// With merged, it also counts those read by the "<<" that names node.
 // It returns an error past limits.Merges.
 //
-// It measures node before the builder reads it, through every alias. A node under an alias or a merge already
-// measured counts nothing. The error names an alias: without one, a document never goes past the limit.
+// It measures node before the builder reads it, through every alias.
+// It counts nothing for a node under an alias or a merge already measured.
+// The error names an alias, because a document without one never goes past the limit.
 func (b *typedBuilder) countMerges(node ast.Node, merged bool) error {
 	if b.expanding > 0 {
 		return nil
@@ -690,9 +686,9 @@ func (b *typedBuilder) countMerges(node ast.Node, merged bool) error {
 	return nil
 }
 
-// replayNode passes node and everything under it to the builder. at is the
-// token of the alias that node is decoded for, and each value counts against
-// limits.Values. A merge written in place passes nil and counts nothing.
+// replayNode passes node and everything under it to the builder.
+// at is the token of the alias being decoded, and each value counts against limits.Values.
+// For a merge written in place, at is nil and nothing counts.
 func (b *typedBuilder) replayNode(node ast.Node, key bool, at *token.Token) error {
 	if b.err != nil {
 		return b.err
@@ -708,9 +704,8 @@ func (b *typedBuilder) replayNode(node ast.Node, key bool, at *token.Token) erro
 	case errors.Is(err, parser.ErrSkipNode):
 		return nil
 	case errors.Is(err, parser.ErrKeepNode):
-		// The node is whole already, so pass it straight to Leave. It decodes
-		// whole, so the values under it count here, except the node itself where
-		// it counted above.
+		// The node is already whole, so pass it straight to Leave, which decodes it whole.
+		// Count the values under it here, without the node itself when it was counted above.
 		if at != nil && !key {
 			values := astutils.CountValues(node)
 			if astutils.IsValue(node) {
@@ -747,25 +742,27 @@ func (b *typedBuilder) replayNode(node ast.Node, key bool, at *token.Token) erro
 			return err
 		}
 	case *ast.TagNode:
-		// The walk reaches this case only where the builder reads the tag itself:
-		// valueBuilder, for an "any". A typed destination keeps the tagged node, above.
+		// Only valueBuilder, for an "any", reads the tag itself and reaches this case.
+		// A typed destination keeps the tagged node, above.
 		if err := b.replayNode(n.Value, false, at); err != nil {
 			return err
 		}
 	case *ast.MappingValueNode:
-		// A single entry standing in place of a mapping. The walk passes a
-		// MappingNode, and so does a clone of one. The tree also builds this
-		// node, and nothing here turns it into a mapping.
+		// This is a single entry in place of a mapping.
+		// The walk passes a MappingNode, and so does a clone of one.
+		// The tree also builds this node, and nothing here turns it into a mapping.
 		return b.fail(errNeedsTheTree)
 	}
 
 	return b.Leave(node, cursor)
 }
 
-// openMerge reads a "<<" key. The node after it names the merged entries.
+// openMerge reads a "<<" key.
+// The next node holds the merged entries.
 //
-// A struct with a `,inline,alias` field goes to the tree, which points that
-// field at the anchor named by the "<<". The encoder then writes the alias back.
+// A struct with an `,inline,alias` field goes to the tree decoder,
+// which sets that field to the value of the merged anchor.
+// The encoder then writes the alias back.
 func (b *typedBuilder) openMerge(top *typedFrame) error {
 	if top.kind == typedStruct {
 		fields, err := structfields.Of(top.dst.Type(), b.mode)
@@ -781,19 +778,17 @@ func (b *typedBuilder) openMerge(top *typedFrame) error {
 	return parser.ErrSkipNode
 }
 
-// mergeValue holds the node named by a "<<" until its mapping closes.
+// mergeValue keeps node, the value of a "<<", until its mapping closes.
 //
-// The walk cannot write the merged entries when it meets the "<<". A mapping's
-// own entries win over merged ones on either side of the "<<". An own entry
-// written after the "<<" would decode into a field already filled by the merge,
-// and keep the merged values in the parts that the entry leaves out. The tree
-// decoder reads the own entries first and the merges after, and so does
-// applyMerges.
+// The walk cannot write the merged entries when it reads the "<<",
+// because a mapping's own entries take precedence on either side of it.
+// An own entry after the "<<" would decode into a field the merge already filled,
+// and keep the merged values in the parts it does not write.
+// The tree decoder reads the own entries first and the merges after, and so does applyMerges.
 //
-// An alias holds the clone recorded by its anchor. The walk keeps a mapping or
-// a sequence written in place whole, and keepMerge clones it at its Leave.
-// Anything else (a null, a scalar, an anchor or a tag on the merged node)
-// goes to the tree, which reads or rejects it.
+// For an alias, mergeValue keeps the clone its anchor recorded.
+// The walk keeps a mapping or a sequence written in place whole, and keepMerge clones it at its Leave.
+// Anything else (a null, a scalar, an anchor or a tag on the merged node) goes to the tree, which reads or rejects it.
 func (b *typedBuilder) mergeValue(top *typedFrame, node ast.Node) error {
 	top.mergeNext = false
 	switch n := node.(type) {
@@ -818,9 +813,8 @@ func (b *typedBuilder) mergeValue(top *typedFrame, node ast.Node) error {
 	}
 }
 
-// keepMerge clones the mapping, or the sequence of mappings, written in place
-// by a "<<", now that the walk passes it whole. It reads the aliases of a
-// sequence here, while each still names the anchor written before it.
+// keepMerge clones the whole mapping, or sequence of mappings, written in place as the value of a "<<".
+// It resolves the aliases of a sequence now, before a later anchor can take one of their names.
 func (b *typedBuilder) keepMerge(top *typedFrame, node ast.Node) error {
 	if err := b.countMerges(node, true); err != nil {
 		return err
@@ -856,11 +850,12 @@ func (b *typedBuilder) keepMerge(top *typedFrame, node ast.Node) error {
 	return nil
 }
 
-// heldMerge holds a mapping named by a "<<" until the mapping holding the "<<" closes.
+// heldMerge holds a mapping to merge until the mapping with the "<<" closes.
 type heldMerge struct {
 	node ast.Node
-	// alias is a copy of the token of the alias naming node, for limits.Values to count, and nil for a mapping
-	// written in place. The walk recycles the alias before the mapping closes.
+	// alias is a copy of the token of the alias to node,
+	// for the error past limits.Values, and nil for a mapping written in place.
+	// It is a copy because the walk recycles the alias before the mapping closes.
 	alias *token.Token
 	// element marks an element of a merge sequence, which must be a mapping.
 	element bool
@@ -873,9 +868,8 @@ func (b *typedBuilder) holdMerge(top *typedFrame, node ast.Node, alias *token.To
 	top.merges = append(top.merges, heldMerge{node: node, alias: alias})
 }
 
-// applyMerges writes the merged entries of the mapping on top of the stack, once
-// its own entries are in. It applies each "<<" in document order, and writes each
-// entry only where neither the mapping nor an earlier merge wrote one.
+// applyMerges writes the merged entries of the mapping on top of the stack, after its own entries.
+// It applies each "<<" in document order, and skips a key that the mapping or an earlier merge wrote.
 func (b *typedBuilder) applyMerges(top *typedFrame) error {
 	if len(top.merges) == 0 {
 		return nil
@@ -884,8 +878,7 @@ func (b *typedBuilder) applyMerges(top *typedFrame) error {
 	top.merges = nil
 	b.pending--
 
-	// Decoding a merged value pushes frames and can move the stack, so the
-	// loop finds the frame again by its index.
+	// Decoding a merged value pushes frames and can move the stack, so find the frame by its index.
 	at := len(b.stack) - 1
 	b.expanding++
 	defer func() { b.expanding-- }()
@@ -896,8 +889,8 @@ func (b *typedBuilder) applyMerges(top *typedFrame) error {
 // mergeFrom writes the entries of src, a mapping, into the frame at index i, and returns the sources of its own "<<"
 // keys. A sequence of mappings writes nothing, and returns its elements.
 //
-// src.alias is the token of the alias through which the node was reached, for limits.Values to count, and nil for a
-// mapping written in place.
+// src.alias is the token of the alias to the node,
+// for the error past limits.Values, and nil for a mapping written in place.
 func (b *typedBuilder) mergeFrom(i int, src heldMerge) ([]heldMerge, error) {
 	node, alias := src.node, src.alias
 	if n, isAlias := node.(*ast.AliasNode); isAlias {
@@ -935,15 +928,16 @@ func (b *typedBuilder) mergeFrom(i int, src heldMerge) ([]heldMerge, error) {
 	return nested, nil
 }
 
-// namedKind records the kind of a key that is not a string, written by a struct or a map frame. See mergeOver.
+// namedKind records the kind of a key that is not a string, in a struct or a map frame.
+// See mergeOver.
 type namedKind struct {
 	name string
 	kind token.KeyKind
 }
 
-// noteKind records the kind of a key named name written by the frame on top of the stack, own or merged. A string
-// key records nothing, because mergeOver takes a name it does not find for a string. clone copies a name that may
-// still point into a recycled token.
+// noteKind records the kind of a key called name, own or merged, in the frame on top of the stack.
+// It records nothing for a string key, because mergeOver reads a missing name as a string.
+// Set clone to copy a name that may point into a recycled token.
 func (b *typedBuilder) noteKind(name string, kind token.KeyKind, clone bool) {
 	if kind == token.KeyString {
 		return
@@ -954,9 +948,10 @@ func (b *typedBuilder) noteKind(name string, kind token.KeyKind, clone bool) {
 	b.keyKinds = append(b.keyKinds, namedKind{name: name, kind: kind})
 }
 
-// mergeOver checks a merged key named name over the entry the frame already wrote under that name. The same kind is
-// the override a merge allows. Another kind, such as 1 over "1", is a second key the destination holds once. The
-// tree returns that error with both positions, which the walk did not keep, so the walk falls back to it.
+// mergeOver checks a merged key called name against the entry the frame already wrote under that name.
+// With the same kind, the own or earlier key overrides it.
+// With another kind, such as 1 and "1", it is a second key, which the destination cannot hold.
+// The walk then falls back to the tree decoder, whose error gives both positions: the walk did not keep them.
 func (b *typedBuilder) mergeOver(top *typedFrame, name string, kind token.KeyKind) error {
 	if b.allowRepeats {
 		return nil
@@ -976,11 +971,11 @@ func (b *typedBuilder) mergeOver(top *typedFrame, name string, kind token.KeyKin
 	return nil
 }
 
-// mergeEntry writes one merged entry into the frame at index i, unless the
-// mapping or an earlier merge wrote it. A struct skips a field marked in written.
-// A map that opened empty skips a key it holds. A map that opened with the
-// caller's entries skips a key in its wrote set instead, so a merged entry
-// writes over a caller's entry.
+// mergeEntry writes one merged entry into the frame at index i, unless the mapping or an earlier merge wrote it.
+// For a struct, it skips a field marked in written.
+// For a map that was empty when it opened, it skips a key the map holds.
+// For a map that already held entries of the caller, it skips a key in the wrote set,
+// so that a merged entry replaces a caller's entry.
 func (b *typedBuilder) mergeEntry(i int, keyNode, value ast.Node, alias *token.Token) error {
 	top := &b.stack[i]
 	name, kind := ast.KeyName(keyNode)
@@ -1043,9 +1038,9 @@ func (b *typedBuilder) mergeEntry(i int, keyNode, value ast.Node, alias *token.T
 	return b.replayNode(value, false, alias)
 }
 
-// replayCursor implements parser.Closing for the nodes passed by replay.
-// typedBuilder reads IsKey, and the valueBuilder of an "any" inside the node
-// reads IsKey and IsRoot. None of the nodes is a document's root.
+// replayCursor implements parser.Closing for the nodes replay passes.
+// typedBuilder reads IsKey, and the valueBuilder of an "any" inside the node reads IsKey and IsRoot.
+// None of these nodes is a document's root.
 type replayCursor struct {
 	key bool
 	// schema is the schema of the document the replayed node was recorded in.
@@ -1062,7 +1057,8 @@ func (c replayCursor) HoldsKey(string) bool { return false }
 
 func (b *typedBuilder) openMapping(dst reflect.Value, wanted bool, node ast.Node) error {
 	if !wanted {
-		// Inside an entry that no field claims. Read the mapping and drop it.
+		// The mapping is inside an entry that matches no field.
+		// Read it and drop it.
 		b.stack = append(b.stack, typedFrame{kind: typedStruct, dropped: true, kindBase: len(b.keyKinds)})
 
 		return nil
@@ -1128,8 +1124,8 @@ func (b *typedBuilder) openSequence(dst reflect.Value, wanted bool) error {
 	if dst.Kind() != reflect.Slice || !dst.CanSet() {
 		return b.fail(errNeedsTheTree)
 	}
-	// An empty sequence decodes to an empty slice, not a nil one. The tree
-	// decoder does the same, and a caller comparing against "[]T{}" expects it.
+	// An empty sequence decodes to an empty slice and not a nil one,
+	// as in the tree decoder, so that it compares equal to "[]T{}".
 	if dst.IsNil() {
 		dst.Set(reflect.MakeSlice(dst.Type(), 0, 0))
 	} else {
@@ -1140,8 +1136,7 @@ func (b *typedBuilder) openSequence(dst reflect.Value, wanted bool) error {
 	return nil
 }
 
-// indirect follows the pointers between a destination and the value written
-// into it, and allocates the nil ones it can set.
+// indirect returns the value behind the pointers of a destination, and allocates the nil pointers it can set.
 func (b *typedBuilder) indirect(v reflect.Value) reflect.Value {
 	for v.Kind() == reflect.Pointer {
 		if v.IsNil() {
@@ -1173,16 +1168,16 @@ func (b *typedBuilder) scalar(node ast.Node, dst reflect.Value, wanted bool) err
 	}
 	b.settle(dst)
 
-	// A leaf holds nothing to descend into, and Leave has nothing to close.
+	// A leaf has no content to walk, and Leave has nothing to close.
 	return parser.ErrSkipNode
 }
 
-// keepKey holds an explicit "?" key or a tagged key whole, for openKeptEntry to
-// name the entry by at its Leave.
+// keepKey keeps an explicit "?" key or a tagged key whole.
+// openKeptEntry names the entry from it at its Leave.
 //
-// Both enclose the key's content, and the parse passes them as they open, before
-// the content is read. ast.KeyName looks through the "?" and reads the tag, as the
-// tree decoder does when it names the entry. The whole key therefore gives the name.
+// The parse passes a "?" and a tag as they open, before it reads the key's content.
+// With the whole key, ast.KeyName can look through the "?" and read the tag,
+// as the tree decoder does to name the entry.
 func (b *typedBuilder) keepKey(top *typedFrame) error {
 	if top.dropped {
 		return parser.ErrSkipNode
@@ -1192,17 +1187,16 @@ func (b *typedBuilder) keepKey(top *typedFrame) error {
 	return parser.ErrKeepNode
 }
 
-// openKeptEntry opens the entry named by the key that keepKey held. A key
-// holding an anchor or an alias goes to the tree, which records the anchor and
-// reads the alias.
+// openKeptEntry opens the entry of a key that keepKey kept.
+// A key with an anchor or an alias goes to the tree, which records the anchor and reads the alias.
 func (b *typedBuilder) openKeptEntry(key ast.Node) error {
 	if shapeOf(key).named {
 		return b.fail(errNeedsTheTree)
 	}
 	if tag := keyTag(key); tag != nil && !tag.IsMergeKey() {
-		// openEntry names the entry by the key's text, which leaves the tag unread: "!!float x: 1" was the key
-		// "x" here, and refused with `cannot read "x" as !!float` on the tree and the walk into an any. The key is
-		// read as the tree reads every key, so a tag that cannot read its scalar fails here too.
+		// openEntry does not check the tag against the key's text.
+		// Decode the key too, as the tree decoder does,
+		// so that "!!float x: 1" fails with `cannot read "x" as !!float`, and does not name the entry "x".
 		d, err := b.nodeDecoder()
 		if err != nil {
 			return b.fail(err)
@@ -1218,14 +1212,13 @@ func (b *typedBuilder) openKeptEntry(key ast.Node) error {
 	return nil
 }
 
-// keepWhole holds a node whole, for decodeKept to pass to the tree decoder at
-// its Leave. The node is a tagged node, or a collection of another kind than
-// its destination.
+// keepWhole keeps a node whole, and decodeKept passes it to the tree decoder at its Leave.
 //
-// A tag changes the decoded value: "!!str 1" is a string, "!!binary" a []byte,
-// "!!omap" an ordered map. The tree decoder holds those rules, and also the
-// error for a mapping written where a string goes. The walk asks it to decode
-// that one node, and walks the rest of the document on its own.
+// The node may have a tag, which changes the decoded value: "!!str 1" is a string, "!!omap" an ordered map.
+// It may also be a collection of another kind than its destination,
+// or have a destination type the tree decoder has special rules for.
+// Only the tree decoder implements those rules and their errors.
+// The walk reads the rest of the document itself.
 func (b *typedBuilder) keepWhole(dst reflect.Value, wanted bool) error {
 	if !wanted {
 		b.settle(reflect.Value{})
@@ -1237,10 +1230,9 @@ func (b *typedBuilder) keepWhole(dst reflect.Value, wanted bool) error {
 	return parser.ErrKeepNode
 }
 
-// decodeKept decodes the node held by keepWhole into the destination it read,
-// with the tree decoder. A node holding an anchor or an alias sends the whole
-// decode to the tree: the node decoder reads neither the anchors recorded by
-// the walk nor the later ones.
+// decodeKept decodes the node that keepWhole kept into its destination, with the tree decoder.
+// When the node holds an anchor or an alias, the whole decode goes to the tree:
+// the node decoder cannot see the anchors the walk recorded, nor the later ones.
 func (b *typedBuilder) decodeKept(node ast.Node) error {
 	dst := b.decodeInto
 	b.decodeInto = reflect.Value{}
@@ -1267,13 +1259,13 @@ func (b *typedBuilder) convertScalar(dst reflect.Value, node ast.Node) error {
 	return b.err
 }
 
-// decodeNode decodes node into dst with the tree decoder's rules. A field, an
-// element and a map value go through createDecodedNewValue over the value held
-// by dst, as on the tree. The root goes through decodeValue.
+// decodeNode decodes node into dst with the tree decoder.
+// As on the tree, it calls createDecodedNewValue, over the current value of dst,
+// for a field, an element or a map value, and decodeValue for the root.
 //
-// decodeNode writes the decoded part whatever the error. fieldError keeps the
-// error for the document to return, as the tree keeps a field's error. The walk
-// goes on to the fields after it.
+// On an error, it still writes the decoded part.
+// fieldError keeps the error for the document to return,
+// and the walk goes on to the next fields, as the tree decoder does.
 func (b *typedBuilder) decodeNode(dst reflect.Value, node ast.Node) {
 	d, err := b.nodeDecoder()
 	if err != nil {
@@ -1283,9 +1275,9 @@ func (b *typedBuilder) decodeNode(dst reflect.Value, node ast.Node) {
 	}
 	d.text = b.text
 	d.strs.ShareWith(b.strs)
-	// A bytes unmarshaler reads its fragment under the document's version, as on the tree.
+	// An unmarshaler that takes bytes reads its fragment under the document's version, as on the tree.
 	d.docSchema = b.schema
-	// A validator error about a field missing from a struct in the node goes to the entry's key, as on the tree.
+	// A validation error about a field missing from a struct in the node points at the entry's key, as on the tree.
 	d.entryKey = b.entryKey()
 	if len(b.stack) == 0 {
 		b.fieldError(d.decodeValue(dst, node))
@@ -1297,14 +1289,12 @@ func (b *typedBuilder) decodeNode(dst reflect.Value, node ast.Node) {
 	b.fieldError(err)
 }
 
-// fieldError keeps err for the document to return, unless it already keeps an
-// earlier one, and the walk carries on. fieldError names a type mismatch after
-// the field of the outermost struct being read. On the tree, each struct on
-// the error's path names it again, and the outermost names it last.
+// fieldError keeps err for the document to return, unless there is an earlier one, and the walk goes on.
+// It sets the field name of a type mismatch to the field of the outermost struct being read.
+// On the tree, each struct on the error's path sets the name, and the outermost sets it last.
 //
-// An error that stops the document ends the walk of that document instead.
-// One example is a repeated key found by the tree decoder inside the node
-// passed to it.
+// An error that stops the document ends the walk of that document,
+// such as a repeated key that the tree decoder finds inside a kept node.
 func (b *typedBuilder) fieldError(err error) {
 	if err == nil {
 		return
@@ -1330,8 +1320,8 @@ func (b *typedBuilder) fieldError(err error) {
 	})
 }
 
-// noteUnknown records name, a key of top's mapping that names no field, under DisallowUnknownField. Only the first
-// such key of a struct counts, and a key starting with one of the allowed prefixes does not count.
+// noteUnknown records name, a key of top's mapping that matches no field, under DisallowUnknownField.
+// It records only the first such key of a struct, and ignores a key that starts with one of the allowed prefixes.
 func (b *typedBuilder) noteUnknown(top *typedFrame, name string, keyNode ast.Node) {
 	if !b.strict || top.dropped || top.unknown != nil {
 		return
@@ -1339,16 +1329,18 @@ func (b *typedBuilder) noteUnknown(top *typedFrame, name string, keyNode ast.Nod
 	if slices.ContainsFunc(b.allowedPrefixes, func(prefix string) bool { return strings.HasPrefix(name, prefix) }) {
 		return
 	}
-	// The walk recycles the key's node and token, so the error keeps a token of its own at the key's position.
+	// The walk recycles the key's node and token, so make a new token at the key's position for the error.
 	at := keyNode.GetToken().Position
 	top.unknown = token.New(name, name, at)
 }
 
-// closeStruct returns the error for the first unknown key of the struct closing in top, as the tree's finishStruct
-// does: only when no field of the struct failed, since a field error takes precedence. The error stops the document.
+// closeStruct returns the error for the first unknown key of the struct in top,
+// as finishStruct does in the tree decoder.
+// It returns it only when no field of the struct failed, because a field error takes precedence.
+// The error stops the document.
 //
-// It then runs the validator of codec.Validator on the struct, as finishStruct does, unless a field failed. A
-// validation error is a field error, and the fields after the struct still decode.
+// It then runs the validator of codec.Validator on the struct, unless a field failed.
+// A validation error is a field error, so the fields after the struct are still decoded.
 func (b *typedBuilder) closeStruct(top *typedFrame) error {
 	if top.kind != typedStruct || top.dropped || top.fieldFailed {
 		return nil
@@ -1372,8 +1364,8 @@ func (b *typedBuilder) closeStruct(top *typedFrame) error {
 	return b.err
 }
 
-// newPlaces returns the framePlaces of a struct or a map frame opening on node, or nil without a validator.
-// The entry that writes the frame is the one being read by the frame below it.
+// newPlaces returns the framePlaces of a struct or a map frame that opens on node, or nil without a validator.
+// The key of the frame's own entry comes from the frame below it.
 func (b *typedBuilder) newPlaces(node ast.Node) *framePlaces {
 	if b.validator == nil {
 		return nil
@@ -1382,9 +1374,10 @@ func (b *typedBuilder) newPlaces(node ast.Node) *framePlaces {
 	return &framePlaces{entryKey: b.entryKey(), whole: ownToken(node.GetToken())}
 }
 
-// entryKey returns the key token of the entry whose value the walk is reading: the entry of the nearest struct
-// or map frame, past any anchor. A sequence element, and a document's root, have none. The tree decoder keeps the
-// same token in Decoder.entryKey.
+// entryKey returns the key token of the entry whose value the walk is reading:
+// the entry of the nearest struct or map frame, past any anchor.
+// It returns nil for a sequence element and for a document's root.
+// The tree decoder keeps the same token in Decoder.entryKey.
 func (b *typedBuilder) entryKey() *token.Token {
 	for _, frame := range slices.Backward(b.stack) {
 		switch frame.kind {
@@ -1404,8 +1397,8 @@ func (b *typedBuilder) entryKey() *token.Token {
 	return nil
 }
 
-// placeValue records where a validator error about the field whose value starts at node goes:
-// the value's own token for a scalar, the key's for a mapping or a sequence.
+// placeValue records the token for a validation error about the field whose value starts at node:
+// the value's own token for a scalar, and the key's for a mapping or a sequence.
 func (b *typedBuilder) placeValue(top *typedFrame, node ast.Node) {
 	p := top.place
 	if p == nil || !p.hasPending {
@@ -1440,7 +1433,7 @@ func (p *framePlaces) mergedKey(keyNode ast.Node) {
 	p.key, p.hasPending = ownToken(keyNode.GetToken()), false
 }
 
-// expect records that the next value the walk passes writes the field named name.
+// expect records that the next value of the walk is that of the field called name.
 func (p *framePlaces) expect(name string) {
 	if p == nil {
 		return
@@ -1448,7 +1441,8 @@ func (p *framePlaces) expect(name string) {
 	p.pending, p.hasPending = name, true
 }
 
-// walkPlaces places a validation error from the tokens a struct frame recorded, as treePlaces does on the tree.
+// walkPlaces returns the tokens for a validation error from those a struct frame recorded.
+// treePlaces does the same on the tree.
 type walkPlaces struct{ p *framePlaces }
 
 func (w walkPlaces) field(name string) *token.Token { return w.p.fields[name] }
@@ -1466,7 +1460,8 @@ func (w walkPlaces) missing() *token.Token {
 
 func (w walkPlaces) whole() *token.Token { return w.p.whole }
 
-// ownToken returns a copy of tk, or nil. A Token holds no pointer, so the copy shares nothing with the walk.
+// ownToken returns a copy of tk, or nil for a nil tk.
+// A Token holds no pointer, so the copy shares nothing with the walk.
 func ownToken(tk *token.Token) *token.Token {
 	if tk == nil {
 		return nil
@@ -1476,8 +1471,8 @@ func ownToken(tk *token.Token) *token.Token {
 	return &c
 }
 
-// nodeDecoder returns the tree decoder used by decodeNode. It makes it from the
-// options of the Decoder served by the walk, and the result holds no pointer to it.
+// nodeDecoder returns the tree decoder for decodeNode.
+// It builds it from the options of the walk's Decoder, and keeps no pointer to that Decoder.
 //
 // Its budget stays 0, which isOverBudget reads as no bound: a kept node holds no alias, and replayNode counts a
 // tagged node that an alias decodes again against the walk's own budget.
@@ -1511,7 +1506,7 @@ func (k *keptShape) Visit(node ast.Node) ast.Visitor {
 	return k
 }
 
-// openEntry names the entry opened by a key, and sets the destination of its value.
+// openEntry reads the name of an entry from its key, and sets the destination of its value.
 func (b *typedBuilder) openEntry(top *typedFrame, keyNode ast.Node) error {
 	if top.dropped {
 		return parser.ErrSkipNode
@@ -1528,7 +1523,7 @@ func (b *typedBuilder) openEntry(top *typedFrame, keyNode ast.Node) error {
 		if top.kind == typedMap || b.strict {
 			return b.fail(errNeedsTheTree)
 		}
-		// No field can be named after it.
+		// The key has no name, so it matches no field.
 		top.skip = true
 
 		return parser.ErrSkipNode
@@ -1552,7 +1547,7 @@ func (b *typedBuilder) openEntry(top *typedFrame, keyNode ast.Node) error {
 		top.field = ff
 		top.place.expect(name)
 		if ff.At != nil {
-			// The type embeds another, and the name selects a field of the embedded type.
+			// The type embeds another, and the name may select a field of the embedded type.
 			field, ok := codecutils.FieldAt(top.dst, ff.At)
 			if !ok {
 				return b.fail(errNeedsTheTree)
@@ -1578,7 +1573,7 @@ func (b *typedBuilder) openEntry(top *typedFrame, keyNode ast.Node) error {
 		panic(fmt.Sprintf("codec: unknown typed frame kind %d", top.kind))
 	}
 
-	// A key names the entry and holds nothing the walk descends into.
+	// The walk has nothing to read inside a key.
 	return parser.ErrSkipNode
 }
 
@@ -1590,9 +1585,8 @@ func (b *typedBuilder) setScalar(dst reflect.Value, node ast.Node) error {
 
 			return nil
 		}
-		// It leaves any other destination as it stands. The tree decoder does the
-		// same: it builds a zero value and then writes the default over it.
-		// "nested:" with nothing under it keeps the defaults set by the caller.
+		// A null leaves any other destination unchanged, as in the tree decoder:
+		// "nested:" with nothing under it keeps the caller's defaults.
 		return nil
 	}
 
@@ -1682,15 +1676,13 @@ func (b *typedBuilder) setScalar(dst reflect.Value, node ast.Node) error {
 	}
 }
 
-// handled reports whether the tree decoder reads dst for itself: a custom
-// unmarshaler, a time.Time or time.Duration, a MapSlice. This walk writes none
-// of them.
+// handled reports whether the walk must leave dst to the tree decoder:
+// a custom unmarshaler, a time.Time, a time.Duration or a MapSlice.
 func (b *typedBuilder) handled(dst reflect.Value) bool {
 	if !dst.CanAddr() {
 		return true
 	}
-	// canWalk skips the walk for a Decoder holding a custom unmarshaler
-	// or UseJSONUnmarshaler, so neither applies here.
+	// canWalk returns false for a Decoder with a custom unmarshaler or UseJSONUnmarshaler, so neither applies here.
 	if decodesItself(dst.Addr(), false) || v3NodeLayoutOf(dst.Type()) != nil || registeredUnmarshaler(dst.Addr().Type()) {
 		return true
 	}
@@ -1703,19 +1695,15 @@ func (b *typedBuilder) handled(dst reflect.Value) bool {
 	return false
 }
 
-// walkableTypes caches, keyed by reflect.Type, whether the typed walk can fill
-// a destination type. It keeps one map per Mode, because the mode sets the
-// fields of a type, and so whether the walk can fill it.
+// walkableTypes caches the result of walkableType by reflect.Type.
+// It keeps one cache per Mode, because the result depends on the fields of the type under that mode.
 var walkableTypes [structfields.ModeCount]structfields.Cache[bool]
 
-// walkableType reports whether the walk can fill a destination of type t,
-// from the Go type alone.
+// walkableType reports whether the walk can fill a destination of type t, whatever the document.
 //
-// It answers before the parse. A walk that gives up halfway has read the
-// document for nothing, and the decode reads it again to build a tree. A
-// destination that the walk could never fill then costs two parses instead of
-// one. walkableType therefore checks here, once per type, every reason to give
-// up that depends on the type and not on the document.
+// canWalk calls it before the parse.
+// A walk that stops halfway has parsed the document for nothing, and the decode parses it again to build a tree.
+// walkableType therefore checks, once per type, every reason to stop that depends on the type and not on the document.
 func walkableType(t reflect.Type, mode structfields.Mode) bool {
 	cache := &walkableTypes[mode]
 	if cached, known := cache.Load(t); known {
@@ -1735,21 +1723,23 @@ var (
 		reflect.TypeFor[encoding.TextUnmarshaler](),
 		reflect.TypeFor[ast.Node](),
 	}
-	// keptForTheTree holds the interfaces of a type the walk keeps the node of, for the tree decoder to read at
-	// its Leave. Each one receives text, or a value the tree decoder builds, and keeps nothing of the node.
+	// keptForTheTree lists the interfaces of the types that the walk leaves to the tree decoder:
+	// it keeps their node whole, and the tree decoder reads it at its Leave.
+	// Each interface receives text, or a value the tree decoder builds, and keeps nothing of the node.
 	keptForTheTree = []reflect.Type{
 		reflect.TypeFor[Unmarshaler](),
 		reflect.TypeFor[GoYAMLUnmarshaler](),
 		reflect.TypeFor[encoding.TextUnmarshaler](),
 	}
-	// heldNodeTypes holds the interfaces of a type handed the node itself. A NodeUnmarshaler may keep the node it
-	// receives, and so may an ast.Node field. The walk recycles its nodes after their Leave, so such a type sends
-	// the whole decode to the tree, whose nodes live as long as the file.
+	// heldNodeTypes lists the interfaces of the types that receive the node itself.
+	// A NodeUnmarshaler and an ast.Node field may keep it, and the walk recycles its nodes after their Leave.
+	// Such a type therefore sends the whole decode to the tree, whose nodes live as long as the file.
 	heldNodeTypes = []reflect.Type{
 		reflect.TypeFor[NodeUnmarshaler](),
 		reflect.TypeFor[ast.Node](),
 	}
-	// readByTheTree holds the types the tree decoder reads by rules of its own, which the walk keeps the node of.
+	// readByTheTree lists the types the tree decoder has special rules for.
+	// The walk keeps their node whole for it.
 	readByTheTree = []reflect.Type{
 		reflect.TypeFor[time.Time](),
 		reflect.TypeFor[time.Duration](),
@@ -1766,8 +1756,8 @@ func init() { structfields.SelfDecoding(unmarshalerTypes...) }
 
 func readWalkable(t reflect.Type, seen map[reflect.Type]bool, mode structfields.Mode) bool {
 	if seen[t] {
-		// A type that holds itself. The cycle does not decide the answer, and
-		// the document's depth is capped elsewhere.
+		// The type contains itself.
+		// The other fields decide the result, and the parser caps the document's depth.
 		return true
 	}
 	seen[t] = true
@@ -1802,9 +1792,9 @@ func readWalkable(t reflect.Type, seen map[reflect.Type]bool, mode structfields.
 				return false
 			}
 			if sf.IsInline && structfields.InlineTakesUnclaimedEntries(ft) {
-				// The walk meets an entry once and must place it then, through
-				// an index path named in structfields.Fields.flat. A map has no
-				// such path, so the tree decoder reads this struct.
+				// The walk reads an entry once,
+				// and must write it then, through its index path in structfields.Fields.flat.
+				// The entries of an `,inline` map have no such path, so the tree decoder reads this struct.
 				return false
 			}
 			if !readWalkable(ft, seen, mode) {
@@ -1814,14 +1804,15 @@ func readWalkable(t reflect.Type, seen map[reflect.Type]bool, mode structfields.
 
 		return true
 	case reflect.Map:
-		// A map keyed by anything but a string is kept whole for the tree decoder, which reads its keys.
+		// The walk keeps a map with keys of another type than string whole for the tree decoder.
 		return readWalkable(t.Key(), seen, mode) && readWalkable(t.Elem(), seen, mode)
 	case reflect.Slice, reflect.Array:
-		// An array is kept whole for the tree decoder, which fills it.
+		// The walk keeps an array whole for the tree decoder.
 		return readWalkable(t.Elem(), seen, mode)
 	case reflect.Interface:
-		// An "any" holds whatever the document writes, and valueBuilder builds it. The walk keeps the node of a
-		// narrower interface for the tree decoder, which sets it or returns the error.
+		// valueBuilder builds the value of an "any".
+		// For an interface with methods, the walk keeps the node for the tree decoder,
+		// which sets the value or returns the error.
 		return true
 	case reflect.String, reflect.Bool,
 		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
@@ -1836,8 +1827,9 @@ func readWalkable(t reflect.Type, seen map[reflect.Type]bool, mode structfields.
 	}
 }
 
-// keptWhole reports whether the walk keeps the node of a destination of type t, for the tree decoder to read: a
-// type the tree decoder reads by rules of its own, or one that decodes itself from text or through a value.
+// keptWhole reports whether the walk keeps the node of a destination of type t whole for the tree decoder.
+// It does for a type the tree decoder has special rules for,
+// and for one that decodes itself from text or through a value.
 func keptWhole(t, pointer reflect.Type) bool {
 	return slices.Contains(readByTheTree, t) ||
 		v3NodeLayoutOf(t) != nil ||
@@ -1856,8 +1848,7 @@ func implementsAny(t, pointer reflect.Type, interfaces []reflect.Type) bool {
 	return false
 }
 
-// reset readies b to fill root with the next document, and keeps the capacity
-// of its stack.
+// reset prepares b to fill root with the next document, and keeps the capacity of its stack.
 func (b *typedBuilder) reset(root reflect.Value) {
 	b.root = root
 	b.stack = b.stack[:0]

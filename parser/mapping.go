@@ -14,12 +14,12 @@ import (
 
 // mappingValue builds a mapping entry and passes it to the onComplete hook, which is experimental.
 //
-// Every entry the parser builds goes through here, block and flow alike,
-// so a consumer can fold entries without walking the tree.
+// The parser builds every entry here, block and flow alike, so a consumer can process entries without walking the tree.
 func (p *Parser) mappingValue(ctx context, colon, entry *group.TapeToken, key ast.MapKeyNode, value ast.Node) (*ast.MappingValueNode, error) {
 	if key != nil && key.IsMergeKey() {
-		// What a "<<" in an "!!omap" entry names is a source of the entry's key.
-		// A mapping recorded its keys as it was read; an alias is recorded here.
+		// The value of a "<<" in an "!!omap" entry is a source of the entry's key.
+		// A mapping records its keys as it is read.
+		// Record an alias here.
 		p.recordAliasEntry(value)
 		p.keys.UnmarkEntry()
 	}
@@ -39,22 +39,26 @@ func (p *Parser) mappingValue(ctx context, colon, entry *group.TapeToken, key as
 	return n, err
 }
 
-// mergeKeysInForce reports whether a "<<" merges here: the merge key, tag:yaml.org,2002:merge, is a YAML 1.1 type,
-// and [WithMergeKeys] turns it on under 1.2.
+// mergeKeysInForce reports whether a "<<" merges in the current document.
+//
+// The merge key, tag:yaml.org,2002:merge, is a YAML 1.1 type.
+// [WithMergeKeys] turns it on under 1.2.
 func (p *Parser) mergeKeysInForce() bool {
 	return p.opts.mergeKeys || p.schemaInForce() == token.Schema11
 }
 
-// explicitMergeKey returns the "<<" a "?" at ctx encloses alone, where the merge key is in force, and nil otherwise.
+// explicitMergeKey returns the "<<" written alone after the "?" at ctx,
+// or nil when there is none or "<<" does not merge.
 //
-// The merge type names the key "<<" whatever writes it, so "? <<" over ": *a" merges as "<<: *a" does.
-// The scanner types "<<" a merge key only where a ':' follows it on its line, which "? <<" does in flow and not in block,
-// so the plain "<<" is taken here too. A quoted "<<" is a string under any version, and a comment between the '?'
-// and the key leaves the key to the ordinary path.
+// "? <<" over ": *a" merges, as "<<: *a" does.
+// The scanner types "<<" as a merge key only when a ':' follows it on its line,
+// which "? <<" has in flow and not in block, so explicitMergeKey accepts the plain "<<" too.
+// A quoted "<<" is a string under any version.
+// With a comment between the '?' and the key, explicitMergeKey returns nil and the key is read as an ordinary one.
 //
 // The "<<" may carry an anchor and a tag, as an implicit one does: "? &a <<", "? !!merge <<", "? &a !!merge <<".
-// "!!merge" names the merge key under any version, as [ast.TagNode.IsMergeKey] reads it; any other
-// tag leaves "<<" the string it spells.
+// Under "!!merge" it is the merge key in any version, as for [ast.TagNode.IsMergeKey].
+// Under any other tag it is the string "<<".
 func (p *Parser) explicitMergeKey(ctx context) *group.TapeToken {
 	tk := ctx.nextToken()
 	if tk == nil {
@@ -84,15 +88,17 @@ func (p *Parser) explicitMergeKey(ctx context) *group.TapeToken {
 	return nil
 }
 
-// mergeKeyUnderProperties reports whether tk is an anchor or a tag standing on a "<<", and whether one of the tags is
-// "!!merge". It reports no merge key under any other tag.
+// mergeKeyUnderProperties reports whether tk groups anchors or tags with a "<<",
+// and whether one of the tags is "!!merge".
+//
+// It returns false under any other tag.
 func (p *Parser) mergeKeyUnderProperties(tk *group.TapeToken) (merge, tagged bool) {
 	for tk.Group != nil && tk.Group.Len() == 2 {
 		switch tk.GroupType() {
 		case group.TokenGroupAnchor:
 			tk = tk.Group.At(1)
 		case group.TokenGroupScalarTag:
-			// Resolved first, so "!!merge", "!<tag:yaml.org,2002:merge>" and a declared handle all name it.
+			// Resolve the tag first, to accept "!!merge", "!<tag:yaml.org,2002:merge>" and a declared handle alike.
 			uri := p.resolveTag(tk.Group.At(0).RawToken().Value)
 			if name, known := token.ReservedTagOf(uri); !known || name != token.MergeTag {
 				return false, false
@@ -110,17 +116,19 @@ func (p *Parser) mergeKeyUnderProperties(tk *group.TapeToken) (merge, tagged boo
 	return tk.Type() == token.MergeKeyType || group.IsPlainMergeSpelling(tk), tagged
 }
 
-// parseExplicitMergeKey builds the merge key a "?" encloses, as the value of key.
+// parseExplicitMergeKey builds the merge key written after a "?", and sets it as the value of key.
 //
-// Nothing goes to the walk here. The caller hands the whole key over once this returns, so a reader meets a
-// MappingKeyNode that says it is the merge key, where it meets "<<:" -- before the value, and with nothing inside
-// to read. Handed over as it opens, as parseMapKey hands any other "?", the key held nothing yet, and the walk,
-// ToJSON and the tokens took it for an ordinary key.
+// It passes nothing to the walk.
+// The caller passes the whole key once this returns, before the entry's value.
+// A visitor then receives a MappingKeyNode for which IsMergeKey is true, as it does for "<<:".
+// Passed as it opens, as parseMapKey does for any other "?", the key holds nothing yet,
+// and the walk, ToJSON and the tokens take it for an ordinary key.
 func (p *Parser) parseExplicitMergeKey(ctx context, g *group.TokenGroup, key *ast.MappingKeyNode) (ast.MapKeyNode, error) {
 	ctx.goNext() // Skip the '?'.
-	// The merge key is read quietly, and the caller's handKey hands the "?" over whole, the merge key inside it, as
-	// for "{? <<: *a}". Read aloud, "? !!merge <<" handed the tag over as the key, then nothing for the "?", and a
-	// walk reading keys by their token disagreed with the tree.
+	// Read the merge key under quiet:
+	// the caller's handKey passes the "?" whole, with the merge key inside it, as for "{? <<: *a}".
+	// Without quiet, "? !!merge <<" passes the tag as the key and nothing for the "?",
+	// and a walk that reads keys by their token disagrees with the tree.
 	loud := p.quiet()
 	value, err := p.explicitMergeKeyNode(ctx, ctx.currentToken())
 	loud()
@@ -147,8 +155,9 @@ func (p *Parser) parseExplicitMergeKey(ctx context, g *group.TokenGroup, key *as
 	return key, nil
 }
 
-// explicitMergeKeyNode builds the node of the "<<" at tk: a [ast.MergeKeyNode], or the anchor and tag nodes over one,
-// as the parser builds "&a !!merge <<:" where a ':' follows on the line.
+// explicitMergeKeyNode builds the node of the "<<" at tk: a [ast.MergeKeyNode], or the anchor and tag nodes over one.
+//
+// The result is the same as for "&a !!merge <<:", with its ':' on the line.
 func (p *Parser) explicitMergeKeyNode(ctx context, tk *group.TapeToken) (ast.Node, error) {
 	if tk.Group == nil {
 		return newMergeKeyNode(ctx, tk)
@@ -166,12 +175,12 @@ func (p *Parser) explicitMergeKeyNode(ctx context, tk *group.TapeToken) (ast.Nod
 	return p.parseScalarValue(ctx, tk)
 }
 
-// refuseMergeKeyAlone rejects a "<<" written alone as a flow entry's key, where the merge key is in force.
+// refuseMergeKeyAlone rejects a "<<" written as a flow entry with no value, when the merge key is in force.
 //
-// yaml.org/type/merge.html spells the merge key "<<" followed by its ':' and a value to merge,
-// so "{a: 1, <<}" is not a merge. The scanner types the two characters MergeKeyType only when a ':' follows them,
-// so the bare one arrives here as a plain string.
-// Read as an ordinary key, it would resolve to a string beside entries where the same two characters merge.
+// yaml.org/type/merge.html writes the merge key as "<<" followed by a ':' and a value to merge,
+// so "{a: 1, <<}" is not a merge.
+// The scanner types "<<" as MergeKeyType only when a ':' follows it, so here it is a plain string.
+// As an ordinary key, it would be the string "<<" in a document where other "<<" keys merge.
 //
 // Only the plain spelling is rejected. Quoting makes it a string under any version,
 // so {"<<": {x: 1}, "<<"} is an ordinary repeated key and is recorded as one.
@@ -197,7 +206,7 @@ func (p *Parser) parseMapEntry(ctx context, keyTk *group.TapeToken) (*ast.Mappin
 		return nil, yamlerrors.NewSyntax(fmt.Sprintf("found %q where a mapping key is expected", keyTk.RawToken().Value), keyTk.RawToken())
 	}
 
-	// holdRun keeps the entry's own tokens, which are read again once the value under it is parsed.
+	// holdRun keeps the entry's own tokens, which the parser reads again after the value.
 	runSeq := keyTk.Seq()
 	p.holdRun(runSeq)
 	defer p.releaseRun(runSeq)
@@ -214,8 +223,10 @@ func (p *Parser) parseMapEntry(ctx context, keyTk *group.TapeToken) (*ast.Mappin
 		return node, nil
 	}
 
-	// The comment closing the line of the ':' goes to the key when the value starts below it, and to the value
-	// otherwise, as newMappingValueNode decides once both are built. A walk has handed both over by then.
+	// The comment closing the line of the ':' goes to the key when the value starts below it,
+	// and to the value otherwise.
+	// newMappingValueNode attaches it once both are built, which is too late for a walk: it has already passed both.
+	// So pend the comment here.
 	colonComment := pendingComment{colon: keyTk.Group.Last()}
 	keyPends := p.keyTakesColonComment(ctx, keyTk)
 	var prev pendingComment
@@ -241,8 +252,8 @@ func (p *Parser) parseMapEntry(ctx context, keyTk *group.TapeToken) (*ast.Mappin
 		return nil, yamlerrors.NewSyntax("a block sequence cannot start on the line of its key", valueTk.RawToken())
 	}
 	childCtx := p.valueContext(ctx, key)
-	// Otherwise the comment goes to the value's first node, the null of "a: # c" among them. A key the visitor
-	// skipped leaves its comment to newMappingValueNode, which gives it to the key.
+	// Otherwise the comment goes to the value's first node, which is the null in "a: # c".
+	// If the visitor skipped the key, newMappingValueNode gives the comment to the key.
 	_, explicit := key.(*ast.MappingKeyNode)
 	valuePends := p.walking() && !explicit && !keyPends
 	if valuePends {
@@ -259,17 +270,18 @@ func (p *Parser) parseMapEntry(ctx context, keyTk *group.TapeToken) (*ast.Mappin
 		return nil, p.walk.commentErr
 	}
 
-	// A value on the key's own line settles the entry, so nothing indented under it belongs to this key.
-	// The grouping gives this case no group of its own, so the condition is read off the tokens.
+	// A value on the key's own line completes the entry, so nothing indented under it belongs to this key.
+	// The grouping has no group for this case, so sameLine tests the tokens.
 	if sameLine {
 		if err := p.validateMapKeyValueNextToken(ctx, keyTk, ctx.currentToken()); err != nil {
 			return nil, err
 		}
 	}
 
-	// The entry's token is its ':'. An explicit key written with none, "? a" alone or "? []: x" whose ':' belongs to
-	// the key's own mapping, gives the entry its '?', the key's first token, as MappingValueNode.Start documents. The
-	// group's last token was the key content's own: "a", or the "[" of "[]".
+	// The entry's token is its ':'.
+	// An explicit key may have none: "? a" alone, or "? []: x", whose ':' belongs to the key's own mapping.
+	// The entry then takes the '?', the key's first token, as MappingValueNode.Start documents.
+	// The group's last token would be wrong: it belongs to the key's content, as "a", or the "[" of "[]".
 	colon := keyTk.Group.Last()
 	if colon.Type() != token.MappingValueType {
 		colon = keyTk.Group.First()
@@ -278,14 +290,17 @@ func (p *Parser) parseMapEntry(ctx context, keyTk *group.TapeToken) (*ast.Mappin
 	return p.mappingValue(childCtx, colon, nil, key, value)
 }
 
-// keyTakesColonComment reports whether a walk hands the comment closing the line of keyTk's ':' to the key:
-// the entry's value starts on a later line. It reads the tokens as parseMapValue does to find an absent value,
-// whose null stands on the key's line and takes the comment instead.
+// keyTakesColonComment reports whether, on a walk, the comment closing the line of keyTk's ':' goes to the key.
+//
+// It does when the entry's value starts on a later line.
+// When the value is absent, its null is on the key's line and takes the comment instead.
+// keyTakesColonComment tests for an absent value as parseMapValue does.
 func (p *Parser) keyTakesColonComment(ctx context, keyTk *group.TapeToken) bool {
 	g := keyTk.Group
 	colon := g.Last()
-	// A group token reports the type it opens with, so colon is not tested for a ':': a key written with a tag
-	// ends its group on a group of its own. newMappingValueNode reads the comment off the same token.
+	// Do not test that colon is a ':'.
+	// A group token returns the type of its first token, and a key written with a tag ends its group on another group.
+	// newMappingValueNode reads the comment from the same token.
 	if !p.walking() || g.First().Type() == token.MappingKeyType || ctx.lineComment(colon) == nil {
 		return false
 	}
@@ -299,22 +314,21 @@ func (p *Parser) keyTakesColonComment(ctx context, keyTk *group.TapeToken) bool 
 	return !absent
 }
 
-// explicitKeyValue reads the value of the entry that keyTk opens.
+// explicitKeyValue reads the value of the entry that starts at keyTk.
 //
-// An explicit key whose group holds no ':' of its own has no value written,
-// and section 8.2.2 gives the entry an e-node.
-// Reading forward would take whatever stands at the column of the '?':
+// An explicit key whose group holds no ':' has no value written, and section 8.2.2 gives the entry an e-node.
+// Reading forward would take the token at the column of the '?' as the value:
 // "? a" over "1" would read as {a: 1}, a document with no ':' in it, which grammar.NewRecognizer rejects.
 //
-// The token then stays where the mapping around the entry reads it,
-// and that mapping rejects it if it opens nothing, as it does for "a:" over "b".
+// explicitKeyValue leaves that token to the enclosing mapping,
+// which rejects it if it does not start an entry, as it does for "a:" over "b".
 func (p *Parser) explicitKeyValue(ctx context, keyTk *group.TapeToken, key ast.MapKeyNode) (ast.Node, error) {
 	g := keyTk.Group
 	if tk := ctx.currentToken(); tk != nil &&
 		g.First().Type() == token.MappingKeyType && g.Last().Type() != token.MappingValueType {
-		// This is the null parseMapValue supplies for a key whose value is absent,
-		// so both shapes give the entry the same node.
-		// When nothing follows at all, parseMapValue handles it: it ends the run as well as supplying the null.
+		// parseMapValue builds the same null for a key whose value is absent,
+		// so both forms give the entry the same node.
+		// When nothing follows at all, leave it to parseMapValue, which also ends the run.
 		return p.handNull(ctx, ctx.insertNullToken(g.Last()))
 	}
 
@@ -330,7 +344,7 @@ func (p *Parser) parseMap(ctx context) (*ast.MappingNode, error) {
 	defer p.keys.Close(base)
 	ctx = ctx.withMapping(base)
 
-	// The entries gather on a stack the parser reuses for every mapping, so Values is allocated once, at its length.
+	// The entries are gathered on a stack shared by every mapping, so Values is allocated once, at its length.
 	// entryBase marks the start of this mapping's run on that stack.
 	entryBase := p.descent.entryBase()
 	defer p.descent.dropEntries(entryBase)
@@ -338,7 +352,8 @@ func (p *Parser) parseMap(ctx context) (*ast.MappingNode, error) {
 	keyTk := ctx.currentToken()
 
 	// The node is built before its entries, so a walk receives the mapping while its token is still on the tape.
-	// A parse fills Values at the end; a walk leaves it empty and hands each entry over instead.
+	// A parse fills Values at the end.
+	// A walk leaves it empty and passes each entry to the visitor.
 	mapNode := ctx.arena.Mapping(keyTk.RawToken(), false, nil)
 	mapNode.SetPathNode(ctx.path)
 	defer p.keys.Open(mapNode)()
@@ -347,12 +362,13 @@ func (p *Parser) parseMap(ctx context) (*ast.MappingNode, error) {
 	}
 	defer p.descent.unnest()
 	p.enter(ctx, mapNode, KindMapping)
-	// Registered here and not past the entries, so a document the parse refuses still leaves the mapping.
-	// Four returns stand between this and the end of the loop below.
+	// Defer the leave here and not after the entries, so that the walk leaves the mapping even when the parse fails.
+	// There are four returns between this line and the end of the loop below.
 	defer p.leave(ctx, mapNode)
 
 	// markNodes records the arena's position before each entry.
-	// A walk keeps nothing of an entry once it is handed over, so rewindNodes reuses its cells for the next one.
+	// A walk keeps nothing of an entry once the visitor has received it,
+	// so rewindNodes reuses its cells for the next one.
 	// A parse that builds the tree never rewinds.
 	p.markNodes(ctx)
 
@@ -361,7 +377,7 @@ func (p *Parser) parseMap(ctx context) (*ast.MappingNode, error) {
 		return nil, err
 	}
 	// The mapping's Start is its first entry's ':', known only now.
-	// The walk received the key's position instead, where a reader sees the mapping begin.
+	// Enter received the node with the position of its first key instead.
 	mapNode.Start = keyValueNode.GetToken()
 	p.hold(keyValueNode)
 	p.rewindNodes(ctx)
@@ -372,9 +388,9 @@ func (p *Parser) parseMap(ctx context) (*ast.MappingNode, error) {
 	} else {
 		tk = ctx.currentToken()
 	}
-	// Inside a flow collection this mapping is a pair of a flow sequence, "[a: b]", which holds one entry: a key
-	// standing below it in the same column is the next element, and needs the ',' in front of it. Read as another
-	// entry, "[a: b # c" over " x: 1, d]" was the one mapping {a: b, x: 1}.
+	// Inside a flow collection this mapping is a pair of a flow sequence, "[a: b]", and holds one entry.
+	// A key below it in the same column is the next element, and needs a ',' before it.
+	// Without the isFlow test, "[a: b # c" over " x: 1, d]" gives the one mapping {a: b, x: 1}.
 	for !ctx.isFlow && tk.Column() == keyTk.Column() {
 		typ := tk.Type()
 		if ctx.isFlow && typ == token.SequenceEndType {
@@ -417,8 +433,9 @@ func (p *Parser) parseMap(ctx context) (*ast.MappingNode, error) {
 	if ctx.isComment() {
 		if keyTk.Column() <= ctx.currentToken().Column() {
 			// A comment at or past the column of the mapping's keys is a foot comment for the last entry,
-			// not for the mapping. A walk gathers no entries, so the comment is read and attached to nothing:
-			// its entry was handed over before the comment was reached, as Walk's doc describes.
+			// not for the mapping.
+			// A walk has already passed that entry and gathers none,
+			// so it reads the comment and attaches it to nothing.
 			foot := p.parseFootComment(ctx, keyTk.Column())
 			if len(mapNode.Values) != 0 {
 				last := mapNode.Values[len(mapNode.Values)-1]
@@ -457,7 +474,7 @@ func isMapToken(tk *group.TapeToken) bool {
 	return g.Type == group.TokenGroupMapKey || g.Type == group.TokenGroupMapKeyValue
 }
 
-// parseMapKeyValue parses an entry whose key and value the grouper holds in g, a [group.TokenGroupMapKeyValue].
+// parseMapKeyValue parses an entry whose key and value are grouped in g, a [group.TokenGroupMapKeyValue].
 //
 // Both callers check the group type before calling.
 func (p *Parser) parseMapKeyValue(ctx context, g *group.TokenGroup, entryTk *group.TapeToken) (*ast.MappingValueNode, error) {
@@ -471,15 +488,15 @@ func (p *Parser) parseMapKeyValue(ctx context, g *group.TokenGroup, entryTk *gro
 		return nil, err
 	}
 	// As in parseMapEntry, the key goes to the walk before its value.
-	// This shape holds key and value in one group, so parseMapEntry returns through here before handing anything over.
-	// Every flow mapping entry takes this path.
+	// The key and the value are in one group here, so parseMapEntry calls this before it passes anything.
+	// parseFlowMapEntryAt also calls it, for a flow entry grouped with its value.
 	p.handKey(ctx, key)
 
 	c := p.valueContext(ctx, key)
-	// enterEntry records the entry the value is written in,
-	// so a property alone at the end of a line finds the indentation its node must be past.
-	// parseMapValue does the same for the "k: v" shape.
-	// Without it, "? a" over ": &a1" would take the "? b" below as the node the anchor names.
+	// enterEntry records the value's entry,
+	// which gives the indentation that the node of a property at the end of its line must exceed.
+	// parseMapValue does the same for the "k: v" form.
+	// Without it, "? a" over ": &a1" would take the "? b" below as the anchored node.
 	defer p.descent.enterEntry(int(key.GetToken().Position.Column), true)()
 
 	value, err := p.parseToken(c, g.Last())
@@ -494,7 +511,7 @@ func (p *Parser) parseMapKeyValue(ctx context, g *group.TokenGroup, entryTk *gro
 // A key of one scalar token takes the scalar path, which covers every ordinary document.
 // A key of more tokens is a flow collection used as a key, and is parsed as a node like any other.
 //
-// A plain key that spells a timestamp under %YAML 1.1 resolves to a timestamp, as it does as a value or after a "?".
+// Under %YAML 1.1 a plain key written as a timestamp resolves to one, as a value or a key after a "?" does.
 // Read as a string, "2001-12-14" and "2001-12-14 00:00:00" would be two keys,
 // and a string key "2001-12-14" beside the timestamp would count as a repeat.
 func (p *Parser) parseMapKeyValueNode(ctx context, g *group.TokenGroup) (ast.Node, error) {
@@ -510,8 +527,9 @@ func (p *Parser) parseMapKeyValueNode(ctx context, g *group.TokenGroup) (ast.Nod
 	return p.parseToken(ctx, g.First())
 }
 
-// unreadInGroup returns the first token left in the group at ctx that is not a comment, or nil when the group is spent.
-// A comment carries no node and may stand anywhere.
+// unreadInGroup returns the first token left in the group at ctx that is not a comment, or nil when there is none.
+//
+// A comment is not a node, and may come anywhere.
 func unreadInGroup(ctx context) *group.TapeToken {
 	for !ctx.isTokenNotFound() {
 		if tk := ctx.currentToken(); tk.Type() != token.CommentType {
@@ -553,7 +571,7 @@ func (p *Parser) parseMapKey(ctx context, g *group.TokenGroup) (ast.MapKeyNode, 
 	return key, nil
 }
 
-// parseExplicitMapKey reads the key of group g, which opens on a "?".
+// parseExplicitMapKey reads the key of group g, which starts with a "?".
 func (p *Parser) parseExplicitMapKey(ctx context, g *group.TokenGroup) (ast.MapKeyNode, error) {
 	mapKeyTk := g.First()
 	if mapKeyTk.Group != nil {
@@ -574,9 +592,10 @@ func (p *Parser) parseExplicitMapKey(ctx context, g *group.TokenGroup) (ast.MapK
 		return p.parseExplicitMergeKey(ctx, g, key)
 	}
 
-	// A "?" encloses the key node, so it goes to the walk before that node and is left after it,
-	// as an anchor and a tag are. Handed over afterwards, as parseMapEntry hands a plain key,
-	// it would follow its own content, and "? a\n: b" would read as the three values a, ? and b.
+	// A "?" encloses the key node,
+	// so the walk enters it before that node and leaves it after, as for an anchor or a tag.
+	// Passed afterwards, as parseMapEntry does for a plain key, it would follow its own content,
+	// and "? a\n: b" would give three values: a, "?" and b.
 	if err := p.descent.nest(key.GetToken()); err != nil {
 		return nil, err
 	}
@@ -589,7 +608,8 @@ func (p *Parser) parseExplicitMapKey(ctx context, g *group.TokenGroup) (ast.MapK
 		return nil, yamlerrors.NewSyntax("the '?' of an explicit key has no node after it", mapKeyTk.RawToken())
 	}
 
-	// The comment on the '?' line moves to the key's node below, and a walk hands that node over before the move.
+	// The comment on the '?' line moves to the key's node below.
+	// A walk passes that node before the move, so pend the comment first.
 	var questionComment pendingComment
 	var prev pendingComment
 	if cm := key.GetComment(); cm != nil && p.walking() {
@@ -610,7 +630,8 @@ func (p *Parser) parseExplicitMapKey(ctx context, g *group.TokenGroup) (ast.MapK
 	}
 	// Section 8.2.2 gives the key one node (s-l+block-indented(n, block-out)),
 	// and everything indented past the '?' belongs to it.
-	// A token left over is a second node the key cannot hold, and "? a" over " : b" would otherwise lose the b.
+	// A token left over is a second node, which the key cannot hold.
+	// Without this check, "? a" over " : b" would lose the b.
 	if left := unreadInGroup(ctx); left != nil {
 		return nil, yamlerrors.NewSyntax("an explicit key names one node, and this stands past it", left.RawToken())
 	}
@@ -626,10 +647,9 @@ func (p *Parser) parseExplicitMapKey(ctx context, g *group.TokenGroup) (ast.MapK
 		// A walk moved it already, before the node's Leave.
 		ast.TakeComment(key)
 	} else if cm != nil && !holdsHeadComment(value) {
-		// ast.TakeComment and not SetComment(nil):
-		// the tree is being built, and the document's text is not changing.
-		// SetComment rejects dropping a comment the document wrote,
-		// because the renderer would then have nothing to remove the old text by.
+		// ast.TakeComment and not SetComment(nil): the tree is being built, and the document's text is not changing.
+		// SetComment returns an error when asked to drop a comment written in the document,
+		// because the renderer would have no record of the text to remove.
 		ast.TakeComment(key)
 		if err := value.SetComment(cm); err != nil {
 			return nil, err
@@ -651,8 +671,8 @@ func (p *Parser) parseExplicitMapKey(ctx context, g *group.TokenGroup) (ast.MapK
 
 // validateMapKey checks key against the mapping key rules, and records it among the keys of the mapping being parsed.
 //
-// Two entries of one mapping repeat a key when they resolve to the same node.
-// mapKeyIdentity reads that as a type and the type's own spelling, so the check needs the key and not its path.
+// Two entries of one mapping repeat a key when their keys resolve to the same node.
+// mapKeyIdentity returns that identity as a name and a kind, so the check needs the key and not its path.
 func (p *Parser) validateMapKey(ctx context, key ast.MapKeyNode, colonTk *group.TapeToken) error {
 	tk := key.GetToken()
 	name, kind := p.mapKeyIdentity(key)
@@ -663,12 +683,11 @@ func (p *Parser) validateMapKey(ctx context, key ast.MapKeyNode, colonTk *group.
 	}
 	if ctx.isFlow {
 		// A pair written inside a flow sequence is an implicit key: it must fit on one line, with its ':' on that line.
-		// A flow mapping's key has neither restriction. It may span lines, and a line break before the ':'
-		// is ordinary separation, so "{foo\n: bar}" is as legal as "{foo: bar}".
+		// A flow mapping's key has neither restriction.
+		// It may span lines, with a line break before the ':', so "{foo\n: bar}" is valid.
 		if scalar := keyScalarToken(key); ctx.inFlowSequence && scalar != nil && isScalarKeyToken(scalar) {
-			// The key's own lines count as well as the break before the ':': "[a" over " b: c]" ends its key on the
-			// ':' line and starts it on the line above. The key starts at its first property and ends on its scalar,
-			// so "[&a b" over ": c]" breaks the rule too.
+			// Check both ends of the key: in "[a" over " b: c]" it ends on the ':' line and starts on the line above.
+			// The key starts at its first property and ends on its scalar, so "[&a b" over ": c]" breaks the rule too.
 			if int(tk.Position.Line) != colonTk.Line() || int(scalar.EndLine()) != colonTk.Line() {
 				return yamlerrors.NewSyntax("an implicit key must stand on one line", tk)
 			}
@@ -684,8 +703,9 @@ func (p *Parser) validateMapKey(ctx context, key ast.MapKeyNode, colonTk *group.
 	return nil
 }
 
-// keyScalarToken returns the token of the node key's properties stand before: the scalar of "&a !!str x", or the
-// key's own token where it carries none.
+// keyScalarToken returns the token of the node under key's anchors and tags, as x in "&a !!str x".
+//
+// It returns the key's own token when it has no anchor or tag.
 func keyScalarToken(key ast.Node) *token.Token {
 	for {
 		switch n := key.(type) {
@@ -719,16 +739,18 @@ func (p *Parser) valueContext(ctx context, key ast.MapKeyNode) context {
 	return ctx.withChild(p, p.mapKeyText(key))
 }
 
-// refusePropertyBelowKey rejects an anchor or a tag standing alone at or before keyCol, below a key with no value.
+// refusePropertyBelowKey rejects an anchor or a tag written alone at or before keyCol, below a key with no value.
 //
 //	key: <no value>
 //	&anchor
 //
-// Such a property stands on no node: it is not indented past the key, so it is not the key's value, and nothing
-// follows it on its line to make it the next entry.
+// Such a property has no node:
+// it is not indented past the key, so it is not the key's value,
+// and nothing follows it on its line to make it the next entry.
 //
-// A map key led by a tag opens the next entry of an enclosing mapping instead, as an untagged key does. Its group is
-// typed by its first token, the tag, so in "a:" over " b:" over "!!null : 1" the key "!!null :" was refused here.
+// A map key that starts with a tag is the next entry of an enclosing mapping, as an untagged key is.
+// Its group has the type of its first token, the tag.
+// Without the isMapToken test, the key "!!null :" in "a:" over " b:" over "!!null : 1" is rejected here.
 func refusePropertyBelowKey(tk *group.TapeToken, keyCol int) error {
 	if tk == nil || tk.Column() > keyCol || isMapToken(tk) {
 		return nil
@@ -800,11 +822,13 @@ func (p *Parser) parseMapValue(ctx context, key ast.MapKeyNode, colonTk *group.T
 		// b
 		// ^
 		//
-		// A value is indented further than its key, and a token level with the key can only open the next entry:
-		// another key (handled above) or the '-' of a block sequence, which by convention sits at its key's column.
+		// A value must be indented further than its key.
+		// A token at the key's column can only be another key, handled above,
+		// or the '-' of a block sequence, which may be at its key's column.
 		//
-		// The key's token is where the entry begins: a property in front of the key stands on its line, and a '?' opens
-		// the entry. Measured only for a plain or quoted key, "!!str a:" over "b" and "? a" over ":" over "~" read.
+		// Apply this to every key and not only to a plain or quoted one:
+		// otherwise "!!str a:" over "b" and "? a" over ":" over "~" are accepted.
+		// The key's token starts the entry in each case, whether it is a property or a '?'.
 		return nil, yamlerrors.NewSyntax("value is not indented past its key", tk.RawToken())
 	}
 
@@ -818,11 +842,12 @@ func (p *Parser) parseMapValue(ctx context, key ast.MapKeyNode, colonTk *group.T
 	return value, nil
 }
 
-// parsePropertyOnKeyLine reads a property tk on its key's line against next, the first token past it that is not a
-// comment.
+// parsePropertyOnKeyLine handles a property tk that ends its key's line with no node for it to apply to.
 //
-// It rejects a property when next stands at or left of the key and opens no entry, and reads an anchor on a null when
-// next opens the next entry or stands left of the key. done is false when neither applies.
+// It tests next, the first token after tk that is not a comment.
+// It returns an error when next is at or left of the key's column and starts no entry.
+// It builds an anchor on a null when next starts the next entry, or is left of the key's column.
+// Otherwise done is false.
 func (p *Parser) parsePropertyOnKeyLine(ctx context, tk *group.TapeToken, keyCol int) (node ast.Node, done bool, err error) {
 	next := ctx.nextNotCommentToken()
 	if nextType := next.Type(); carriesProperty(tk) &&
@@ -832,8 +857,8 @@ func (p *Parser) parsePropertyOnKeyLine(ctx context, tk *group.TapeToken, keyCol
 		// next
 		// ^
 		//
-		// The property stands on the key's line, so its node is a block node and must be indented past the key.
-		// Level with the key, a token can only open the next entry, and this one opens nothing.
+		// The property is on the key's line, so its node is a block node and must be indented past the key.
+		// At the key's column a token can only start the next entry, and this one does not.
 		return nil, true, yamlerrors.NewSyntax("value is not indented past its key", next.RawToken())
 	}
 
@@ -844,8 +869,8 @@ func (p *Parser) parsePropertyOnKeyLine(ctx context, tk *group.TapeToken, keyCol
 		//   key: &anchor
 		// next
 		//
-		// A comment may stand between the two. It belongs to the entry below,
-		// so the search for what follows the anchor skips it.
+		// A comment may come between the two.
+		// It belongs to the entry below, so nextNotCommentToken skips it.
 		group := group.NewTokenGroup(group.TokenGroupAnchor, []*group.TapeToken{tk, ctx.createImplicitNullToken(tk)})
 		node, err := ctx.passed(p.parseAnchor(ctx.withGroup(p, group), group))
 
@@ -858,11 +883,12 @@ func (p *Parser) parsePropertyOnKeyLine(ctx context, tk *group.TapeToken, keyCol
 // refuseCollectionKey returns the error for a mapping key JSON cannot write, or nil when the key is a scalar.
 //
 // A "?" key, an anchor and a tag enclose the key, so the loop unwraps them to reach the node a converter would write.
-// An alias is followed to the node it names: after "a: &x [1, 2]", the key "? *x" is a sequence.
+// The loop follows an alias to its anchored node: after "a: &x [1, 2]", the key "? *x" is a sequence.
 //
-// The loop ends. An anchor's value is never another anchor and never an alias:
+// The loop always ends.
+// An anchor's value is never another anchor and never an alias:
 // the parser rejects "&x &y 1", and "&x *y" because section 7.1 gives an alias no properties.
-// So following a target takes one step and reaches a tag or a node.
+// So the loop follows at most one alias, to a tag or a node.
 func refuseCollectionKey(key ast.MapKeyNode) error {
 	var (
 		node ast.Node = key

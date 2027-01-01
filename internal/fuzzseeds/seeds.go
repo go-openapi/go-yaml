@@ -1,16 +1,13 @@
 // SPDX-FileCopyrightText: Copyright 2025 go-swagger maintainers
 // SPDX-License-Identifier: Apache-2.0
 
-// Package fuzzseeds supplies the shared seed corpus for the fuzz targets.
+// Package fuzzseeds provides the seed corpus that the fuzz targets share.
 //
-// It sits under internal/ so that nothing outside this module can import it: it
-// is test support, and it reaches into the vendored YAML Test Suite and into
-// the generated corpus the conformance module holds.
+// It lives under internal because it is test support.
+// It reads the vendored YAML Test Suite, and a copy of the corpus that the conformance module generates.
 //
-// Seeds matter more than they look. A fuzzer starting from an empty corpus
-// spends its budget rediscovering that YAML has anchors; starting from the test
-// suite and the corpus, it spends it on the combinations nobody thought to
-// write down.
+// A fuzzer that starts from an empty corpus spends its budget rediscovering that YAML has anchors.
+// Starting from the test suite and the corpus, it spends the budget on new combinations.
 package fuzzseeds
 
 import (
@@ -27,9 +24,9 @@ import (
 	yamltestsuite "github.com/go-openapi/go-yaml/internal/yamltestsuite"
 )
 
-// All returns every seed document, deduplicated and in a fixed order: the whole
-// YAML Test Suite, valid and invalid alike, then the inputs reduced from
-// reports we track, then the generated YAML corpus where it is present.
+// All returns every seed document once, in a fixed order:
+// the whole YAML Test Suite, valid and invalid alike,
+// then the inputs reduced from issue reports, then the generated YAML corpus when it is present.
 func All() ([]string, error) {
 	tests, err := yamltestsuite.TestSuites()
 	if err != nil {
@@ -51,13 +48,13 @@ func All() ([]string, error) {
 	seeds = append(seeds, reducedReports...)
 	seeds = append(seeds, corpus...)
 
-	// The corpus draws its own documents and repeats the shapes the suite
-	// already carries, so the three sources overlap. Seeding the same document
-	// twice costs a parse on every go test run and buys nothing.
+	// The corpus repeats some documents of the suite, so the sources overlap.
+	// Seeding a document twice costs a parse on every go test run and finds nothing new.
 	return unique(seeds), nil
 }
 
-// unique keeps the first occurrence of each seed, so the order stays fixed.
+// unique returns seeds without the repeats, keeping the first occurrence so that the order stays fixed.
+// It reuses the array of seeds.
 func unique(seeds []string) []string {
 	seen := make(map[string]struct{}, len(seeds))
 	kept := seeds[:0]
@@ -73,13 +70,11 @@ func unique(seeds []string) []string {
 	return kept
 }
 
-// reducedReports collects inputs reduced from issue reports and from suite cases
-// we diverge on, so that a fuzzing run starts from the shapes already known to
-// be awkward instead of rediscovering them.
+// reducedReports lists inputs reduced from issue reports, and suite cases that this library reads differently.
+// A fuzzing run then starts from the shapes known to be difficult.
 //
-// Add to this list whenever a report is reduced to a minimal input, whether or
-// not the underlying defect is fixed: a fixed defect is exactly what a seed
-// should keep guarding.
+// Add an input whenever a report is reduced to a minimal one, even if the defect is fixed:
+// the seed then guards against its return.
 var reducedReports = []string{
 	"key:\n}",                           // goccy/go-yaml#890, reported as a SIGSEGV
 	"foo: {a: 1,\n  # comment\n  b: 2}", // goccy/go-yaml#903, comments in flow maps
@@ -90,8 +85,7 @@ var reducedReports = []string{
 	"- !!str, xxx\n",                    // yaml-test-suite U99R, a comma inside a tag
 	"[-]\n",                             // yaml-test-suite YJV2, a plain dash in flow context
 
-	// Shapes that reach the error paths of the scanner, which are the least
-	// exercised part of it.
+	// Shapes that reach the error paths of the scanner, its least exercised part.
 	"a: 'b",     // unterminated single quote
 	`a: "b`,     // unterminated double quote
 	`a: "\q"`,   // unrecognized escape
@@ -109,34 +103,30 @@ var reducedReports = []string{
 	"",
 }
 
-// corpusPath is a copy of the generated YAML corpus, which
-// github.com/go-openapi/conformance-suites/yaml/corpus embeds.
+// corpusPath is the path of a copy of the generated YAML corpus,
+// which github.com/go-openapi/conformance-suites/yaml/corpus embeds.
 //
-// Read by path rather than imported: importing that module would add a
-// requirement for every user of this one. internal/testintegration requires it,
-// and its TestTheCorpusCopyIsTheEmbeddedOne keeps this copy equal to it.
-// A nested go.mod also keeps that directory out of a published copy of this
-// module, so the file is often absent -- All then returns the suite seeds
-// alone rather than failing.
+// Importing that module would add a requirement for every user of this one, so corpusSeeds reads the copy by path.
+// internal/testintegration does require the module, and its TestTheCorpusCopyIsTheEmbeddedOne checks the two are equal.
+//
+// internal/testintegration has its own go.mod, so a published copy of this module does not contain the file.
+// All then returns the other seeds without an error.
 const corpusPath = "../testintegration/yamlcorpus/testdata/yaml-compact.jsonl.gz"
 
-// corpusCase is the one field of a suite.Case a seed needs.
+// corpusCase holds the one field of a suite.Case that a seed needs.
 //
-// Declared here rather than imported for the same reason as corpusPath. The
-// artifact's first line is a header object with no "src", which decodes to the
-// zero value and is skipped.
+// It is declared here and not imported, for the same reason as corpusPath.
+// The artifact's first line is a header object with no "src", which decodes to the zero value and is skipped.
 type corpusCase struct {
 	Src []byte `json:"src"`
 }
 
-// corpusSeeds returns the documents of the stored YAML corpus, or nothing when
-// the artifact is not there.
+// corpusSeeds returns the documents of the stored YAML corpus, or nil when the file is absent.
 //
-// 10,413 documents over 605 of the grammar's 605 reachable buckets, where the
-// YAML Test Suite reaches 561. Two thirds are well-formed and the rest were
-// broken on purpose, which is the mix a fuzzer wants: it starts from the shapes
-// a parser has to get right and the shapes it has to refuse, instead of
-// rediscovering both.
+// The corpus holds 28,385 documents, and reaches all 605 reachable buckets of the grammar.
+// The YAML Test Suite reaches 561.
+// About two thirds of the documents are well-formed, and the others are broken on purpose,
+// so a fuzzer starts from shapes a parser must accept and shapes it must reject.
 func corpusSeeds() ([]string, error) {
 	_, file, _, ok := runtime.Caller(0)
 	if !ok {
@@ -179,6 +169,6 @@ func corpusSeeds() ([]string, error) {
 	return seeds, nil
 }
 
-// maxCorpusLine bounds one line of the artifact. A case is a small document in
-// base64, and the longest in the stored corpus is well under this.
+// maxCorpusLine is the longest line of the artifact that corpusSeeds reads.
+// Each line holds a small document in base64, and the longest in the stored corpus is well under this.
 const maxCorpusLine = 1 << 20

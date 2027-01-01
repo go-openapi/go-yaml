@@ -15,10 +15,10 @@ import (
 
 // TestALoneQuestionMarkInAFlowCollectionIsRefused covers a '?' that a flow indicator follows.
 //
-// ns-plain-first [126] opens a plain scalar with a '?' only before an ns-plain-safe character, which leaves out the
-// flow indicators, and an explicit key's '?' needs a separation after it ([142], [150]). The scanner read "[?]" as
-// ["?"] and "{?}" as {"?": null}. yaml/yaml-reference-parser refuses each document below; libfyaml reads them as the
-// scanner did.
+// ns-plain-first [126] opens a plain scalar with a '?' only before an ns-plain-safe character,
+// which leaves out the flow indicators, and an explicit key's '?' needs a separation after it ([142], [150]).
+// yaml/yaml-reference-parser rejects each document below.
+// libfyaml reads "[?]" as ["?"] and "{?}" as {"?": null}.
 func TestALoneQuestionMarkInAFlowCollectionIsRefused(t *testing.T) {
 	t.Run("refused", func(t *testing.T) {
 		for _, src := range []string{"[?]\n", "{?}\n", "[?, a]\n", "{a: ?}\n", "{?, a}\n", "[?]: b\n", "[?[a]]\n"} {
@@ -28,7 +28,7 @@ func TestALoneQuestionMarkInAFlowCollectionIsRefused(t *testing.T) {
 		}
 	})
 
-	t.Run("read as before", func(t *testing.T) {
+	t.Run("read", func(t *testing.T) {
 		for src, want := range map[string]any{
 			"[? ]\n":       []any{map[any]any{nil: nil}},
 			"[?\n]\n":      []any{map[any]any{nil: nil}},

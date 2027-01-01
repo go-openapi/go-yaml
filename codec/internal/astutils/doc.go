@@ -21,6 +21,6 @@
 //     [ValidationErrorToken] find the source position an error points at. [CountNodes] sizes
 //     the alias budget of a tree decoded without its source.
 //
-// A question about what a piece of YAML means usually belongs in package ast itself, e.g [ast.Unwrap], [ast.IsNull], [ast.OrderedMapOf].
-// We add a helper here when it answers a question that only the codec currently asks.
+// Put a helper that interprets YAML in package ast, like [ast.Unwrap], [ast.IsNull] and [ast.OrderedMapOf].
+// Put it here when only the codec needs it.
 package astutils

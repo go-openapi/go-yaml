@@ -12,20 +12,13 @@ import (
 	"github.com/go-openapi/go-yaml/transform"
 )
 
-// TestANodeStillPointsWhereTheWalkNamedIt reads Piece.Node.GetToken() for every
-// piece the parse opened a node on, and asks whether the node is still the one
-// the walk named.
+// TestANodeStillPointsWhereTheWalkNamedIt reads Piece.Node.GetToken() for every piece that has a node,
+// and checks that the token is at the piece's offset.
 //
-// The parse reclaims a node's cells behind the descent, so a piece written after
-// its node has gone carries whichever node was built over it. That is not a
-// crash and not a nil: it is another part of the document, read as this one.
-// The walk labeled the string 'a: b: c' and the piece arrived carrying an anchor
-// name 23 bytes further on.
+// The parser reuses a node's cells once it has left the node.
+// A piece written after that would carry another node, from another part of the document, with no crash and no nil.
 //
-// 610 of 88,473 labeled pieces failed this before Leave began writing a node's
-// own piece out and labelPart began writing a part's from inside the parent's
-// handover. Both changes are in walk.go and this is what holds them: a piece
-// whose token has moved is a piece written too late.
+// In walk.go, Leave therefore writes a node's own piece, and labelPart writes a part's piece before the parent is left.
 func TestANodeStillPointsWhereTheWalkNamedIt(t *testing.T) {
 	t.Parallel()
 

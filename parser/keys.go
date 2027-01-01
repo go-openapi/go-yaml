@@ -17,25 +17,26 @@ import (
 // and a document the parser rejects cannot be linted, rendered or colorized either.
 // codec rejects the repeat when it loads the tree.
 //
-// Every entry's key passes through here, including a flow entry written as a key with no value:
-// "{a, a: 1}" repeats a key as much as "{a: 1, a: 2}" does.
+// The parser calls it for every key but a merge key, including a flow entry written as a key with no value:
+// "{a, a: 1}" repeats a key, as "{a: 1, a: 2}" does.
 //
-// Under [WithAllowDuplicateMapKey] the repeat is recorded all the same, marked [ast.DuplicateKey.Allowed],
-// so a load can tell which entry repeats and keep one of them.
+// Under [WithAllowDuplicateMapKey] the repeat is still recorded,
+// and marked [ast.DuplicateKey.Allowed], so a load can find the repeated entries and keep one of them.
 func (p *Parser) recordKeyOnce(ctx context, tk *token.Token, name string, kind token.KeyKind) {
 	if unnamedKey(name, kind) {
-		// mapKeyIdentity returned no name: the key is an alias whose target the load resolves,
-		// or a collection, whose identity is a comparison of trees.
-		// Recording such keys would make every one of them the same key.
-		// A quoted "" comes back as token.KeyString and the empty node as "null", so both are still recorded.
+		// mapKeyIdentity returned no name: the key is a collection, or an alias whose anchor recorded no scalar.
+		// Recording them here would make all such keys the same key.
+		// recordBuiltKeyOnce compares them instead.
+		// A quoted "" has the kind token.KeyString and the empty node the name "null", so both are recorded.
 		return
 	}
 
 	p.keys.RecordOnce(ctx.keyBase, name, kind, tk.Position)
 }
 
-// recordMergeKeyOnce records a "<<" as recordKeyOnce records a key. Where the mapping is an "!!omap" entry, the
-// "<<" is no key of the ordered map, and what it names is read as the source of the entry's key instead.
+// recordMergeKeyOnce records a "<<" as recordKeyOnce records a key.
+//
+// In an "!!omap" entry, the "<<" is not a key of the ordered map: its value is a source of the entry's key.
 // See [key.Ledger.RecordMergeOnce].
 func (p *Parser) recordMergeKeyOnce(ctx context, tk *token.Token, name string, kind token.KeyKind) {
 	if unnamedKey(name, kind) {
@@ -50,14 +51,14 @@ func unnamedKey(name string, kind token.KeyKind) bool {
 	return name == "" && kind == token.KeyOther
 }
 
-// recordBuiltKeyOnce records an entry whose key no single token names, and notes a repeat on the mapping.
+// recordBuiltKeyOnce records a key that no single token names, such as a collection, and notes a repeat on the mapping.
 //
 // Section 3.2.1.1 makes two keys equal when they resolve to the same node, so "[a]" and "[ a ]" are one key.
 // recordKeyOnce records a scalar key as it is read, from its one token.
-// The keys left over reach here, and [ast.KeyIdentity] names them from the built node.
+// recordBuiltKeyOnce records the other keys, which [ast.KeyIdentityWithAnchors] names from the built node.
 //
-// It runs from [Parser.mappingValue], once the entry and its key are complete.
-// Before that a collection key has no children to be named by, and a block scalar key has only its header.
+// [Parser.mappingValue] calls it once the entry and its key are complete.
+// Before that, a collection key has no children yet, and a block scalar key has only its header.
 //
 // The repeat is recorded with its own position and the position of the entry that first wrote the key,
 // as for a scalar key.
@@ -85,23 +86,24 @@ func (p *Parser) recordBuiltKeyOnce(key ast.MapKeyNode) {
 
 // keepsNothing reports whether a walk may reuse the cells of the nodes it has just read.
 //
-// It returns false inside a key and inside an anchor, because there the node is read a second time.
-// A key is named by its content, and an alias names the anchored node,
-// which [ast.KeyIdentity] reads through [ast.AliasNode.Target].
-// It also returns false inside a node a visitor answered with [ErrKeepNode], which it receives whole.
+// It returns false inside a key and inside an anchor, because the parser reads those nodes a second time:
+// a key to name it by its content, and an anchored node for its aliases, through [ast.AliasNode.Target].
+// It also returns false inside a node for which the visitor returned [ErrKeepNode],
+// since the visitor receives it whole.
 //
-// Keeping an anchor's nodes holds no extra tape: closeAnchor already saves the tokens an anchor covers
-// until the document ends.
+// Keeping an anchor's nodes keeps no extra tokens:
+// closeAnchor already saves the anchor's tokens until the document ends.
 func (p *Parser) keepsNothing() bool {
 	return !p.descent.readingAKey() && !p.anchors.reading() && (p.walk == nil || !p.walk.keeping)
 }
 
-// builtKeyIdentity names a key that no single token names.
+// builtKeyIdentity returns the identity of a key that no single token names.
 //
-// An alias is named from the identities the anchors recorded, not through [ast.AliasNode.Target].
-// Section 3.2.1.1 makes "&a [1]" and a later "*a" one key, because an alias node is the anchored node and not a copy,
-// and on a walk the anchored node is scrubbed by the time the alias is read.
-// Every other key is named from the node in hand.
+// It names an alias from the identity its anchor recorded, and not through [ast.AliasNode.Target].
+// Section 3.2.1.1 makes "&a [1]" and a later "*a" one key,
+// because an alias refers to the anchored node and not to a copy.
+// On a walk, the anchored node is already cleared when the alias is read.
+// It names every other key from the key node itself.
 func (p *Parser) builtKeyIdentity(key ast.MapKeyNode) string {
 	n := ast.Node(key)
 	if explicit, isExplicit := n.(*ast.MappingKeyNode); isExplicit {
@@ -129,13 +131,13 @@ func keyDisplayName(n ast.Node) string {
 	return strings.Join(strings.Fields(n.String()), " ")
 }
 
-// isScalarKeyToken reports whether tk is a key token that stands at the start of its entry,
-// so the column of what follows can be measured against it.
+// isScalarKeyToken reports whether tk is a key token at the start of its entry.
+// The column of the next token can then be compared with its own.
 //
-// A plain or quoted key does. So does the implicit null standing for a key that was never written:
+// It returns true for a plain or quoted key, and for the implicit null of a key left out:
 // implicitNullKeyToken copies the position of the ':', and the entry begins at the ':'.
-// Without it ":\n1\n" would read as {null: 1}, although "k:\n1\n", the same document with the key written out,
-// is rejected.
+// Without it ":\n1\n" would read as {null: 1}, although "k:\n1\n",
+// the same document with the key written out, is rejected.
 func isScalarKeyToken(tk *token.Token) bool {
 	switch tk.Type {
 	case token.StringType, token.SingleQuoteType, token.DoubleQuoteType, token.ImplicitNullType:
@@ -145,9 +147,10 @@ func isScalarKeyToken(tk *token.Token) bool {
 	}
 }
 
-// mapKeyText returns the key as the document wrote it, and a path addresses the entry by that text:
-// "$.0x10" reaches the entry written "0x10:" whatever the number resolves to.
-// mapKeyIdentity tells one key from another.
+// mapKeyText returns the text of the key as written in the document.
+//
+// A path uses that text: "$.0x10" finds the entry written "0x10:", whatever the number resolves to.
+// To compare keys, use mapKeyIdentity.
 func (p *Parser) mapKeyText(n ast.Node) string {
 	if n == nil {
 		return ""
@@ -167,14 +170,14 @@ func (p *Parser) mapKeyText(n ast.Node) string {
 	return n.GetToken().Value
 }
 
-// mapKeyIdentity returns the name and the kind the duplicate check compares a key by.
+// mapKeyIdentity returns the name and the kind of a key, for the duplicate check.
 //
-// The name comes from [ast.ComparedKeyName], the walk every reader of a key shares,
-// so the duplicate check compares a key by the rule [ast.KeyName] names it by.
-// aliasKeyIdentity answers an alias.
+// It calls [ast.ComparedKeyName], so the duplicate check names a key by the same rule as [ast.KeyName].
+// aliasKeyIdentity names an alias.
 //
-// A collection key gets no name here: its first token would name every sequence key "[" and every block mapping key ":".
-// recordBuiltKeyOnce checks it with ast.KeyIdentity once its entry is complete,
+// A collection key gets no name here:
+// its first token would name every sequence key "[" and every block mapping key ":".
+// recordBuiltKeyOnce checks it by its identity once its entry is complete,
 // since a collection holds nothing while its entry is being read.
 func (p *Parser) mapKeyIdentity(n ast.Node) (string, token.KeyKind) {
 	name, kind, named := ast.ComparedKeyName(n, p.aliasKeyIdentity)
@@ -185,7 +188,7 @@ func (p *Parser) mapKeyIdentity(n ast.Node) (string, token.KeyKind) {
 	return name, kind
 }
 
-// aliasKeyIdentity names an alias key as the node its anchor named (section 3.2.2.2).
+// aliasKeyIdentity returns the name of the anchored node for an alias key (section 3.2.2.2).
 //
 // keepAnchorIdentity recorded that node while it was whole; on a walk AliasNode.Target now points at a reused cell.
 // A scalar anchor is named here, so "{&a x: 1, *a : 2}" is one key written twice.
@@ -196,8 +199,9 @@ func (p *Parser) aliasKeyIdentity(a *ast.AliasNode) (string, token.KeyKind, bool
 	return at.text, at.kind, true
 }
 
-// oneEntryKeyIdentity names the key of a mapping holding exactly one entry, as mapKeyIdentity names a scalar key,
-// looking through the tags and anchors on the mapping. It returns no name for any other node.
+// oneEntryKeyIdentity returns the identity of the key of a one-entry mapping, as mapKeyIdentity gives it.
+//
+// It skips the tags and anchors on the mapping, and returns no name for any other node.
 func (p *Parser) oneEntryKeyIdentity(n ast.Node) (string, token.KeyKind) {
 	for {
 		switch nn := n.(type) {
@@ -207,7 +211,7 @@ func (p *Parser) oneEntryKeyIdentity(n ast.Node) (string, token.KeyKind) {
 			n = nn.Value
 		case *ast.MappingNode:
 			if len(nn.Values) != 1 || nn.Values[0].Key.IsMergeKey() {
-				// A "<<" names no key of its own: the mapping's key is what it merges in.
+				// A "<<" is not a key here: the mapping's key comes from the mapping it merges.
 				return "", token.KeyOther
 			}
 
@@ -224,7 +228,7 @@ func (p *Parser) oneEntryKeyIdentity(n ast.Node) (string, token.KeyKind) {
 	}
 }
 
-// recordAliasEntry records the key of an "!!omap" entry written as an alias, from the one-entry mapping its anchor named.
+// recordAliasEntry records the key of an "!!omap" entry written as an alias to a one-entry mapping.
 //
 // The entry opens no mapping, so no key is recorded for it as it is read:
 // under "m: &m {x: 2}", the entries of "!!omap [{x: 1}, *m]" write x twice.

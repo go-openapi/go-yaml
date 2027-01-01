@@ -5,8 +5,9 @@
 
 package probe
 
-// ReuseReleased says a chunk the grouper handed back may be filled again, which
-// is the whole point of handing it back. A probe build keeps released chunks
-// aside instead, so that a cell read after it went back still holds what it did
-// and the read is reported rather than the document being misparsed.
+// ReuseReleased is true in a normal build: a chunk released by the grouper is filled again.
+//
+// A yamlprobe build sets released chunks aside instead.
+// A cell read after its release then still holds its stamp, and the probe reports the read.
+// Without the probe, such a read silently misparses the document.
 const ReuseReleased = true
