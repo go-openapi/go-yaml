@@ -8,11 +8,11 @@ import (
 
 	q "github.com/go-openapi/go-yaml/token"
 
-	"github.com/goplus/ixgo"
+	"github.com/goplus/ixgo/reg"
 )
 
 func init() {
-	ixgo.RegisterPackage(&ixgo.Package{
+	reg.RegisterPackage(&reg.Package{
 		Name: "token",
 		Path: "github.com/go-openapi/go-yaml/token",
 		Deps: map[string]string{
@@ -75,7 +75,7 @@ func init() {
 			"Tag":                      reflect.ValueOf(q.Tag),
 			"TextBytes":                reflect.ValueOf(q.TextBytes),
 		},
-		TypedConsts: map[string]ixgo.TypedConst{
+		TypedConsts: map[string]reg.TypedConst{
 			"AliasCharacter":                {Typ: reflect.TypeOf(q.AliasCharacter), Value: constant.MakeInt64(int64(q.AliasCharacter))},
 			"AliasType":                     {Typ: reflect.TypeOf(q.AliasType), Value: constant.MakeInt64(int64(q.AliasType))},
 			"AnchorCharacter":               {Typ: reflect.TypeOf(q.AnchorCharacter), Value: constant.MakeInt64(int64(q.AnchorCharacter))},
@@ -164,7 +164,7 @@ func init() {
 			"TimestampTag":                  {Typ: reflect.TypeOf(q.TimestampTag), Value: constant.MakeString(string(q.TimestampTag))},
 			"UnknownType":                   {Typ: reflect.TypeOf(q.UnknownType), Value: constant.MakeInt64(int64(q.UnknownType))},
 		},
-		UntypedConsts: map[string]ixgo.UntypedConst{
+		UntypedConsts: map[string]reg.UntypedConst{
 			"IndentBits":    {Typ: "untyped int", Value: constant.MakeInt64(int64(q.IndentBits))},
 			"OffsetBits":    {Typ: "untyped int", Value: constant.MakeInt64(int64(q.OffsetBits))},
 			"YAMLTagPrefix": {Typ: "untyped string", Value: constant.MakeString(string(q.YAMLTagPrefix))},

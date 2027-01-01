@@ -8,8 +8,8 @@ github.com/go-openapi/swag/pools v0.33.0 h1:c373j19M+Zw3vp5kQMTY9dWz6WCbsnDpUt6p
 github.com/go-openapi/swag/pools v0.33.0/go.mod h1:AYBKEopvDB48xko87H7zZ228tfZuDmt9XO1didrxSNU=
 github.com/go-openapi/swag/typeutils v0.33.0 h1:CXn1sVH7zFhdVr3Md9OW9xTZtUFkzi0M1zZgz5N/WNM=
 github.com/go-openapi/swag/typeutils v0.33.0/go.mod h1:1356DKWd6YWXDgokz2zSWbVe+QzGVmfi7ibvMZXmdME=
-github.com/go-openapi/testify/v2 v2.9.1 h1:sbhEDmel9hAIuGkjuXpxxbdpZvRzaLmpN1YFer5/NPw=
-github.com/go-openapi/testify/v2 v2.9.1/go.mod h1:4gUN8jC+RqOE2qjW/vDmfyTvl5BCht4qL7oca0odrak=
+github.com/go-openapi/testify/v2 v2.9.2 h1:CWaZ6IHopJv1Qw/BfwBYUEa1KvCwO0JZrEWai2GlGM0=
+github.com/go-openapi/testify/v2 v2.9.2/go.mod h1:4gUN8jC+RqOE2qjW/vDmfyTvl5BCht4qL7oca0odrak=
 github.com/google/go-cmp v0.7.0 h1:wk8382ETsv4JYUZwIsn6YpYiWiBsYLSJiTsyBybVuN8=
 github.com/google/go-cmp v0.7.0/go.mod h1:pXiqmnSA92OHEEa9HXL2W4E7lf9JzCmGVUdgjX3N/iU=
 github.com/goplus/ixgo v1.3.1 h1:5GKJp8lN2xZml0igNS5cDcnFm+bRtIrfbDpMXHV9cuI=

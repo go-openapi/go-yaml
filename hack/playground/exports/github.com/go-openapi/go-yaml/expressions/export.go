@@ -7,11 +7,11 @@ import (
 
 	q "github.com/go-openapi/go-yaml/expressions"
 
-	"github.com/goplus/ixgo"
+	"github.com/goplus/ixgo/reg"
 )
 
 func init() {
-	ixgo.RegisterPackage(&ixgo.Package{
+	reg.RegisterPackage(&reg.Package{
 		Name: "expressions",
 		Path: "github.com/go-openapi/go-yaml/expressions",
 		Deps: map[string]string{
@@ -36,7 +36,7 @@ func init() {
 		Funcs: map[string]reflect.Value{
 			"PathString": reflect.ValueOf(q.PathString),
 		},
-		TypedConsts:   map[string]ixgo.TypedConst{},
-		UntypedConsts: map[string]ixgo.UntypedConst{},
+		TypedConsts:   map[string]reg.TypedConst{},
+		UntypedConsts: map[string]reg.UntypedConst{},
 	})
 }

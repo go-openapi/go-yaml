@@ -8,14 +8,15 @@ import (
 
 	q "github.com/go-openapi/go-yaml/codec"
 
-	"github.com/goplus/ixgo"
+	"github.com/goplus/ixgo/reg"
 )
 
 func init() {
-	ixgo.RegisterPackage(&ixgo.Package{
+	reg.RegisterPackage(&reg.Package{
 		Name: "codec",
 		Path: "github.com/go-openapi/go-yaml/codec",
 		Deps: map[string]string{
+			"bufio":           "bufio",
 			"bytes":           "bytes",
 			"cmp":             "cmp",
 			"encoding":        "encoding",
@@ -140,7 +141,7 @@ func init() {
 			"WriteJSONTags":              reflect.ValueOf(q.WriteJSONTags),
 			"WriteToJSON":                reflect.ValueOf(q.WriteToJSON),
 		},
-		TypedConsts: map[string]ixgo.TypedConst{
+		TypedConsts: map[string]reg.TypedConst{
 			"CommentFootPosition": {Typ: reflect.TypeOf(q.CommentFootPosition), Value: constant.MakeInt64(int64(q.CommentFootPosition))},
 			"CommentHeadPosition": {Typ: reflect.TypeOf(q.CommentHeadPosition), Value: constant.MakeInt64(int64(q.CommentHeadPosition))},
 			"CommentLinePosition": {Typ: reflect.TypeOf(q.CommentLinePosition), Value: constant.MakeInt64(int64(q.CommentLinePosition))},
@@ -155,7 +156,7 @@ func init() {
 			"JSONObjectStart":     {Typ: reflect.TypeOf(q.JSONObjectStart), Value: constant.MakeInt64(int64(q.JSONObjectStart))},
 			"JSONString":          {Typ: reflect.TypeOf(q.JSONString), Value: constant.MakeInt64(int64(q.JSONString))},
 		},
-		UntypedConsts: map[string]ixgo.UntypedConst{
+		UntypedConsts: map[string]reg.UntypedConst{
 			"DefaultIndentSpaces": {Typ: "untyped int", Value: constant.MakeInt64(int64(q.DefaultIndentSpaces))},
 		},
 	})

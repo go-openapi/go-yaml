@@ -77,11 +77,12 @@ To see it in the site, run `npm run dist` and `hack/doc-site/hugo/fetch-playgrou
 - **`@go-openapi/playground`**: change `package.json` and its lock file, and `version` and `sha256` in
   `fetch-playground.sh`, together. Take the hash from the release's `.sha256` file.
 - **`github.com/go-openapi/playground`** (Go) and **`ixgo`**: change `hack/playground/go.mod`. After an ixgo bump,
-  regenerate the exports as above and build the `.wasm`.
+  regenerate the exports and run `go test ./run/` as above, then build the `.wasm`. `run/run.go` imports the ixgo
+  backend that runs the snippets.
 
 ## CI
 
 - `go-test.yml` runs the tests of `hack/playground`, like those of every other module.
 - `front-end-test.yml` runs `check`, `test` and `build` on the front end.
-- `update-doc.yml` runs `npm run dist` and builds the site. No test opens the page in a browser: check it by hand after
-  a change to the front end or to the JSON.
+- `update-doc.yml` runs `go test ./run/` and `npm run dist`, then builds the site. No test opens the page in a
+  browser: check it by hand after a change to the front end or to the JSON.

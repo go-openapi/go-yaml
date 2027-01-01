@@ -7,11 +7,11 @@ import (
 
 	q "github.com/go-openapi/go-yaml"
 
-	"github.com/goplus/ixgo"
+	"github.com/goplus/ixgo/reg"
 )
 
 func init() {
-	ixgo.RegisterPackage(&ixgo.Package{
+	reg.RegisterPackage(&reg.Package{
 		Name: "yaml",
 		Path: "github.com/go-openapi/go-yaml",
 		Deps: map[string]string{
@@ -27,7 +27,7 @@ func init() {
 			"ToJSON":    reflect.ValueOf(q.ToJSON),
 			"Unmarshal": reflect.ValueOf(q.Unmarshal),
 		},
-		TypedConsts:   map[string]ixgo.TypedConst{},
-		UntypedConsts: map[string]ixgo.UntypedConst{},
+		TypedConsts:   map[string]reg.TypedConst{},
+		UntypedConsts: map[string]reg.UntypedConst{},
 	})
 }

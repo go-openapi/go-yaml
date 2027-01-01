@@ -25,6 +25,10 @@ import (
 	"github.com/goplus/ixgo"
 	"golang.org/x/tools/go/ssa"
 
+	// The ixgo backend that runs the snippets. Without one, every run fails.
+	// The bytecode backend takes about five times as long to run a recipe.
+	_ "github.com/goplus/ixgo/backend/stack"
+
 	// go-yaml's packages, exported by qexp.
 	_ "github.com/go-openapi/go-yaml/hack/playground/exports/github.com/go-openapi/go-yaml"
 	_ "github.com/go-openapi/go-yaml/hack/playground/exports/github.com/go-openapi/go-yaml/ast"

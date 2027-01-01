@@ -76,6 +76,6 @@ writable `/tmp`.
 
 ## Size and speed
 
-Measured 2026-12-04, Go 1.27.4, ixgo v1.2.9: `yamlplay.wasm` is 27.8 MB, 5.6 MB gzipped. Under wasmtime, the
-`anchors` recipe loads (parse, type-check, SSA) in 107 ms and runs its four examples in 8 ms. Go and ixgo start
-in about 10 ms per instance, so the browser runs each file in a fresh instance.
+Measured 2027-01-01, Go 1.27.5, ixgo v1.3.1 with its `stack` backend: `yamlplay.wasm` is 30.0 MB, 5.9 MB gzipped.
+Under wasmtime, the `anchors` recipe loads (parse, type-check, SSA) in 107 ms and runs its four examples in 7 ms. Go
+and ixgo start in about 10 ms per instance, so the browser runs each file in a fresh instance.
