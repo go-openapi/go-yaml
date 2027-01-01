@@ -150,7 +150,9 @@ func (k *Set) Record(base int, text string, kind token.KeyKind, pos token.Positi
 // ⚠️ The index answers only under UseJSONNames, which is what records the second entry per key; without it
 // the scan answers, and entries holds every key whether or not the mapping has spilled.
 func (k *Set) Holds(base int, text string) bool {
-	if k.jsonNames && k.index != nil && k.indexed(base) {
+	// Record copies the keys of a mapping into the index when it records key spillAt+1.
+	// A mapping of exactly spillAt keys is not in the index yet, so scan it.
+	if k.jsonNames && k.indexed(base) && len(k.entries)-base > spillAt {
 		_, held := k.index[refAt(base, anyKind, text)]
 
 		return held
