@@ -1,6 +1,6 @@
 # analysis
 
-Reproducible measurements behind [`docs/ANALYSIS-go-openapi.md`](../../docs/ANALYSIS-go-openapi.md).
+This module measures the speed and the memory use of go-yaml on real and synthetic documents.
 
 This is a **separate module**, because it compares against `go.yaml.in/yaml/v3` and the library must not
 depend on it. `go test ./...` from the repository root does not run it. To run it from there, copy

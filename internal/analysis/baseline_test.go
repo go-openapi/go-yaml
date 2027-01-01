@@ -27,7 +27,6 @@ func TestMemoryFootprint(t *testing.T) {
 		name string
 		f    func() any
 	}{
-		{"[]rune(src)", func() any { return []rune(src) }},
 		{"scanner.Scanner -> token.Tokens", func() any { return tokenize(t, src) }},
 		{"parser.ParseBytes -> *ast.File", func() any {
 			f, err := parser.ParseBytes([]byte(src))
@@ -57,10 +56,6 @@ func TestMemoryFootprint(t *testing.T) {
 		r := retained(c.f)
 		t.Logf("  %-32s %7.1f MB   %4.0fx source", c.name, r, r/mb)
 	}
-
-	t.Log("")
-	t.Log("[]rune is 4x because the scanner indexes runes, not bytes -- which is also why")
-	t.Log("token.Position.Offset() is a rune index. See ANALYSIS-go-openapi.md §6.")
 }
 
 // retained measures live heap with the value still reachable.
