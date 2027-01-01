@@ -3,7 +3,7 @@
 `yamlplay` runs one Go file against go-yaml with the [ixgo](https://github.com/goplus/ixgo) interpreter, and writes
 the result as one JSON object on standard output. Built for `wasip1`, it is the back end of the doc site's playground.
 
-This is its own module, outside `go.work`, so ixgo never enters go-yaml's dependencies.
+This is its own module, so ixgo never enters go-yaml's dependencies.
 
 ```sh
 export GOWORK=off

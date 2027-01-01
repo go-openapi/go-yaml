@@ -23,6 +23,9 @@ Before pushing, verify your changes pass linting against the base branch:
 golangci-lint run --new-from-rev master
 ```
 
+In a mono-repo, this command checks only the root module. Run it again for each module you changed,
+e.g. `golangci-lint run --new-from-rev master ./internal/testintegration/...`.
+
 Install the latest version if you don't have it:
 
 ```sh
@@ -41,7 +44,7 @@ go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest
 - Aim for at least 80% coverage of your patch.
 - Run the full test suite before submitting:
 
-For mono-repos:
+For mono-repos (requires a `go.work` file, see `testing.md`):
 ```sh
 go test work ./...
 ```

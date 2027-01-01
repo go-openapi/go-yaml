@@ -35,17 +35,20 @@ hack/doc-site/hugo/
 
 docs/doc-site/            # content, mounted by Hugo
   getting-started/        # install, which layer to use, migrating
-  usage/                  # the codec: Marshal/Unmarshal and its options
-  advanced/               # parser, AST, tokens, YAMLPath, JSON
-  about/                  # the fork, conformance, performance, status
-  project/                # README, licence, contributing
+  tutorial/               # step-by-step lessons
+  features/               # values (the codec), documents (parser, AST, tokens, YAML Path), json, transform
+  examples/               # pages around the recipes of docs/examples
+  about/                  # the fork, conformance, posture, performance, status
+  project/                # README, licence, notice
+
+docs/examples/            # the recipes: a Go module, tested by CI
+hack/doc-site/playground/ # front end of the playground
 ```
 
 ## What may go on the site
 
 **Only what is true of committed code on master.** A page may say a thing is
-not there yet; it may never describe something unbuilt. Plans and open designs
-live in `.claude/plans/`, not here.
+not there yet; it may never describe something unbuilt.
 
 ## Conformance numbers
 
@@ -54,13 +57,11 @@ live in `.claude/plans/`, not here.
 rather than typing a number into prose:
 
 ```markdown
-{{% siteparam "metrics.buckets_matched" %}} of {{% siteparam "metrics.buckets" %}}
-generator buckets agree with the oracle.
+{{% siteparam "metrics.decoder_passing" %}} of {{% siteparam "metrics.decoder_scoreable" %}} cases decode.
 ```
 
-Available: `metrics.buckets`, `metrics.buckets_matched`, `metrics.cases`,
-`metrics.decoder_scoreable`, `metrics.decoder_passing`, `metrics.tojson_scoreable`,
-`metrics.tojson_passing`, `metrics.oracle_scoreable`, `metrics.oracle_passing`.
+Read `metrics.yaml` for the available names. It is maintained by hand: update it when a ledger in
+`internal/ledgers/conformance` changes.
 
 Version parameters come from `go-yaml.yaml`: `goyaml.goVersion`,
 `goyaml.latestRelease`, `goyaml.versionMessage`, `goyaml.buildTime`.

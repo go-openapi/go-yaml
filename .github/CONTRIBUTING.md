@@ -2,12 +2,9 @@
 
 Thanks for considering a contribution.
 
-Before you start, please read [the fork's README](../README.md): this repository is a soft fork of
-[`goccy/go-yaml`](https://github.com/goccy/go-yaml), and for a bug that also exists upstream, **the pull request
-is often better sent upstream** — everyone benefits, and we track upstream closely.
-
-Work that belongs here rather than upstream is anything tied to what the fork is for: the token/AST surface,
-source positions, streaming, and the scanner/parser performance work.
+Before you start, please read the [README](../README.md). This repository is a hard fork of
+[`goccy/go-yaml`](https://github.com/goccy/go-yaml): nothing is merged from upstream, so send a fix here even if the
+bug also exists there.
 
 ## Problem statement
 
@@ -25,9 +22,10 @@ go test ./...
 
 Test code that needs third-party libraries goes in `internal/testintegration`, a module of its own, so those
 dependencies never reach the published `go.mod`. It and the measurement modules (`internal/analysis`,
-`internal/benchmarks`) are all in `go.work`:
+`internal/benchmarks`) are all in `recommended.go.work.txt`:
 
 ```sh
+cp recommended.go.work.txt go.work
 go test work ./...
 ```
 
