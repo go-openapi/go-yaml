@@ -11,7 +11,7 @@ import (
 // Option configures a [Parser]. Pass options to [New] or [ParseBytes].
 type Option func(p *Parser)
 
-// options holds the settings the [Option] arguments to [New] write.
+// options holds the settings that the [Option] arguments to [New] set.
 //
 // Nothing writes these after [New] or [Parser.Reset], so every document of a stream is read with the same settings.
 // A document's own %YAML version and TAG handles go to the Parser's yamlVersion and tagHandles fields.

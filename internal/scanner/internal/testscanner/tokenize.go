@@ -13,46 +13,44 @@ import (
 	"github.com/go-openapi/go-yaml/token"
 )
 
-// MaxScanCalls bounds the scanning loop.
+// MaxScanCalls is the maximum number of NextToken calls a test makes on one source.
 //
-// Scanner.Scan only signals completion with io.EOF.
+// Scanner.NextToken returns false only at the end of the source or after an error.
 //
-// A caller that keeps calling it after any other error relies on the scanner always making progress or on its internal
-// bounds.
+// A loop that calls it until then ends only if the scanner always makes progress.
 //
-// Currently, nothing enforces that, so the bound turns a hypothetical non-progressing loop into a test failure instead
-// of a fuzzing timeout.
+// Nothing enforces that, so this limit turns an endless loop into a test failure instead of a fuzzing timeout.
 const MaxScanCalls = 1 << 16
 
-// maxPrint limits the source a failure message quotes.
+// maxPrint is the maximum length of the source in a failure message, in bytes.
 const maxPrint = 512
 
-// Doc is a convenience type to share utilities that accept either a string or []byte.
+// Doc is the type constraint of the helpers that accept either a string or a []byte.
 type Doc interface {
 	string | []byte
 }
 
-// WantToken describes the token a scan should return: its type, its value, and the text the document wrote it as.
+// WantToken describes an expected token: its type, its value, and its text in the document.
 //
-// Origin is not a field of [token.Token], carrying the text costing every token two registers, so it is read back
-// from the source with the token's extent. See [OriginsOf].
+// Origin is not a field of [token.Token], because it would cost every token two registers.
+// [OriginsOf] reads it from the source with the token's extent.
 type WantToken struct {
 	Type   token.Type
 	Value  string
 	Origin string
 }
 
-// Case is one document and the tokens a scan of it returns.
+// Case holds a document and the tokens a scan of it must return.
 //
-// Name names the subtest. It reads "theme/what", as in "folded/more-indented-line", so that
-// go test -run 'TestTokenizeBlockScalars/folded/' runs one theme.
+// Name is the name of the subtest, in the form "theme/what", such as "folded/more-indented-line".
+// go test -run 'TestTokenizeBlockScalars/folded/' then runs one theme.
 type Case struct {
 	Name   string
 	YAML   string
 	Tokens []WantToken
 }
 
-// Concat runs the cases of each table in turn.
+// Concat yields the cases of each table in turn.
 func Concat(tables ...iter.Seq[Case]) iter.Seq[Case] {
 	return func(yield func(Case) bool) {
 		for _, table := range tables {
@@ -65,16 +63,16 @@ func Concat(tables ...iter.Seq[Case]) iter.Seq[Case] {
 	}
 }
 
-// ScanFunc scans src and returns the tokens it holds, or the error the scanner stopped on.
+// ScanFunc scans src and returns its tokens, or the error that stopped the scan.
 //
-// The caller passes its own. This package cannot import the scanner: plain_test.go and printable_test.go are
-// package scanner files that import this one, so a scanner import here closes a cycle.
+// The caller provides it, because this package cannot import the scanner:
+// plain_test.go and printable_test.go are package scanner files that import this one, so that would close a cycle.
 type ScanFunc func(src string) ([]token.Token, error)
 
 // RunCases scans each case and compares the type, the value and the source text of every token it returns.
 //
-// It names each subtest after [Case.Name], and fails on a case with no name or with the name of an earlier one.
-// A failure message quotes the YAML that produced it.
+// It names each subtest after [Case.Name], and fails if a case has no name or the same name as an earlier one.
+// A failure message quotes the YAML of the case.
 func RunCases(t *testing.T, scan ScanFunc, cases iter.Seq[Case]) {
 	t.Helper()
 
@@ -114,11 +112,11 @@ func RunCases(t *testing.T, scan ScanFunc, cases iter.Seq[Case]) {
 	}
 }
 
-// OriginsOf reads back the text the document wrote each token as.
+// OriginsOf returns the text of each token in src.
 //
-// [token.Token] does not carry it.
-// The tokens' extents tile the source, which TestOriginsTileTheSource checks, so the text of the token
-// at i is the source between the end of the one before it and its own end, leading whitespace included.
+// [token.Token] does not hold that text.
+// The extents of the tokens cover the source without gaps, which TestOriginsTileTheSource checks.
+// So the text of token i runs from the end of the previous token to its own end, and includes leading whitespace.
 func OriginsOf(src string, tokens []token.Token) []string {
 	origins := make([]string, len(tokens))
 	prev := 0
@@ -139,9 +137,9 @@ func OriginsOf(src string, tokens []token.Token) []string {
 	return origins
 }
 
-// EstimateTokens sizes the slice a scan of src fills.
+// EstimateTokens returns a capacity for the slice of tokens of src.
 func EstimateTokens[V Doc](src V) int {
-	// Four bytes a token is close enough to size the slice: the corpus shapes run 2.4 to 12 bytes a token, so this
-	// over-allocates a little on the dense ones and grows once or twice on the sparse ones.
+	// Four bytes a token is a good enough estimate: the corpus has 2.4 to 12 bytes a token.
+	// The slice is a little too large for the dense documents, and grows once or twice for the sparse ones.
 	return len(src) / 4
 }

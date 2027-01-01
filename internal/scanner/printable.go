@@ -15,38 +15,39 @@ import (
 
 // byteOrderMark is YAML 1.2's c-byte-order-mark.
 //
-// nb-char is c-printable less b-char and less this, so no node may hold a byte order mark: it marks a document
-// prefix and nothing else.
-// Scanner.checkByteOrderMark refuses one anywhere a node may go, and the scan steps over the rest, so a file saved by
-// an editor that writes a mark still reads.
+// nb-char is c-printable without b-char and without this character, so no node may hold a byte order mark:
+// it is valid only in a document prefix.
+// Scanner.checkByteOrderMark rejects one anywhere else, and the scan steps over the valid ones,
+// so the scanner reads a file whose editor wrote a mark.
 //
-// A mark carries no information about the encoding here.
+// The scanner ignores what a mark indicates about the encoding.
 //
 // # YAML spec
 //
 // The spec lets a stream announce UTF-16 or UTF-32 with a BOM.
-// This library only supports UTF-8, and departs from YAML 1.2.2 on purpose in that one place.
+// This library only supports UTF-8: this is a deliberate departure from YAML 1.2.2.
 //
-// A UTF-16 stream's mark is two bytes that form no character, and validateStream refuses them.
+// The mark of a UTF-16 stream is two bytes that form no character, so validateStream rejects it.
 const byteOrderMark = '\ufeff'
 
-// byteOrderMarkText is the mark's three bytes, for the prefix tests that step over a run of them.
+// byteOrderMarkText holds the three bytes of the mark, for the prefix tests that step over several marks in a row.
 const byteOrderMarkText = string(byteOrderMark)
 
-// validateStream checks that the source is text a YAML stream may hold, and returns the offsets of the characters
-// only a quoted scalar may hold.
+// validateStream checks that a YAML stream may hold every character of text,
+// and returns the offsets of the characters that are valid only in a quoted scalar.
 //
-// c-printable admits every character a stream may contain, so the control characters below 0x20 apart from tab, line
-// feed and carriage return are not YAML however they got there.
+// A stream holds only c-printable characters,
+// which exclude the control characters below 0x20 other than tab, line feed and carriage return.
 //
-// A quoted scalar is built from nb-json instead, which admits every character from 0x20 up: DEL, the C1 controls,
-// U+FFFE and U+FFFF as well. See [quotedOnly]. validateStream cannot tell where the quoted scalars stand, so it keeps
-// the offset of each such character, and the scan refuses any that no quoted scalar holds.
+// A quoted scalar holds nb-json characters instead, which are all the characters from 0x20 up:
+// they add DEL, the C1 controls, U+FFFE and U+FFFF.
+// See [quotedOnly].
+// validateStream cannot tell where the quoted scalars are, so it returns the offset of each such character,
+// and the scan rejects those found outside a quoted scalar.
 //
-// A stream is also Unicode, and a byte belonging to no character is not a character.
-// Converting the source to runes turns each such byte into U+FFFD, and by the time anything else looks, the byte has
-// gone unreported.
-// So this reads the string, where the rest of the scanner works on runes.
+// validateStream also rejects a byte that is part of no character.
+// It reads the string, where the rest of the scanner reads runes,
+// because a conversion to runes replaces each such byte with U+FFFD and hides the error.
 func validateStream(text string) ([]int, error) {
 	var held []int
 	for from := 0; ; {
@@ -65,17 +66,19 @@ func validateStream(text string) ([]int, error) {
 	}
 }
 
-// quotedOnly reports whether r is a character nb-json admits and c-printable does not: DEL, the C1 controls but NEL,
-// U+FFFE and U+FFFF.
+// quotedOnly reports whether r is in nb-json and not in c-printable:
+// DEL, the C1 controls except NEL, U+FFFE and U+FFFF.
 //
-// YAML 1.2.2 5.1: "To ensure JSON compatibility, YAML processors must allow all non-C0 characters inside quoted
-// scalars." RFC 8259 admits these raw inside a JSON string, so a JSON document holding one is also YAML.
+// YAML 1.2.2 section 5.1:
+// "To ensure JSON compatibility, YAML processors must allow all non-C0 characters inside quoted scalars."
+// RFC 8259 allows these characters raw inside a JSON string, so a JSON document that holds one is also YAML.
 func quotedOnly(r rune) bool {
 	return r == 0x7F || r >= 0x80 && r <= 0x9F && r != 0x85 || r == 0xFFFE || r == 0xFFFF
 }
 
-// validateJSONText checks that the source is text JSON may hold: UTF-8, with no control character below 0x20 other
-// than tab, line feed and carriage return. RFC 8259 admits no other control character raw, inside a string or out.
+// validateJSONText checks that text is valid in JSON:
+// UTF-8, with no control character below 0x20 other than tab, line feed and carriage return.
+// RFC 8259 allows no other control character raw, inside or outside a string.
 func validateJSONText(text string) error {
 	for i := 0; i < len(text); {
 		c := text[i]
@@ -100,18 +103,16 @@ func validateJSONText(text string) error {
 	return nil
 }
 
-// firstUnprintable returns the offset of the first byte the stream may not hold, or -1 where every one of them is a
-// character c-printable admits.
+// firstUnprintable returns the offset of the first byte that is not part of a c-printable character, or -1.
 //
-// Eight bytes at a time while they are ASCII, which covers nearly all of them in nearly every document.
-// One word answers whether any of the eight is DEL, or a control character other than tab, line feed and carriage
-// return.
-// A word carrying a byte over 0x7f is stepped through one character at a time, because above 0x7f c-printable admits
-// or refuses a character and not a byte.
+// It reads eight bytes at a time while they are ASCII, which covers nearly all the bytes of nearly every document.
+// One test on the word finds DEL, and any control character other than tab, line feed and carriage return.
+// For a word with a byte over 0x7f, it steps through the run one character at a time,
+// because above 0x7f c-printable is defined on characters and not on bytes.
 // The word loop resumes after the run.
 func firstUnprintable(text string) int {
-	// The same bytes under the type the word loads need, as Context.reset does for the scan proper. The slice is a
-	// view of the string's bytes: it copies nothing and allocates nothing.
+	// The word loads need a []byte, as in Context.reset.
+	// The slice is a view of the string's bytes: it copies nothing and allocates nothing.
 	raw := unsafe.Slice(unsafe.StringData(text), len(text))
 
 	i := 0
@@ -136,16 +137,17 @@ func firstUnprintable(text string) int {
 	return firstUnprintableTail(text, i)
 }
 
-// readNonASCII steps over the characters of the word at i that carries a byte over 0x7f, and returns where the bytes
-// are ASCII again, or where the stream holds a character it may not.
+// readNonASCII reads the word at i, which has a byte over 0x7f, and steps over the run of non-ASCII characters in it.
+// It returns the offset of the next ASCII byte and -1,
+// or the offset of the first invalid character as its second result.
 //
-// It takes the whole run, not one character.
-// A document written in a script of three bytes to the character loaded and tested a word for every one of them, and
-// every test failed the same way.
-// It is a call, and not the loop's own code, to keep the word loop above small.
-// The run is the cold path: twitter_status, the most non-Latin of the workloads, reaches it for one word in five.
+// It reads the whole run and not one character.
+// Otherwise, a document in a script of three bytes to the character would load and test a word for every character,
+// and every test would fail the same way.
+// It is a separate function to keep the word loop above small.
+// The run is the cold path: twitter_status, the workload with the most non-Latin text, reaches it for one word in five.
 func readNonASCII(text string, w uint64, i int) (int, int) {
-	// The ASCII bytes standing in front of the first one over 0x7f are read from the word as usual.
+	// Test the ASCII bytes before the first byte over 0x7f in the word, as usual.
 	k := swar.FirstByte(w & swar.HighBits)
 	if m := (swar.ControlMask(w) &^ swar.AllowedControlMask(w)) & (1<<(8*k) - 1); m != 0 {
 		return 0, i + swar.FirstByte(m)
@@ -166,7 +168,7 @@ func readNonASCII(text string, w uint64, i int) (int, int) {
 	return i, -1
 }
 
-// firstUnprintableTail reads the last bytes of the source, fewer than a word of them, one character at a time.
+// firstUnprintableTail checks the last bytes of the source, fewer than eight, one character at a time.
 func firstUnprintableTail(text string, i int) int {
 	for i < len(text) {
 		if c := text[i]; c < utf8.RuneSelf {
@@ -180,7 +182,8 @@ func firstUnprintableTail(text string, i int) int {
 
 		r, width := utf8.DecodeRuneInString(text[i:])
 		if r == utf8.RuneError && width <= 1 {
-			// Either a byte that is not text, or a U+FFFD the author wrote: only the width tells them apart.
+			// This byte is not text.
+			// The width of 1 distinguishes it from a U+FFFD the author wrote.
 			return i
 		}
 		if !printable(r) {
@@ -192,7 +195,7 @@ func firstUnprintableTail(text string, i int) int {
 	return -1
 }
 
-// unprintableErr names the character at offset i, which firstUnprintable found the stream may not hold.
+// unprintableErr returns the error for the invalid character at offset i, which firstUnprintable found.
 func unprintableErr(text string, i int) error {
 	r, width := utf8.DecodeRuneInString(text[i:])
 	if r == utf8.RuneError && width <= 1 {
@@ -206,18 +209,17 @@ func unprintableErr(text string, i int) error {
 	)
 }
 
-// printableASCII answers [printable] for the bytes below utf8.RuneSelf, where it comes to one range and the three line
-// and tab characters outside it.
+// printableASCII is [printable] for the bytes below utf8.RuneSelf:
+// one range, and the three line and tab characters outside it.
 func printableASCII(c byte) bool {
 	return c >= 0x20 && c <= 0x7E || c == 0x09 || c == 0x0A || c == 0x0D
 }
 
-// streamPosition counts the characters before byte i, for the error naming the character a stream may not hold.
+// streamPosition returns the position of byte i, for the error about an invalid character.
 //
-// Line, column and offset all count from 1, and offset counts characters, not bytes.
-// validateStream reported them that way back when it counted every character to report one.
-// A line ends at a line feed, a carriage return and line feed, or a carriage return alone, as for the scan: the error
-// token stands among the tokens, and has to stand after the ones in front of it.
+// Line, column and offset all count from 1, and offset counts characters and not bytes.
+// A line ends at a line feed, a carriage return and line feed, or a carriage return alone, as in the scan:
+// the error token is returned with the other tokens, and its position has to come after theirs.
 func streamPosition(text string, i int) token.Position {
 	line, column, offset := 1, 1, 1
 	for j, r := range text[:i] {
@@ -234,7 +236,7 @@ func streamPosition(text string, i int) token.Position {
 	return token.At(line, column, offset, 0)
 }
 
-// printable is YAML 1.2's c-printable.
+// printable reports whether r is in YAML 1.2's c-printable.
 //
 //nolint:mnd // we have a lot of runes to check and making them constants won't really improve readability.
 func printable(r rune) bool {

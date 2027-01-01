@@ -10,14 +10,13 @@ import (
 	"strings"
 )
 
-// stressSources are the documents built to strain what a token store that
-// reclaims behind the parse finds hardest. Each is named for what it strains.
+// stressSources maps the name of each stress document to the function that builds it.
+// Each one strains a case that is hard for a token store that reclaims memory behind the parse.
 //
-// The five workloads read like documents people write, which is what makes them
-// the right thing to measure ordinary cost against -- and the wrong thing to
-// size a reclaiming store on. Not one of them holds an anchor, a flow
-// collection or a comment, and the widest level in any of them is 1,789
-// entries against 293,142 tokens. They would make any store look good.
+// The five workloads rewritten from JSON resemble real documents, and measure ordinary cost.
+// Do not size a reclaiming store on them:
+// none holds an anchor, a comment or a flow collection of more than one element,
+// and their widest level has 1,789 entries against 293,142 tokens, so any store would look good.
 var stressSources = map[string]func() string{
 	"flow_wide":         flowWide,
 	"flow_nested":       flowNested,
@@ -43,11 +42,10 @@ func stress(dir string) error {
 	return nil
 }
 
-// flowWide is one flow sequence and nothing else.
+// flowWide builds one flow sequence and nothing else.
 //
-// Its tokens run to tens of thousands and the collection does not close until
-// the last of them, so a store reclaiming behind the parse has nothing to
-// reclaim until the document ends. One collection, many blocks.
+// The sequence has tens of thousands of tokens and closes on the last one,
+// so a store that reclaims behind the parse can reclaim nothing until the document ends.
 func flowWide() string {
 	const members = 30000
 
@@ -66,12 +64,11 @@ func flowWide() string {
 	return b.String()
 }
 
-// flowNested nests flow collections deeper than a hand-written document ever
-// goes.
+// flowNested builds flow collections nested deeper than in any handwritten document.
 //
-// Each open level holds a token the parse cannot let go of until that level
-// closes, so what stands is the depth rather than the width. It is also the
-// deepest the descent's stack of token references is asked to grow.
+// Each open level holds a token that the parse needs until the level closes,
+// so the number of live tokens grows with the depth and not with the width.
+// This document also makes the descent's stack of token references grow the most.
 func flowNested() string {
 	const depth, entries = 120, 300
 
@@ -85,11 +82,10 @@ func flowNested() string {
 	return b.String()
 }
 
-// flowLongScalars is a flow sequence of scalars that are long rather than many.
+// flowLongScalars builds a flow sequence of a few long scalars.
 //
-// A store sized in tokens is blind to this: the document is 500 kB in a few
-// thousand tokens, and every one of them points at a scalar running the width
-// of the line it was read from.
+// A store sized in tokens does not see its cost:
+// the document is 500 kB in a few thousand tokens, and each scalar points at a wide stretch of the source.
 func flowLongScalars() string {
 	const members, width = 1200, 380
 
@@ -110,9 +106,7 @@ func flowLongScalars() string {
 
 // anchorsFar defines an anchor in the first entry and refers to it in the last.
 //
-// An anchored subtree has to outlive the document that refers to it, so the
-// distance between the two is how long the store has to hold what the anchor
-// covers. Here that distance is the whole document.
+// The store must keep the anchored tokens until the last alias that refers to them, which here is the whole document.
 func anchorsFar() string {
 	const entries = 8000
 
@@ -126,13 +120,10 @@ func anchorsFar() string {
 	return b.String()
 }
 
-// anchorsMany spreads anchors evenly through a document, each referred to just
-// after it is defined.
+// anchorsMany spreads anchors evenly through a document, with an alias to each one just after it.
 //
-// Every anchor marks the block it falls in, so a store that keeps a whole block
-// because one anchor sits in it keeps the whole document. The alias arriving
-// straight away is the friendly case: nothing has to be held for long, and a
-// store that holds it anyway has the wrong rule.
+// Each anchor marks the block it falls in, so a store that keeps a whole block for one anchor keeps the whole document.
+// Each alias comes right after its anchor, so nothing needs to be kept for long.
 func anchorsMany() string {
 	const anchors = 4000
 
@@ -145,12 +136,12 @@ func anchorsMany() string {
 	return b.String()
 }
 
-// anchorsNested puts anchors inside anchored subtrees, four deep, and refers to
-// the inner ones both inside the outer subtree and outside it.
+// anchorsNested nests anchors three deep inside anchored subtrees,
+// and refers to the inner ones from inside the outer subtree.
+// An alias after the subtree refers to the outer one.
 //
-// A store marking blocks with a flag cannot read this: the marks nest, so what
-// it needs is a count of the anchors still open, and a block falling inside two
-// of them has to survive both.
+// A store cannot mark a block with a flag here, because the marks nest.
+// It must count the open anchors: a block inside two of them must outlive both.
 func anchorsNested() string {
 	const groups = 800
 
@@ -168,11 +159,11 @@ r%04d: *o%04d
 	return b.String()
 }
 
-// mapWide is one mapping of fifty thousand keys.
+// mapWide builds one mapping of fifty thousand keys.
 //
-// The parse gathers a level's entries before it builds the node above them, so
-// the widest level of a document is what stands at once. No workload written by
-// a person is this wide; a generated one is.
+// The parse gathers the entries of a level before it builds the node above them,
+// so the widest level sets how many entries are live at once.
+// No handwritten workload is this wide, but a generated document can be.
 func mapWide() string {
 	const keys = 50000
 
@@ -186,11 +177,10 @@ func mapWide() string {
 	return b.String()
 }
 
-// commentsDense puts long runs of comment lines between entries.
+// commentsDense builds long runs of comment lines between entries.
 //
-// The descent looks past a comment to the token after it, and the look is not
-// bounded: a run of five hundred comments is read through to find what follows
-// and every one of them stands while it is read.
+// The descent reads past comments to find the next token, without a limit:
+// it reads a whole run of comments, and every one of them is live meanwhile.
 func commentsDense() string {
 	const blocks, lines = 60, 300
 

@@ -34,8 +34,8 @@ type Token struct {
 	Value string
 	// Position records where the token starts in the source.
 	Position Position
-	// end is the offset just past the token's text, so that src[Offset:end] is
-	// what the document wrote it as. Read it with [Token.EndOffset].
+	// end is the offset just past the token's text: src[Offset:end] is the text in the document.
+	// Read it with [Token.EndOffset].
 	end int
 	// spans packs five facts in one word. Read them with [Token.EndLine], [Token.CommentBreaksAbove],
 	// [Token.TrailingBreaks], [Token.BlankLineAbove] and [Token.FromSource]. See the constants below.
@@ -235,12 +235,9 @@ func (t *Token) SetBlankLineAbove(blank bool) {
 	}
 }
 
-// trailingRun returns where the blank run org ends with begins, and how many
-// line breaks stand in it.
+// trailingRun returns the index where the trailing blanks of org start, and the number of line breaks in them.
 //
-// The run is taken from the end of the whole origin rather than from what a
-// leading walk left, so an origin that is nothing but blanks counts every break
-// in it as trailing.
+// It scans the whole origin from its end, so in an origin of blanks only, every break counts as trailing.
 func trailingRun[T Text](org T) (int, int) {
 	tail := len(org)
 	var trailing int

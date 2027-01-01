@@ -102,18 +102,16 @@ func (n *TagNode) Resolve() Resolution {
 	res := Resolution{Tag: tag, Text: text, Schema: n.Schema, Empty: empty, Lax: n.LaxTags}
 
 	if collectionTag(tag) {
-		// A collection tag on a scalar, and the other way about. n.Value is nil
-		// where the tag stands on nothing, which every tag may do.
+		// A collection tag on a scalar does not apply.
+		// n.Value is nil when the document wrote no node after the tag, which every tag allows.
 		if scalar && !empty && text != "" {
 			res.Verdict = TagKindMismatch
 
 			return res
 		}
 		if !standsOnItsKind(tag, unwrapAnchor(n.Value)) {
-			// A tag naming one collection kind, standing on the other: "!!map"
-			// over a sequence, "!!seq" over a mapping. The check above tests
-			// only whether the node is a scalar, so without this check
-			// "a: !!map [1]" would read as the sequence it is written as.
+			// The tag names one collection kind and the node is the other: "!!map" on a sequence, "!!seq" on a mapping.
+			// The check above tests only for a scalar, so without this one "a: !!map [1]" would read as a sequence.
 			res.Verdict = TagKindMismatch
 		}
 
@@ -126,19 +124,17 @@ func (n *TagNode) Resolve() Resolution {
 		return res
 	}
 	if empty || n.Value == nil || text == "" || (isNull && !readsTheText(tag)) {
-		// The tag stands on no value: the document left the node out, wrote an
-		// empty scalar, or wrote a null.
+		// The tag has no value: the document left the node out, wrote an empty scalar, or wrote a null.
 		//
-		// "!!str" and "!!null" are the exceptions. Every scalar is a string,
-		// including the four characters of a null, so "!!str Null" is "Null"
-		// and not the empty string; and a null under "!!null" is the value the
-		// tag names, not the absence of one.
+		// "!!str" and "!!null" are the exceptions.
+		// Every scalar is a string, the four characters of a null included, so "!!str Null" is "Null" and not "".
+		// Under "!!null", a null is the tag's value and not a missing one.
 		res.Empty = true
 		if !readsTheEmptyNode(tag) {
-			// §7.2 makes the empty node a scalar with no characters, and §10.3.2
-			// turns it into a null only under the non-specific "?" tag. An
-			// explicit tag is never resolved, so nothing gives "k: !!int" a 0:
-			// it is "k: !!int ''", which no integer spells.
+			// YAML 1.2.2 section 7.2 makes the empty node a scalar with no characters,
+			// and section 10.3.2 resolves it to a null only under the non-specific "?" tag.
+			// An explicit tag skips that resolution, so "k: !!int" is not 0:
+			// it is "k: !!int ''", and '' is not an integer.
 			res.Verdict = TagValueMismatch
 		}
 
@@ -151,23 +147,21 @@ func (n *TagNode) Resolve() Resolution {
 	return res
 }
 
-// readsTheText reports whether the tag reads the characters of a null rather
-// than taking it as the absence of a value.
+// readsTheText reports whether the tag reads the characters of a null, instead of taking it as a missing value.
 //
-// "!!str Null" is the three-and-one characters and "!!null null" is the null
-// the tag names. Under any other tag a null is no value at all, and
-// [readsTheEmptyNode] decides what the tag makes of it: "!!binary null" is no
-// bytes and "!!timestamp null" is rejected.
+// "!!str Null" is a string of four characters, and "!!null null" is a null.
+// Under any other tag a null is a missing value, and [readsTheEmptyNode] reports whether the tag accepts one:
+// "!!binary null" is no bytes and "!!timestamp null" is rejected.
 func readsTheText(tag token.ReservedTagKeyword) bool {
 	return tag == token.StringTag || tag == token.NullTag
 }
 
 // readsTheEmptyNode reports whether the tag reads the empty node into a value.
 //
-// "!!str" and "!!binary" read it as no characters, and "!!null" as the null it
-// names. "!!int", "!!float", "!!bool" and "!!timestamp" have no value spelled
-// with no characters, so libfyaml, yaml.v3 and HsYAML reject "k: !!int". A tag
-// the library does not read into a value of its own takes the node as it is.
+// "!!str" and "!!binary" read it as no characters, and "!!null" as a null.
+// "!!int", "!!float", "!!bool" and "!!timestamp" have no value written with no characters,
+// so libfyaml, yaml.v3 and HsYAML reject "k: !!int".
+// A tag the library does not convert to a value of its own takes the node as it is.
 func readsTheEmptyNode(tag token.ReservedTagKeyword) bool {
 	switch tag {
 	case token.IntegerTag, token.FloatTag, token.BooleanTag, token.TimestampTag:
@@ -219,8 +213,8 @@ func readsAs(tag token.ReservedTagKeyword, text string, schema token.Schema) boo
 	}
 }
 
-// readsAsNull holds the null spellings of the core schema. "!!null 5" names a
-// null and carries a 5, which is a value the tag has nowhere to put.
+// readsAsNull reports whether text is a null of the core schema.
+// "!!null 5" is a mismatch, since a null cannot hold the 5.
 func readsAsNull(text string) bool {
 	switch text {
 	case "", "~", "null", "Null", "NULL":
@@ -230,9 +224,8 @@ func readsAsNull(text string) bool {
 	}
 }
 
-// readsAsBool takes the spellings either schema resolves, and tries the text
-// once more in lower case: the tag names a boolean whatever the case, so
-// "!!bool Yes" and "!!bool YES" are the same request.
+// readsAsBool reports whether either schema reads text as a boolean, in any case.
+// The tag already names a boolean, so "!!bool Yes" and "!!bool yEs" both read as true.
 func readsAsBool(text string) bool {
 	if _, ok := token.ParseBool(text); ok {
 		return true
@@ -242,15 +235,13 @@ func readsAsBool(text string) bool {
 	return ok
 }
 
-// readsAsInteger takes any base Go reads, and a number too wide for a machine
-// word.
+// readsAsInteger reports whether schema reads text as an integer, including one too wide for a machine word.
 //
-// A float does not count. Resolving "!!int 1.9" and truncating it to 1 would
-// carry "!!int .inf" and "!!int .nan" in with it: neither has an integer to
-// truncate to, and the Go specification leaves the result of int(v) for a value
-// outside the integer range to the implementation. On amd64 int(v) makes
-// "!!int .inf", "!!int -.inf" and "!!int .nan" one value,
-// -9223372036854775808, and "!!int 1e400" zero.
+// It returns false for a float.
+// Truncating "!!int 1.9" to 1 would also accept "!!int .inf" and "!!int .nan", which have no integer to truncate to:
+// the Go specification leaves int(v) to the implementation when v is outside the integer range.
+// On amd64, int(v) gives -9223372036854775808 for "!!int .inf", "!!int -.inf" and "!!int .nan",
+// and zero for "!!int 1e400".
 //
 // tag:yaml.org,2002:int names the whole numbers, and 1.9 is not one of them, so
 // readsAsInteger returns false and the decoder rejects the document. Read such a
@@ -263,7 +254,7 @@ func readsAsInteger(text string, schema token.Schema) bool {
 	return readsAsIntegerAt(text, base)
 }
 
-// readsAsIntegerAt reads the digits with a base already settled.
+// readsAsIntegerAt reports whether text is an integer in the given base.
 func readsAsIntegerAt(text string, base token.Type) bool {
 	if _, _, whole := token.ParseWholeNumber(text, base); whole {
 		return true
@@ -283,16 +274,13 @@ func readsAsIntegerAt(text string, base token.Type) bool {
 // to 0.25 and 10.5, where the same scalars untagged read as the strings they
 // are.
 //
-// The base and the separators come from the document's schema instead, as they do for an
-// integer -- see [token.IntegerBase]. token.ParseFloat then reads the digits: it
-// turns 1.1's sexagesimal into decimal before strconv sees it, so
-// "!!float 190:20:30.5" is 685230.5, and token.ParseBigFloat takes a number no
-// float64 holds, so "!!float 1e400" keeps its magnitude instead of becoming an
-// infinity.
+// The base and the separators come from the document's schema, as for an integer: see [token.IntegerBase].
+// token.ParseFloat then reads the digits.
+// It converts a base-60 number of YAML 1.1 to decimal before it calls strconv, so "!!float 190:20:30.5" is 685230.5.
+// token.ParseBigFloat reads a number too large for a float64, so "!!float 1e400" does not become an infinity.
 //
-// A whole number is a real number, so an integer type reads here too:
-// "!!float 1" is 1.0, and "!!float 017" is 15.0 under 1.1 and 17.0 under 1.2,
-// each following the base its own schema gave the digits.
+// A whole number is a real number, so an integer type is accepted too:
+// "!!float 1" is 1.0, and "!!float 017" is 15.0 under 1.1 and 17.0 under 1.2, in the base each schema gives the digits.
 func readsAsFloat(text string, schema token.Schema) bool {
 	base, ok := token.FloatBase(text, schema)
 	if !ok {
@@ -317,13 +305,11 @@ func readsAsFloat(text string, schema token.Schema) bool {
 	return big
 }
 
-// standsOnItsKind reports whether node is the collection kind tag names.
+// standsOnItsKind reports whether node is a collection of the kind that tag names.
 //
-// A tag standing on nothing takes its own default and names no kind to check,
-// which covers a node the document left out and one written empty or null.
+// It returns true when the document left the node out, or wrote it empty or null: the tag then gives its own default.
 //
-// "!!merge" is not checked here: the parser admits it only where a merge key
-// may stand, so a node it could disagree with never reaches this.
+// It does not check "!!merge", because the parser accepts that tag only on a merge key.
 func standsOnItsKind(tag token.ReservedTagKeyword, node Node) bool {
 	if node == nil {
 		return true
@@ -341,8 +327,7 @@ func standsOnItsKind(tag token.ReservedTagKeyword, node Node) bool {
 	}
 }
 
-// unwrapAnchor steps over an anchor standing between a tag and the node it
-// types: "!!int &c 4" tags the 4.
+// unwrapAnchor skips an anchor between a tag and its node: "!!int &c 4" tags the 4.
 func unwrapAnchor(n Node) Node {
 	if a, ok := n.(*AnchorNode); ok {
 		return unwrapAnchor(a.Value)
@@ -351,11 +336,11 @@ func unwrapAnchor(n Node) Node {
 	return n
 }
 
-// taggedScalarText is the text a tagged scalar was written with, whether the
-// tag stands on a scalar at all, and whether the document left the node out.
+// taggedScalarText returns the text of a tagged scalar as written, whether the tag is on a scalar,
+// and whether the document left the node out.
 //
-// An anchor between the tag and the scalar is stepped over: "!!int &c 4" tags
-// the 4. A collection, an alias, or a tag on nothing is not a scalar.
+// It skips an anchor between the tag and the scalar: "!!int &c 4" tags the 4.
+// A collection, an alias, or a tag with no node is not a scalar.
 func taggedScalarText(n Node) (text string, scalar, empty bool) {
 	switch v := n.(type) {
 	case nil:

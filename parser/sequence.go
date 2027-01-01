@@ -12,7 +12,7 @@ import (
 
 // hold keeps a mapping's entry for the node above it, or drops it on a walk where keepsNothing holds.
 //
-// On a walk the key and its value have both been handed over, so the entry holds nothing the visitor has not seen.
+// On a walk the visitor has already received the key and its value.
 func (p *Parser) hold(entry *ast.MappingValueNode) {
 	if p.walking() && p.keepsNothing() {
 		return
@@ -20,8 +20,8 @@ func (p *Parser) hold(entry *ast.MappingValueNode) {
 	p.descent.holdEntry(entry)
 }
 
-// pendingEntry is one entry of a sequence being parsed, held until the sequence
-// closes and its slices can be sized at once.
+// pendingEntry is one entry of a sequence being parsed.
+// The parser holds it until the sequence closes, then allocates the slices at their final size.
 //
 // entry is nil when the parse drops comments. comma is the ',' written before an
 // element of a flow sequence, nil on the first and in a block sequence.
@@ -32,7 +32,7 @@ type pendingEntry struct {
 	comma       *token.Token
 }
 
-// fillSequence gives node the entries it was built from, allocating each slice once at its final length.
+// fillSequence sets the entries of node, and allocates each slice once at its final length.
 //
 // ValueHeadComments stays nil when no entry carries a head comment, and Commas when no entry follows a ','.
 func fillSequence(node *ast.SequenceNode, entries []pendingEntry) {
@@ -88,11 +88,12 @@ func (p *Parser) parseSequence(ctx context) (*ast.SequenceNode, error) {
 	if orderedMap {
 		defer p.keys.OpenOrderedMap(seqNode)()
 	}
-	// A sequence a "<<" in an "!!omap" entry names: each of its mappings is a source of the entry's key.
+	// When this sequence is the value of a "<<" in an "!!omap" entry,
+	// each of its mappings is a source of the entry's key.
 	mergeMark, mergeSeq := p.keys.MergeSequence()
 	p.keys.UnmarkEntry()
 
-	// The entries gather on a stack that every sequence reuses, so fillSequence allocates this one's slices once.
+	// The entries are gathered on a stack shared by every sequence, so fillSequence allocates this one's slices once.
 	// base indexes the start of this sequence's entries on the stack.
 	base := p.descent.seqBase()
 	defer p.descent.dropSeqEntries(base)
@@ -127,8 +128,8 @@ func (p *Parser) parseSequence(ctx context) (*ast.SequenceNode, error) {
 			return nil, err
 		}
 		if p.walking() && p.keepsNothing() {
-			// Nothing gathers the entries and the walk has seen this one, so its node cells are reused for the next entry.
-			// Inside a key the entries are kept, so the key can be named by what it holds.
+			// The visitor has received this entry and nothing keeps it, so reuse its node cells for the next one.
+			// Inside a key the entries are kept, because they name the key.
 			p.rewindNodes(ctx)
 		} else {
 			p.descent.holdSeqEntry(pendingEntry{
@@ -202,17 +203,19 @@ func (p *Parser) parseSequenceValue(ctx context, seqTk *group.TapeToken) (ast.No
 			// 1
 			// ^
 			//
-			// The properties stand on the entry's line, so their node is a block node and must be indented past the '-'.
-			// At the column of the '-' a token can only open the next entry, as the anchor above does: "- &a" over "1" is
-			// refused there, and a tag took the "1" as its node.
+			// The properties are on the entry's line, so their node is a block node and must be indented past the '-'.
+			// At the column of the '-' a token can only start the next entry.
+			// "- &a" over "1" is rejected too, through the anchor branch above.
+			// Without this check, a tag takes the "1" as its node.
 			return nil, yamlerrors.NewSyntax("value is not indented past its '-'", next.RawToken())
 		}
 	}
 
 	if tk.Column() < seqCol || (tk.Column() == seqCol && tk.Line() != seqLine) {
-		// A token before the column of the '-', or at it on a later line, follows an entry with no value. An anchor or
-		// a tag there belongs to what comes next, as in "a:" over " -" over "!!str b: 1", and the collection around
-		// the entry reads it or refuses it. Refused here, "!!str b" was taken for the entry's own tag.
+		// A token before the column of the '-', or at it on a later line, follows an entry with no value.
+		// An anchor or a tag there belongs to the next node, as in "a:" over " -" over "!!str b: 1".
+		// Leave it to the enclosing collection, which reads it or rejects it:
+		// an error here would take "!!str b" for the entry's own tag.
 		return p.handNull(ctx, ctx.insertNullToken(seqTk))
 	}
 

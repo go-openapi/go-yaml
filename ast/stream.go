@@ -43,7 +43,7 @@ type Stream struct {
 	w lineWriter
 
 	open []streamFrame
-	// key is the key handed over for the next entry of the innermost mapping, until its value arrives.
+	// key is the key of the next entry of the innermost mapping, kept until its value arrives.
 	key Node
 	// wrote records that something has been written, so the next entry starts a new line.
 	wrote bool
@@ -55,11 +55,11 @@ type Stream struct {
 // streamFrame is a collection the stream has open.
 type streamFrame struct {
 	mapping bool
-	// col is the column its entries start in.
+	// col is the column where its entries start.
 	col int
 	// entries counts the entries written so far.
 	entries int
-	// key is the key this collection is the value of, and nil when it is a sequence entry or the document's node.
+	// key is the mapping key of this collection, and nil when it is a sequence entry or the document's node.
 	key Node
 	// inEntry marks the collection as a sequence entry: its first entry is written on the "- " line.
 	inEntry bool
@@ -145,7 +145,7 @@ func (s *Stream) End() error {
 	s.open = s.open[:len(s.open)-1]
 
 	if f.entries == 0 {
-		// Nothing was written for it: it is written whole where its key or its "- " goes, as "{}" or "[]".
+		// The collection is empty and nothing was written for it, so write "{}" or "[]" after its key or its "- ".
 		var empty Node = Sequence(nil, false)
 		if f.mapping {
 			empty = Mapping(nil, false)
@@ -264,14 +264,16 @@ func (s *Stream) fail() error {
 	return s.err
 }
 
-// writeScalarEntry writes "key: value" for a scalar that fits on its key's line, as the Renderer writes the entry,
-// without building a MappingValueNode and joining its pieces. Most entries a Marshal or a FromJSON hands over are of
-// this shape.
+// writeScalarEntry writes "key: value" for a scalar that fits on its key's line.
 //
-// It takes a key and a value that are plain scalars without comments, a key short enough to stay implicit, and a value
-// that renders to one line. For those, Renderer.mappingValue writes the key, the ':' and the value after a space, and
-// nothing else: the blank line it may write above the key is taken off with the entry's lead. It returns false,
-// having written nothing, for any other entry.
+// It writes the entry as the Renderer does, without building a MappingValueNode and joining its pieces.
+// Most entries of a Marshal or a FromJSON have this shape.
+//
+// It accepts a key and a value that are plain scalars without comments, a key short enough to stay implicit,
+// and a value that renders to one line.
+// For those, Renderer.mappingValue writes only the key, the ':', a space and the value:
+// the blank line it may write above the key is removed with the entry's lead.
+// For any other entry, writeScalarEntry writes nothing and returns false.
 func (s *Stream) writeScalarEntry(key MapKeyNode, n Node, col int) bool {
 	if !isPlainScalar(key) || !isPlainScalar(n) || key.GetComment() != nil || n.GetComment() != nil {
 		return false

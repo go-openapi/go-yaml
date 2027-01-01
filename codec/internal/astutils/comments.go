@@ -10,9 +10,11 @@ import (
 	"github.com/go-openapi/go-yaml/ast"
 )
 
-// PlaceHeadComment puts comment above filtered, a node of the tree root: on the entry that writes it, on the mapping,
-// or in the sequence's slot for the element. A head comment is addressed by the value's path and stands above the
-// entry, so it goes on the parent; [ast.BaseNode.HeadComment] would put it between the key and the value.
+// PlaceHeadComment puts comment above filtered, a node of the tree root.
+//
+// It puts the comment on the parent:
+// on the entry that holds filtered, on the mapping, or in the sequence's slot for the element.
+// [ast.BaseNode.HeadComment] on the value itself would write the comment between the key and the value.
 func PlaceHeadComment(root, filtered ast.Node, comment *ast.CommentGroupNode) error {
 	parent := ast.Parent(root, filtered)
 	if parent == nil {
@@ -45,8 +47,8 @@ func PlaceHeadComment(root, filtered ast.Node, comment *ast.CommentGroupNode) er
 	return nil
 }
 
-// PlaceLineComment puts comment beside filtered, a node of the tree root. An entry or a sequence has no line of its
-// own, so the comment goes on the key of the entry around it.
+// PlaceLineComment puts comment beside filtered, a node of the tree root.
+// For an entry or a sequence, which has no line of its own, it puts the comment beside the key of the entry around it.
 func PlaceLineComment(root, filtered ast.Node, comment *ast.CommentGroupNode) error {
 	switch filtered.(type) {
 	case *ast.MappingValueNode, *ast.SequenceNode:
@@ -102,29 +104,23 @@ func PlaceFootComment(root, filtered ast.Node, comment *ast.CommentGroupNode) er
 	return nil
 }
 
-// The three errors below report a comment that cannot be placed where it was
-// asked to go.
+// The Place functions return the three errors below for a comment they cannot place.
 //
-// A node holds one comment group and no position for it.
-// A writer places a comment by choosing the node that holds the group:
+// A node holds one comment group and no position for it, so the position depends on the node that holds the group:
 // the entry for a comment above, the entry's key for a comment beside, and a foot field for a comment below.
-// A node with no such node around it, such as the whole document, leaves nowhere to put the comment.
-// The Place functions then return one of these errors.
+// A node with no such node around it, such as the whole document, has no place for the comment.
 
-// errUnsupportedHeadPosition reports a comment that cannot be written above
-// node.
+// errUnsupportedHeadPosition returns the error for a comment that cannot be written above node.
 func errUnsupportedHeadPosition(node ast.Node) error {
 	return fmt.Errorf("unsupported comment head position for %s", node.Type())
 }
 
-// errUnsupportedLinePosition reports a comment that cannot be written
-// beside node.
+// errUnsupportedLinePosition returns the error for a comment that cannot be written beside node.
 func errUnsupportedLinePosition(node ast.Node) error {
 	return fmt.Errorf("unsupported comment line position for %s", node.Type())
 }
 
-// errUnsupportedFootPosition reports a comment that cannot be written below
-// node.
+// errUnsupportedFootPosition returns the error for a comment that cannot be written below node.
 func errUnsupportedFootPosition(node ast.Node) error {
 	return fmt.Errorf("unsupported comment foot position for %s", node.Type())
 }
@@ -143,8 +139,8 @@ const (
 
 // EachComment calls fn for each comment recorded on node.
 //
-// fn receives the path a CommentMap keys the comment by, the comment's place, and its text:
-// one string per line, without the '#'. A line comment passes its first line only.
+// fn receives the comment's path, as a CommentMap key, its place, and its text: one string per line, without the '#'.
+// For a line comment, fn receives the first line only.
 func EachComment(node ast.Node, fn func(path string, place CommentPlace, texts []string)) {
 	headOrLineComments(node, fn)
 	footComment(node, fn)
@@ -192,20 +188,18 @@ func headOrLineComments(node ast.Node, fn func(path string, place CommentPlace, 
 	}
 }
 
-// ownHeadComment records what [ast.BaseNode.HeadComment] holds.
+// ownHeadComment calls fn for the comment in [ast.BaseNode.HeadComment].
 //
 // headOrLineComments reads GetComment, whose meaning depends on the node.
 // On a collection, it returns the head comment.
 // On an anchor or a tag, it returns the comment beside the property.
 // headOrLineComments tells the two apart by comparing line numbers.
 //
-// HeadComment always means "above this node", so ownHeadComment needs no such test.
-// Without ownHeadComment, a comment held in HeadComment would be missing from the map,
-// as a sequence's head comment once was.
+// HeadComment is always above its node, so ownHeadComment needs no such test.
+// headOrLineComments does not read HeadComment: without ownHeadComment, the comment would be missing from the map.
 func ownHeadComment(node ast.Node, fn func(path string, place CommentPlace, texts []string)) {
 	if _, sequence := node.(*ast.SequenceNode); sequence {
-		// sequenceComments reads it, and against the first element
-		// rather than against the sequence.
+		// sequenceComments reads this comment, and records it on the first element.
 		return
 	}
 	carrier, ok := node.(interface {
@@ -230,13 +224,10 @@ func ownHeadComment(node ast.Node, fn func(path string, place CommentPlace, text
 	fn(headCommentPath(node), HeadPlace, texts)
 }
 
-// entryLineComment records the comment written on a mapping entry's own
-// ":" line.
+// entryLineComment calls fn for the comment on the ":" line of a mapping entry written with an explicit "?" key.
 //
-// An entry written the long way keeps it in a slot of its own, since neither
-// the key nor the value can hold it: [ast.MappingValueNode.LineComment]. An
-// entry written the short way puts it on the value, where the walk below finds
-// it.
+// Such an entry holds the comment in [ast.MappingValueNode.LineComment], because neither its key nor its value can.
+// For any other entry, the value holds the comment, and the walk finds it there.
 func entryLineComment(node ast.Node, fn func(path string, place CommentPlace, texts []string)) {
 	entry, ok := node.(*ast.MappingValueNode)
 	if !ok || entry.LineComment == nil || len(entry.LineComment.Comments) == 0 {
@@ -261,10 +252,9 @@ func sequenceComments(node *ast.SequenceNode, fn func(path string, place Comment
 			}
 		}
 	}
-	// A sequence's own comment is the first element's head comment, recorded
-	// against that element. It reaches HeadComment now, Comment having meant
-	// different things on different nodes, and the older field is still read
-	// for a tree built by hand.
+	// A sequence's own comment is above its first element, so record it on that element.
+	// The parser puts it in HeadComment.
+	// GetComment covers a tree built by hand.
 	firstElemHeadComment := node.GetComment()
 	if firstElemHeadComment == nil {
 		firstElemHeadComment = node.GetHeadComment()

@@ -56,21 +56,20 @@ func CastToFloatValue(v any) any {
 			return f
 		}
 
-		// The number is outside float64's range in one direction or the other, so it keeps the width it was read at.
-		// The codec's taggedInteger keeps a big.Int the same way, and so does the same number without a tag.
-		// Narrowed, "!!float 1e+310" came back as +Inf and "!!float 1e-400" as zero.
+		// The number is outside float64's range, so keep the *big.Float.
+		// A float64 would give +Inf for "!!float 1e+310", and zero for "!!float 1e-400".
+		// The codec's taggedInteger keeps a *big.Int the same way, and so does the same number without a tag.
 		return vv
 	case string:
-		// The text came from a node "!!float" stands over, which the resolver
-		// may have left as a string: under a "%YAML 1.1" directive "1e-330" is
-		// a string, because 1.1 spells the exponent form with a "." in it.
+		// The resolver may have left the node under "!!float" as a string:
+		// under a "%YAML 1.1" directive, "1e-330" is a string, because 1.1 requires a "." in the exponent form.
 		f, err := strconv.ParseFloat(vv, 64)
 		if err == nil && (f != 0 || spellsZero(vv)) {
 			return f
 		}
-		// The text is outside float64's range in one direction or the other.
+		// The text is outside float64's range.
 		// strconv returns ErrRange and an infinity for an overflow, but a plain zero and no error for an underflow.
-		// token.ParseBigFloat reads the digits instead, and handles both.
+		// token.ParseBigFloat reads the digits, and handles both.
 		if b, ok := token.ParseBigFloat(vv, token.ScalarType(vv, token.Schema12)); ok {
 			return b
 		}
@@ -80,9 +79,8 @@ func CastToFloatValue(v any) any {
 	return 0
 }
 
-// spellsZero reports whether text writes the number zero.
-// strconv.ParseFloat returns zero and no error both for zero and for a number too small for a float64.
-// The text tells the two apart.
+// spellsZero reports whether text writes the number zero, and not a number too small for a float64.
+// strconv.ParseFloat returns zero and no error for both.
 func spellsZero(text string) bool {
 	for _, r := range text {
 		if r >= '1' && r <= '9' {
@@ -93,9 +91,8 @@ func spellsZero(text string) bool {
 	return true
 }
 
-// floatOf narrows a big.Float, and reports false where float64 has no room for
-// it: an overflow gives an infinity and an underflow a zero, and neither is the
-// number.
+// floatOf converts v to a float64.
+// It returns false when float64 cannot hold the number, which would give an infinity or a zero.
 func floatOf(v *big.Float) (float64, bool) {
 	f, _ := v.Float64()
 	if math.IsInf(f, 0) && !v.IsInf() {
@@ -109,18 +106,19 @@ func floatOf(v *big.Float) (float64, bool) {
 }
 
 // IsPointer reports whether rv holds a pointer a decode can write through.
-// A nil target holds nothing, and reflect panics on asking its type.
+// It returns false for the invalid Value of a nil target, whose type reflect cannot read without a panic.
 func IsPointer(rv reflect.Value) bool {
 	return rv.IsValid() && rv.Kind() == reflect.Pointer
 }
 
-// HashableKey reports whether a decoded key can stand as a Go map key.
+// HashableKey reports whether a decoded key can be a Go map key.
 //
-// HashableKey asks reflect.Type.Comparable instead of switching on the kind.
-// Go cannot hash a slice, a map or a func, nor a struct or an array that holds one.
-// The kind of such a struct is only "struct", so a switch on the kind lets it through.
-// A MapSlice is such a struct: under UseOrderedMap, a mapping used as a key passed the switch,
-// and comparing two of them panicked.
+// It calls reflect.Type.Comparable.
+// Do not switch on the kind:
+// Go cannot hash a slice, a map or a func, nor a struct or an array that holds one,
+// and the kind of such a struct is only "struct".
+// A MapSlice is one.
+// Under UseOrderedMap, a mapping used as a key is a MapSlice, and comparing two of them panics.
 func HashableKey(key any) bool {
 	if key == nil {
 		return true
@@ -129,10 +127,9 @@ func HashableKey(key any) bool {
 	return reflect.TypeOf(key).Comparable()
 }
 
-// NumberKey returns the kind and the canonical name a Go number is keyed by in
-// YAML, and whether v is a number at all.
+// NumberKey returns the kind and the canonical name of a Go number as a YAML key, and whether v is a number.
 //
-// The names match the ones given by the parser to the same number in a document:
+// The parser gives the same names to the same numbers in a document:
 // [token.KeyNameOfFloat] and [token.KeyNameOfBigFloat] for a float, and the decimal digits for an integer.
 func NumberKey(v any) (token.KeyKind, string, bool) {
 	switch n := v.(type) {
@@ -165,14 +162,13 @@ func NumberKey(v any) (token.KeyKind, string, bool) {
 	}
 }
 
-// ByteArray reports whether t is an array of bytes, which a "!!binary" fills as
-// it fills a byte slice.
+// ByteArray reports whether t is an array of bytes, which can receive a "!!binary" as a byte slice does.
 func ByteArray(t reflect.Type) bool {
 	return t.Kind() == reflect.Array && t.Elem().Kind() == reflect.Uint8
 }
 
-// CopyIntoByteArray fills a byte array from b, and reports a length the array
-// cannot hold rather than writing part of it.
+// CopyIntoByteArray copies b into a byte array.
+// It returns an error, and writes nothing, when their lengths differ.
 func CopyIntoByteArray(dst reflect.Value, b []byte, src ast.Node) error {
 	if len(b) != dst.Len() {
 		return yamlerrors.NewSyntax(
@@ -185,9 +181,8 @@ func CopyIntoByteArray(dst reflect.Value, b []byte, src ast.Node) error {
 	return nil
 }
 
-// ByteSlice reports whether t is a slice of bytes a []byte converts to. A
-// []MyByte is not one: Go converts between slice types only where the element
-// types are identical.
+// ByteSlice reports whether t is a slice type a []byte converts to.
+// It returns false for a []MyByte, because Go converts between slice types only when the element types are identical.
 func ByteSlice(t reflect.Type) bool {
 	return t.Kind() == reflect.Slice && reflect.TypeFor[[]byte]().ConvertibleTo(t)
 }
@@ -205,21 +200,18 @@ func IsBigNumber(v reflect.Value) bool {
 // IsFloatKind reports whether k is float32 or float64.
 func IsFloatKind(k reflect.Kind) bool { return k == reflect.Float32 || k == reflect.Float64 }
 
-// ConvertBigNumber converts a number that no native type holds into a [big.Int] or a [big.Float].
+// ConvertBigNumber converts v, a [big.Int] or a [big.Float], to a float or a string type.
 //
-// A float destination takes the nearest float64, and is refused where the
-// number reaches past what one holds. strconv.ParseFloat answers the same
-// values and returns ErrRange with them, and dropping that gave a document
-// holding 1e400 a field reading +Inf with nothing said. A caller who wants the
-// number whole decodes into a *big.Int or a *big.Float, which take it exactly.
+// A float destination gets the nearest float64.
+// ConvertBigNumber returns false when that float64 is an infinity, or a zero for a number that is not zero:
+// a document holding 1e400 then gives an error, and not a field holding +Inf.
+// Decode into a *big.Int or a *big.Float to get the exact number.
 //
-// ±Inf is a float64 like any other and a document naming one gets it: ".inf"
-// resolves to an ast.InfinityNode, which holds a float64 already and never
-// reaches here. Only a finite big.Int or big.Float does, and a float64 of ±Inf
-// from finite digits has lost the number rather than named it.
+// A document can still write an infinity.
+// ".inf" resolves to an ast.InfinityNode, which holds a float64 and never reaches this function.
 //
-// A string destination takes the digits. Anything else is left to convertValue's
-// own rules, which end in a type mismatch.
+// A string destination gets the digits.
+// ConvertBigNumber returns false for any other type, and the codec's convertValue then returns a type mismatch.
 func ConvertBigNumber(v reflect.Value, typ reflect.Type) (reflect.Value, bool) {
 	var (
 		f    float64
@@ -250,8 +242,8 @@ func ConvertBigNumber(v reflect.Value, typ reflect.Type) (reflect.Value, bool) {
 	}
 }
 
-// outOfFloatRange reports whether the float64 nearest to a finite number has
-// lost it rather than rounded it: infinite, or zero from digits that are not.
+// outOfFloatRange reports whether f, the float64 nearest to the finite number in text, is an infinity,
+// or a zero for a number that is not zero.
 func outOfFloatRange(f float64, text string) bool {
 	if math.IsInf(f, 0) {
 		return true
@@ -280,10 +272,10 @@ func ConvertToKind(v reflect.Value, typ reflect.Type, src ast.Node) (reflect.Val
 	return reflect.Zero(typ), yamlerrors.NewTypeMismatch(typ, v.Type(), src.GetToken())
 }
 
-// CastToAssignableValue returns value in a form a target of type target can hold:
-// value itself where it is assignable, or, for a pointer target, its address,
-// taken up to five times. It reports a type mismatch at src otherwise. This is
-// how an alias reuses its anchor's value under ShareAliases.
+// CastToAssignableValue returns value in a form assignable to the type target:
+// value itself, or a pointer to it, with up to five levels of pointers.
+// Otherwise, it returns a type mismatch at src.
+// Under ShareAliases, an alias reuses its anchor's value through it.
 func CastToAssignableValue(value reflect.Value, target reflect.Type, src ast.Node) (reflect.Value, error) {
 	if target.Kind() != reflect.Pointer {
 		if !value.Type().AssignableTo(target) {
@@ -309,24 +301,23 @@ func CastToAssignableValue(value reflect.Value, target reflect.Type, src ast.Nod
 	return value, nil
 }
 
-// SetDecoded writes v, the value the codec's Decoder.createDecodedNewValue decoded, into dst. v is
-// invalid only where nothing decoded at all, and dst then keeps what it held.
+// SetDecoded writes v, a value from the codec's Decoder.createDecodedNewValue, into dst.
+// An invalid v means that nothing was decoded, and dst keeps its value.
 func SetDecoded(dst, v reflect.Value) {
 	if v.IsValid() {
 		dst.Set(v)
 	}
 }
 
-// ReadAll returns everything r holds, without copying it where r already has
-// it in one piece.
+// ReadAll returns everything r holds.
+// It does not copy the content of a reader backed by a slice.
 //
-// Unmarshal wraps the caller's slice in a bytes.Buffer.
-// Copying that into another buffer and calling String on it made three copies of the document before the parse began.
-// The parser keeps windows into its input, so passing it the caller's own bytes costs nothing and holds nothing twice.
+// Unmarshal wraps the caller's slice in a bytes.Buffer, and the parser keeps slices of its input,
+// so passing it the caller's own bytes saves every copy of the document.
 //
-// A reader that is not backed by a slice still has to be read into one.
-// That buffer grows by doubling, so the slice ReadAll returns may have spare capacity, and the tree pins all of it.
-// Trimming it would cost a copy the size of the document, and ReadAll exists to avoid that copy.
+// ReadAll reads any other reader into a buffer that grows by doubling,
+// so the slice it returns may have spare capacity, which the tree keeps alive.
+// Trimming it would cost the copy that ReadAll avoids.
 func ReadAll(r io.Reader) ([]byte, error) {
 	switch b := r.(type) {
 	case *bytes.Buffer:
@@ -348,9 +339,8 @@ func ReadAll(r io.Reader) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// DynamicTypeOf returns the type inside an interface value, or v's own type
-// where v is not one. It names what a key actually holds in an error about a
-// map[any]any.
+// DynamicTypeOf returns the type of the value inside an interface, or v's own type when v is not an interface.
+// An error about a map[any]any uses it to name the type of a key.
 func DynamicTypeOf(v reflect.Value) reflect.Type {
 	if v.Kind() == reflect.Interface && !v.IsNil() {
 		return v.Elem().Type()
@@ -359,8 +349,8 @@ func DynamicTypeOf(v reflect.Value) reflect.Type {
 	return v.Type()
 }
 
-// AppendPointerToken writes one segment of a JSON pointer, escaping the two
-// characters RFC 6901 §3 gives a meaning to.
+// AppendPointerToken appends one segment of a JSON pointer to dst,
+// and escapes "~" and "/", as RFC 6901 section 3 requires.
 func AppendPointerToken(dst []byte, s string) []byte {
 	if !strings.ContainsAny(s, "~/") {
 		return append(dst, s...)
@@ -379,7 +369,7 @@ func AppendPointerToken(dst []byte, s string) []byte {
 	return dst
 }
 
-// NamesOrderedMap reports whether uri is the "!!omap" tag, under any handle the document spells it with.
+// NamesOrderedMap reports whether uri is the "!!omap" tag, whatever handle the document writes it with.
 func NamesOrderedMap(uri string) bool {
 	keyword, ok := token.ReservedTagOf(uri)
 
@@ -405,30 +395,31 @@ func NamesScalarType(uri string) bool {
 
 // CustomArg returns v as the T a custom (un)marshaler was registered for.
 //
-// The custom (un)marshaler maps are keyed by the reflect.Type of T and looked
-// up by the type of the value at hand, so v is always a T.
+// The custom (un)marshaler maps are keyed by the reflect.Type of T,
+// and looked up by the type of the value, so v is always a T.
 func CustomArg[T any](v any) T {
 	return v.(T) //nolint:forcetypeassert // the maps are keyed by T's type and looked up by v's
 }
 
-// UnusableKey reports a key that cannot address an entry.
+// UnusableKey returns the error for a key that a Go map cannot hold.
 func UnusableKey(key any) error {
 	return fmt.Errorf("cannot use %T as a key: %w", key, yamlerrors.ErrUnhashableKey)
 }
 
-// SetZero sets dst to the zero value of its type. It does nothing where dst is invalid or cannot be set.
+// SetZero sets dst to the zero value of its type.
+// It does nothing when dst is invalid or cannot be set.
 func SetZero(dst reflect.Value) {
 	if dst.IsValid() && dst.CanSet() {
 		dst.Set(reflect.Zero(dst.Type()))
 	}
 }
 
-// HoldsAnything reports a destination that takes whatever the document writes.
+// HoldsAnything reports whether v is an interface with no methods, which can hold any decoded value.
 func HoldsAnything(v reflect.Value) bool {
 	return v.Kind() == reflect.Interface && v.Type().NumMethod() == 0
 }
 
-// PointedKind returns the kind of t past its pointers.
+// PointedKind returns the kind of the type t points to, through any number of pointers.
 func PointedKind(t reflect.Type) reflect.Kind {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
@@ -437,12 +428,11 @@ func PointedKind(t reflect.Type) reflect.Kind {
 	return t.Kind()
 }
 
-// FieldAt walks the index path an embedded field stands at, making the pointers
-// between as it goes. reflect.Value.FieldByIndex panics on a nil one and
-// FieldByIndexErr refuses rather than filling it, and a document writing through
-// an embedded pointer expects it filled.
+// FieldAt returns the field of v at an index path through embedded structs, and allocates the nil pointers on the way.
+// A document can write to a field behind a nil embedded pointer,
+// where reflect.Value.FieldByIndex panics and FieldByIndexErr returns an error.
 //
-// It returns false where a pointer on the way cannot be set, or does not point to a struct.
+// It returns false when a pointer on the way cannot be set, or does not point to a struct.
 func FieldAt(v reflect.Value, at []int) (reflect.Value, bool) {
 	for i, step := range at {
 		if i > 0 {

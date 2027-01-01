@@ -13,25 +13,24 @@ import (
 	"github.com/go-openapi/go-yaml/internal/probe"
 )
 
-// deadSeq and deadGroup stamp a cell the grouper has handed back.
+// deadSeq and deadGroup mark a cell the grouper has released.
 //
-// The stamp goes in a field the cell already has rather than in a set beside
-// it: a map lookup on every accessor, under the lock the parallel gates need,
-// took the workloads past ten minutes. It is also chosen not to destroy the
-// cell -- raw and Group stay as they were -- because a cleared cell makes the
-// descent fall over on a nil group somewhere below rather than reporting the
-// read, and then one pass finds one violation instead of all of them.
+// The stamp goes in an existing field of the cell.
+// A separate set of released cells needs a map lookup on every accessor, under the lock the parallel gates need,
+// and that takes the workloads past ten minutes.
 //
-// No token the scanner reads has a negative sequence, and no group is built
-// with this type.
+// The stamp leaves raw and Group as they were.
+// Clearing the cell would make the descent fail on a nil group further down without reporting the read,
+// and one pass would then find one violation instead of all of them.
+//
+// The scanner never gives a token a negative sequence, and no group is built with the type 0xFF.
 const (
 	deadSeq   int            = -0x0BAD
 	deadGroup TokenGroupType = 0xFF
 )
 
-// readerOf names the parser frames that led to a read of a released cell. Only
-// the first few failures of an invariant are described, so this is paid for a
-// handful of times.
+// readerOf lists the parser frames that led to a read of a released cell.
+// The probe describes only the first few failures of an invariant, so readerOf runs a handful of times.
 func readerOf() string {
 	var pcs [12]uintptr
 	n := runtime.Callers(4, pcs[:])
@@ -65,14 +64,13 @@ func poisonGroups(cells []TokenGroup) {
 	}
 }
 
-// reviveLeaf and reviveGroup do nothing: take zeroes the cell it hands out, so
-// a cell in use again carries no stamp.
+// reviveLeaf and reviveGroup do nothing: Take zeroes the cell it returns, so a cell in use again carries no stamp.
 func reviveLeaf(_ *TapeToken) {}
 
 func reviveGroup(_ *TokenGroup) {}
 
-// checkLive records that t was read after the grouper handed its cell back. at
-// names the accessor, so the report says what the read was after.
+// checkLive reports a read of t after the grouper released its cell.
+// at names the accessor that read it, for the report.
 func (t *TapeToken) checkLive(at string) {
 	if t == nil || t.seq != deadSeq {
 		return

@@ -12,11 +12,12 @@ import (
 	"github.com/go-openapi/go-yaml/token"
 )
 
-// The parser keeps the anchors of the document it reads and points every alias at the node its anchor names,
-// so a consumer reads ast.AliasNode.Target and collects no anchors of its own.
-// The alias stays an alias in the tree, and expanding it is left to the consumer.
+// The parser records the anchors of the document it reads,
+// and sets ast.AliasNode.Target on every alias to the anchored node.
+// A consumer reads Target and collects no anchors of its own.
+// The alias stays an alias in the tree, and the consumer expands it if it needs to.
 //
-// Three rules decide what an alias may name, and one front-to-back read of the document applies all three:
+// An alias resolves under three rules, which one front-to-back read of the document applies:
 //
 //   - An alias names the anchor declared before it. Section 3.2.2.2 reads:
 //     "an alias event refers to the most recent event in the serialization having the specified anchor".
@@ -29,7 +30,7 @@ import (
 //     YAML's representation is a graph, so the parser accepts the document.
 //     The decoder rejects a cycle, because a Go value built by walking has no place for one.
 
-// openAnchor is an anchor whose node is being read, with its name and the node that will hold the anchored value.
+// openAnchor holds the name of an anchor whose node is being read, and the node that will hold the anchored value.
 type openAnchor struct {
 	name string
 	node *ast.AnchorNode
@@ -41,7 +42,7 @@ type cyclicAlias struct {
 	alias  *ast.AliasNode
 	anchor *ast.AnchorNode
 	// tagged is the tag written before the anchor, if any.
-	// The node the alias names carries both properties, so the target is the tag node and not the anchor's value.
+	// The anchored node carries both properties, so the alias targets the tag node and not the anchor's value.
 	// See anchorTable.retag.
 	tagged *ast.TagNode
 }
@@ -51,16 +52,16 @@ type cyclicAlias struct {
 // take empties it at each document boundary, so an alias naming an earlier document's anchor names nothing.
 // Only declared outlives a document: [WithAnchors] publishes it for every document of the stream.
 type anchorTable struct {
-	// nodes maps each anchor name of the current document to the node it names.
-	// take hands it to the document as the document closes, and the next document starts with none.
+	// nodes maps each anchor name of the current document to its node.
+	// take returns the map when the document closes, and the next document starts with none.
 	nodes map[string]ast.Node
-	// identities maps each anchor name to what its node resolves to.
-	// An alias used as a mapping key is named from here and not through AliasNode.Target,
-	// because a walk scrubs the anchored node once the entry holding it closes, and the string outlives it.
+	// identities maps each anchor name to the identity of its node.
+	// The parser names an alias used as a mapping key from this map and not through AliasNode.Target,
+	// because a walk clears the anchored node once the entry holding it closes.
 	// See keepAnchorIdentity.
 	identities map[string]anchorIdentity
 	// open holds the anchors whose node is being read at this point in the descent, innermost last.
-	// An alias naming one of them stands inside the node it names, and cyclic holds it until that node exists.
+	// An alias to one of them is inside the anchored node, and cyclic holds the alias until that node exists.
 	open   []openAnchor
 	cyclic []cyclicAlias
 	// declared holds the anchors [WithAnchors] published, which an alias of any document of this stream may name.
@@ -68,7 +69,7 @@ type anchorTable struct {
 	declared map[string]ast.Node
 }
 
-// reset empties the table and drops the published anchors, and keeps the room its two stacks have grown.
+// reset empties the table, drops the published anchors, and keeps the capacity of its two stacks.
 //
 // nodes and identities are dropped, not cleared: a document of the previous parse may hold the nodes map.
 func (t *anchorTable) reset() {
@@ -77,7 +78,7 @@ func (t *anchorTable) reset() {
 	*t = anchorTable{open: t.open[:0], cyclic: t.cyclic[:0]}
 }
 
-// openName records that the node name stands for is being read.
+// openName records that the parser is reading the node anchored as name.
 //
 // open is a stack because anchors nest, as in "&x [&y 1]", and the last name opened closes first.
 // A lookup walks it, so its cost follows the document's nesting depth and not its length.
@@ -88,7 +89,7 @@ func (t *anchorTable) openName(name string, node *ast.AnchorNode) {
 // reading reports whether an anchor's node is being read.
 func (t *anchorTable) reading() bool { return len(t.open) > 0 }
 
-// keep records the node name stands for.
+// keep records value as the node anchored as name.
 func (t *anchorTable) keep(name string, value ast.Node) {
 	if t.nodes == nil {
 		t.nodes = make(map[string]ast.Node, 4)
@@ -96,7 +97,7 @@ func (t *anchorTable) keep(name string, value ast.Node) {
 	t.nodes[name] = value
 }
 
-// keepIdentity records what the node an anchor names resolves to.
+// keepIdentity records the identity of the node anchored as name.
 func (t *anchorTable) keepIdentity(name string, at anchorIdentity) {
 	if t.identities == nil {
 		t.identities = make(map[string]anchorIdentity, 4)
@@ -104,10 +105,11 @@ func (t *anchorTable) keepIdentity(name string, at anchorIdentity) {
 	t.identities[name] = at
 }
 
-// identityOf returns what the node an anchor names resolves to, for [ast.KeyIdentityWithAnchors] to resolve an alias.
+// identityOf returns the identity of the node anchored as name.
+// [ast.KeyIdentityWithAnchors] calls it to resolve an alias.
 //
-// The identity is taken when the anchor closes, so a lookup replaces a walk of the anchored subtree.
-// An anchor still being read is not in the table, which stops "&x [ *x ]" naming itself.
+// keepAnchorIdentity computes the identity when the anchor closes, so identityOf does not walk the anchored subtree.
+// An anchor still being read is not in the table, so "&x [ *x ]" does not name itself.
 func (t *anchorTable) identityOf(name string) (string, bool) {
 	at, known := t.identities[name]
 	if !known || at.identity == "" {
@@ -117,11 +119,11 @@ func (t *anchorTable) identityOf(name string) (string, bool) {
 	return at.identity, true
 }
 
-// identity returns what an anchor's node resolved to, and the zero value for a name the table does not hold.
+// identity returns the recorded identity of an anchor's node, and the zero value for a name the table does not hold.
 func (t *anchorTable) identity(name string) anchorIdentity { return t.identities[name] }
 
-// target returns the node name stands for: the current document's anchor if it declared one,
-// else the node [WithAnchors] published under that name.
+// target returns the node anchored as name:
+// the current document's anchor if it declared one, else the node [WithAnchors] published under that name.
 func (t *anchorTable) target(name string) (ast.Node, bool) {
 	if node, declared := t.nodes[name]; declared {
 		return node, true
@@ -137,7 +139,7 @@ func (t *anchorTable) holdCyclic(alias *ast.AliasNode, anchor *ast.AnchorNode) {
 	t.cyclic = append(t.cyclic, cyclicAlias{alias: alias, anchor: anchor})
 }
 
-// keepAnchor records the node an anchor names, and closes the name.
+// keepAnchor records value as the node anchored as name, and closes the name.
 func (p *Parser) keepAnchor(name string, value ast.Node) {
 	p.anchors.dropName()
 
@@ -150,28 +152,29 @@ func (p *Parser) keepAnchor(name string, value ast.Node) {
 	p.pinAnchoredNodes()
 }
 
-// anchorIdentity holds what an anchor's node resolves to, in the two forms that tell keys apart.
+// anchorIdentity holds the identity of an anchor's node, in the two forms the parser compares keys in.
 //
-// text and kind hold [Parser.mapKeyIdentity]'s reading of a scalar, and are empty for a collection.
-// identity holds [ast.KeyIdentity]'s reading of the node, which covers both.
-// An alias key is checked in the store its anchor belongs to, so "&a x: 1" and a later "*a" meet among the scalar keys,
-// and "&a [1]: 1" and its alias among the built ones.
+// text and kind hold the name [Parser.mapKeyIdentity] gives a scalar, and are empty for a collection.
+// identity holds the name [ast.KeyIdentity] gives the node, scalar or collection.
+// The parser checks an alias key in the same store as its anchor:
+// "&a x: 1" and a later "*a" among the scalar keys, "&a [1]: 1" and its alias among the collection keys.
 type anchorIdentity struct {
 	text     string
 	kind     token.KeyKind
 	identity string
-	// entryText and entryKind name the key of a mapping holding one entry, as text and kind name a scalar,
-	// for an alias that stands as an entry of an "!!omap". See recordAliasEntry.
+	// entryText and entryKind name the key of a mapping that holds one entry, as text and kind name a scalar.
+	// They serve an alias used as an entry of an "!!omap".
+	// See recordAliasEntry.
 	entryText string
 	entryKind token.KeyKind
 }
 
-// keepAnchorIdentity records what the anchored node resolves to, for an alias that later stands as a mapping key.
+// keepAnchorIdentity records the identity of the anchored node, for an alias used later as a mapping key.
 //
 // On a walk this is the last moment the node is whole.
 // Parser.keepsNothing holds the cells while the anchor is being read, so the node still has its children here.
 // Once its entry closes, the mapping around it rewinds past them,
-// and [ast.AliasNode.Target] then points at a scrubbed cell: "&a [a, b]" reads back as "seq()".
+// and [ast.AliasNode.Target] then points at a cleared cell: "&a [a, b]" reads back as "seq()".
 //
 // It keeps two strings per anchor and does not retain the node.
 func (p *Parser) keepAnchorIdentity(name string, value ast.Node) {
@@ -193,7 +196,8 @@ func (t *anchorTable) dropName() {
 	}
 }
 
-// openNode returns the open anchor of this name, which an alias inside its node names.
+// openNode returns the innermost open anchor of this name.
+// An alias to it is inside the anchored node.
 func (t *anchorTable) openNode(name string) (*ast.AnchorNode, bool) {
 	// Innermost first: "&x [&x 1, *x]" names the inner anchor, the most recent declaration, as section 3.2.2.2 requires.
 	for _, open := range slices.Backward(t.open) {
@@ -205,7 +209,7 @@ func (t *anchorTable) openNode(name string) (*ast.AnchorNode, bool) {
 	return nil, false
 }
 
-// resolveAlias points the alias at the node its name stands for.
+// resolveAlias sets the alias's Target to the node anchored as name.
 func (p *Parser) resolveAlias(alias *ast.AliasNode, name string, tk *token.Token) error {
 	if anchor, open := p.anchors.openNode(name); open {
 		if p.opts.jsonCompatible {
@@ -214,8 +218,9 @@ func (p *Parser) resolveAlias(alias *ast.AliasNode, name string, tk *token.Token
 			return yamlerrors.NewNotJSON("a cycle cannot be written as JSON", tk)
 		}
 
-		// The alias stands inside the node its anchor names, and that node is not built yet
-		// (a sequence is built once its entries are read). take fills the target at the document's end.
+		// The alias is inside the anchored node,
+		// which is not built yet (a sequence is built once its entries are read).
+		// take fills the target at the document's end.
 		p.anchors.holdCyclic(alias, anchor)
 
 		return nil
@@ -231,13 +236,13 @@ func (p *Parser) resolveAlias(alias *ast.AliasNode, name string, tk *token.Token
 
 // retag points an anchor written after a tag at the tagged node.
 //
-// Section 6.9 lets a node's tag and anchor stand in either order with the same meaning.
+// Section 6.9 allows a node's tag and anchor in either order, with the same meaning.
 // Written anchor first, the tree is Anchor over Tag over the value, and the anchor names the tagged node.
 // Written tag first, the tree is Tag over Anchor over the value, so without retag the anchor names the untagged value:
 // "a: !!int &a1 \"5\"" reads 5 at a, and "b: *a1" reads the string "5".
 //
 // The tree keeps the order the document wrote, so it renders as written.
-// retag changes only the node the name stands for.
+// retag changes only the node recorded under the name.
 func (t *anchorTable) retag(tagged *ast.TagNode) {
 	anchor, anchored := tagged.Value.(*ast.AnchorNode)
 	if !anchored {
@@ -250,7 +255,7 @@ func (t *anchorTable) retag(tagged *ast.TagNode) {
 	}
 	if t.nodes[name] == anchor.Value {
 		// The entry is still this anchor's.
-		// A later "&a1" on another node replaces it, and the name then stands for that node.
+		// A later "&a1" on another node replaces it, and the name then refers to that node.
 		t.nodes[name] = tagged
 	}
 
@@ -263,7 +268,8 @@ func (t *anchorTable) retag(tagged *ast.TagNode) {
 	}
 }
 
-// take returns what the document just read declared, and empties the table for the next one.
+// take returns the anchors of the document just read, and empties the table for the next one.
+// It first sets the Target of each alias that holdCyclic kept.
 func (t *anchorTable) take() map[string]ast.Node {
 	for _, cyclic := range t.cyclic {
 		if cyclic.tagged != nil {
@@ -286,7 +292,7 @@ func (t *anchorTable) take() map[string]ast.Node {
 // pinAnchoredNodes stops a walk reusing the anchored node's cells.
 //
 // An alias later in the document reads the node through [ast.AliasNode.Target].
-// A walk rewinds the arena as each entry is handed to the visitor,
+// A walk rewinds the arena after it passes each entry to the visitor,
 // so without the pin the next node overwrites the cell and the alias reads another part of the document.
 // Only a walk rewinds, so this does nothing for a parse that builds a tree.
 func (p *Parser) pinAnchoredNodes() {
@@ -342,7 +348,7 @@ func (p *Parser) parseAnchor(ctx context, g *group.TokenGroup) (*ast.AnchorNode,
 	return anchor, nil
 }
 
-// parseAnchorValue reads the node an anchor names.
+// parseAnchorValue reads the anchored node and records it under the anchor's name.
 //
 // An anchor with nothing after it names the empty node: "a: &x" is a valid document, and *x resolves to null.
 func (p *Parser) parseAnchorValue(ctx context, anchor *ast.AnchorNode) (ast.Node, error) {
@@ -363,8 +369,9 @@ func (p *Parser) parseAnchorValue(ctx context, anchor *ast.AnchorNode) (ast.Node
 
 // readAnchorValue reads the anchored node, between the anchor's Enter and Leave on a walk.
 func (p *Parser) readAnchorValue(ctx context, anchor *ast.AnchorNode) (ast.Node, error) {
-	// The anchor encloses the node it names, so the visitor gets the anchor's Enter before that node and its Leave after.
-	// Handed over as a leaf, the anchor would sit beside its own value at the same depth.
+	// The anchor encloses the node it names,
+	// so the visitor gets the anchor's Enter before that node and its Leave after.
+	// Passed as a leaf, the anchor would be at the same depth as its own value.
 	if err := p.descent.nest(anchor.GetToken()); err != nil {
 		return nil, err
 	}
@@ -373,10 +380,10 @@ func (p *Parser) readAnchorValue(ctx context, anchor *ast.AnchorNode) (ast.Node,
 	defer p.leave(ctx, anchor)
 
 	if ctx.isTokenNotFound() || endsValue(ctx.currentToken()) {
-		// The null node is built and no token is inserted: a token put into the stream would be read again.
+		// Build the null node without inserting a token: the parser would read an inserted token again.
 		return p.handNull(ctx, ctx.createImplicitNullToken(group.NewSynthetic(anchor.GetToken())))
 	}
-	// A comment may stand between the anchor and the next token.
+	// A comment may come between the anchor and the next token.
 	// It belongs to what follows and does not end this node.
 	after := ctx.currentToken()
 	if ctx.isComment() {
@@ -398,16 +405,17 @@ func (p *Parser) readAnchorValue(ctx context, anchor *ast.AnchorNode) (ast.Node,
 		return nil, yamlerrors.NewSyntax("a node takes at most one anchor", second.GetToken())
 	}
 	// Set here as well as in parseAnchor, which runs after this returns:
-	// the Leave deferred above fires first, and the visitor must see the anchor holding its value.
+	// the Leave deferred above runs first, and the visitor must see the anchor holding its value.
 	anchor.Value = value
 
 	return value, nil
 }
 
-// secondAnchor returns the anchor written on the node an anchor names, or nil.
+// secondAnchor returns the second anchor written on an anchored node, or nil.
 //
-// A node takes one anchor, and a tag may stand between two: "&x !a" over "&y y" names the scalar twice.
-// secondTag holds the same rule for tags.
+// A node takes one anchor.
+// A tag may come between two: "&x !a" over "&y y" names the scalar twice.
+// secondTag applies the same rule to tags.
 func secondAnchor(value ast.Node) *ast.AnchorNode {
 	if tag, ok := value.(*ast.TagNode); ok {
 		value = tag.Value
@@ -419,7 +427,8 @@ func secondAnchor(value ast.Node) *ast.AnchorNode {
 
 func (p *Parser) parseAnchorName(ctx context) (*ast.AnchorNode, error) {
 	// An alias may name this anchor anywhere later in the document, so the tokens the anchor covers outlive the tail.
-	// Their extent is not known yet, so openAnchor holds the tape from the '&' until parseAnchorValue closes the node.
+	// The parser cannot tell yet how many there are,
+	// so openAnchor holds the tape from the '&' until parseAnchorValue closes the node.
 	p.openAnchor(ctx)
 
 	anchor, err := newAnchorNode(ctx, ctx.currentToken())
@@ -428,8 +437,8 @@ func (p *Parser) parseAnchorName(ctx context) (*ast.AnchorNode, error) {
 	}
 	ctx.goNext()
 	if ctx.isTokenNotFound() {
-		// A sanity guard between the grouper and the parser, normally unreachable: group2 pairs the '&' with its name,
-		// and the scanner refuses a '&' with no name.
+		// A sanity guard between the grouper and the parser, normally unreachable:
+		// group2 pairs the '&' with its name, and the scanner rejects a '&' with no name.
 		return nil, yamlerrors.NewSyntax("an anchor must be followed by a name", anchor.GetToken())
 	}
 
@@ -438,7 +447,7 @@ func (p *Parser) parseAnchorName(ctx context) (*ast.AnchorNode, error) {
 		return nil, err
 	}
 	anchor.Name = anchorName
-	// The name opens here, before its node is read, so an alias inside that node names it: "&x [ *x ]" builds a cycle.
+	// Open the name before reading its node, so an alias inside that node resolves to it: "&x [ *x ]" builds a cycle.
 	p.anchors.openName(anchorNameOf(anchorName), anchor)
 
 	return anchor, nil
@@ -451,8 +460,8 @@ func (p *Parser) parseAlias(ctx context) (*ast.AliasNode, error) {
 	}
 	ctx.goNext()
 	if ctx.isTokenNotFound() {
-		// A sanity guard between the grouper and the parser, normally unreachable: group2 pairs the '*' with its name,
-		// and the scanner refuses a '*' with no name.
+		// A sanity guard between the grouper and the parser, normally unreachable:
+		// group2 pairs the '*' with its name, and the scanner rejects a '*' with no name.
 		return nil, yamlerrors.NewSyntax("an alias must be followed by a name", alias.GetToken())
 	}
 
@@ -482,7 +491,7 @@ func anchorNameOf(n ast.Node) string {
 	return tk.Value
 }
 
-// anchoredScalar returns the plain scalar an anchor group names,
+// anchoredScalar returns the anchored scalar of an anchor group,
 // or nil when tk is not an anchor group or its value is itself a group.
 func anchoredScalar(tk *group.TapeToken) *group.TapeToken {
 	if tk.GroupType() != group.TokenGroupAnchor {
@@ -497,15 +506,17 @@ func anchoredScalar(tk *group.TapeToken) *group.TapeToken {
 }
 
 // anchorNamesNothing reports whether tk is an anchor with no node after it,
-// and returns the group that stands the anchor on the empty node.
+// and returns a group that pairs the anchor with the empty node.
 //
-// Punctuation closes it. A "}", "]", "," or ":" after the anchor's name belongs to the enclosing collection,
-// so the anchor names the empty node, as endsValue decides for a tag's next token: "{a: !!str &x}".
+// A "}", "]", "," or ":" after the anchor's name belongs to the enclosing collection,
+// so the anchor names the empty node: "{a: !!str &x}".
+// endsValue tests for these tokens, here and after a tag.
 //
-// A node named by a property at the end of a line is written further in than the entry holding it.
+// When a property ends its line, its node must be indented further than the entry holding it.
 // A token at that entry's column or before it belongs to an enclosing collection, so the anchor names the empty node.
 // parseMapValue and parseSequenceValue apply this test to a bare anchor.
-// A tag written before the anchor sends the descent down parseTagValue, so the test runs here, through p.descent.
+// With a tag before the anchor, the parser goes through parseTagValue instead,
+// so the test runs here, through p.descent.
 //
 // Inside a sequence, any token at the '-' column opens the next entry.
 // Inside a mapping only another key does: a '-' at the key's column starts a block sequence written as the value,

@@ -3,9 +3,10 @@
 
 // Package conformance measures [github.com/go-openapi/go-yaml/ast.Renderer] against the YAML Test Suite.
 //
-// Its tests render every case the parser accepts and check the output reads back, reaches a fixed point, and keeps
-// the indentation, blank lines and comments it was given.
+// Its tests render every case the parser accepts.
+// They check that the output reads back, that rendering it again does not change it,
+// and that it keeps the indentation, blank lines and comments of the source.
 //
-// The harnesses that score the parser, the decoder, ToJSON, ToJSONTokens and rendering through String against the
-// same suite hold ledgers, and live in internal/ledgers/conformance.
+// internal/ledgers/conformance holds the harnesses that score the parser, the decoder,
+// ToJSON, ToJSONTokens and rendering through String against the same suite.
 package conformance

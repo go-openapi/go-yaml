@@ -7,30 +7,27 @@ import (
 	"github.com/go-openapi/go-yaml/token"
 )
 
-// TapeToken is one token as the grouping sees it: the token the scanner read, and
-// the group it was joined into where a pass joined it.
+// TapeToken holds a token read by the scanner, and the group it was joined into, if any.
 //
-// The scanner's token is held here by value rather than by pointer, so a token
-// of a document is one thing on the tape and not two. The tree points into it
-// with RawToken, which stays good for as long as the chunk it sits in does.
+// It holds the scanner's token by value, so a document's token is stored once, on the tape.
+// RawToken returns a pointer into the TapeToken, which the tree keeps.
+// The pointer stays valid as long as the tape chunk that holds it.
 //
-// A pass turns a token into a group in place, by hanging the group on it. Group
-// therefore answers before raw does: raw is what this token was read as, and
-// Group what it became.
+// A stage turns a token into a group in place, by setting Group on it.
+// The accessors therefore read Group first: raw is the token as read, and Group the group it became.
 type TapeToken struct {
 	raw   token.Token
 	Group *TokenGroup
-	// seq is where this token stands on the tape, counted from the first the
-	// scanner handed over. A walk tells the arena how far the descent has read
-	// with it, and the arena reclaims what is behind that.
+	// seq is the token's index on the tape, counted from the first token of the scanner.
+	// A walk uses it to tell the arena how far the descent has read, and the arena reclaims the tokens behind that.
 	seq int
 }
 
-// NewSynthetic returns a token holding tk, for a token the parse makes rather
-// than reads: an implicit null, or one standing in for a tag's absent value.
+// NewSynthetic returns a token holding tk, for a token the parser makes itself:
+// an implicit null, or a placeholder for a tag's absent value.
 //
-// It is off the tape, so it outlives whatever the tail does. There are few of
-// them and each is one small allocation.
+// The token is not on the tape, so it stays valid when the tape reclaims its chunks.
+// A parse makes few of them, and each is one small allocation.
 func NewSynthetic(tk *token.Token) *TapeToken {
 	if tk == nil {
 		return nil
@@ -39,18 +36,16 @@ func NewSynthetic(tk *token.Token) *TapeToken {
 	return &TapeToken{raw: *tk}
 }
 
-// Raw fills this token in from what the scanner read.
+// Raw sets t to the token tk read by the scanner, at index seq of the tape, and clears its group.
 func (t *TapeToken) Raw(tk token.Token, seq int) {
 	t.raw, t.Group, t.seq = tk, nil, seq
 }
 
-// Seq returns where this token stands on the tape.
+// Seq returns the token's index on the tape.
 //
-// A grouping pass turns a token into a group by hanging the group on it and
-// clearing the raw token, so a group token keeps the place the token it was
-// made from held -- which is where the group begins. Its own seq is therefore
-// the answer, and the group is only read where a token was made by the grouping
-// rather than drawn from the stream, which leaves seq at zero.
+// A token that became a group keeps the seq of the token it was made from, which is where the group begins.
+// Seq reads the group only when seq is zero, for a token made by the grouping and not read from the stream.
+// It returns 0 both for the first token of the stream and for a token with no index.
 func (t *TapeToken) Seq() int {
 	if t == nil {
 		return 0

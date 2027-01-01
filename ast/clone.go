@@ -67,8 +67,8 @@ func Clone(n Node) Node {
 	}
 }
 
-// cloneNode is Clone for a field, keeping a nil field nil rather than turning it
-// into a non-nil interface holding a nil pointer.
+// cloneNode clones the node in a field.
+// It returns nil for a nil field, and not a non-nil interface holding a nil pointer.
 func cloneNode(n Node) Node {
 	if n == nil {
 		return nil
@@ -90,8 +90,8 @@ func cloneKey(n MapKeyNode) MapKeyNode {
 	return cloned
 }
 
-// clone copies what every node carries. The path is dropped: it records where
-// the original stood, and a copy is being put somewhere else.
+// cloneBase copies the comments of a node.
+// It drops the path, which gives the place of the original and not of the copy.
 func cloneBase(n BaseNode) BaseNode {
 	return BaseNode{
 		Comment:     n.Comment.Clone(),

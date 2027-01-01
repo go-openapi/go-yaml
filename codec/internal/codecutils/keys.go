@@ -12,26 +12,25 @@ import (
 	"github.com/go-openapi/go-yaml/token"
 )
 
-// canonicalKey matches a decoded key named by its canonical spelling, however the document wrote it.
-// A Base64 is named by its canonical base64 text, so the same bytes written across lines make one key.
+// canonicalKey is implemented by a decoded key that returns its own canonical name.
+// A Base64 returns its canonical base64 text, so the same bytes written on one line or on several are one key.
 type canonicalKey interface {
 	Canonical() string
 }
 
 // SameMapKey reports whether two decoded keys are one key.
 //
-// It compares the resolved values, so the string "1.0" and the float 1.0 are two keys,
-// and a merge cannot override one with the other. Comparing the text made them one key (defect 69).
+// It compares the resolved values, and not the text,
+// so the string "1.0" and the float 1.0 are two keys, and a merge cannot override one with the other.
 // Only a MapSlice holds both keys: a map[string]any has already lost one of them before SameMapKey runs.
 //
 // The codec's mapKeyNodeToValue checks that a key is hashable before SameMapKey sees it,
 // so == on the interfaces cannot panic. The guard covers a MapSlice that a caller built by hand.
 //
-// Two Go values that == tells apart can still be one YAML key, and KeyIDOf
-// detects such a pair: YAML has one integer type, one float type and one timestamp
-// type, so int(1) and uint64(1) are one key, float32(0.5) and 0.5 are one,
-// and so are one instant in two zones. The parser refuses a mapping that
-// writes one such key twice, and a merge or MapSlice.Set has to agree with it.
+// Two Go values that are not == can still be one YAML key, and [KeyIDOf] gives them one name.
+// YAML has one integer type, one float type and one timestamp type:
+// int(1) and uint64(1) are one key, as are float32(0.5) and 0.5, and one instant in two zones.
+// The parser records such a pair in one mapping as a repeated key, and a merge or MapSlice.Set must agree with it.
 func SameMapKey(a, b any) bool {
 	if !HashableKey(a) || !HashableKey(b) {
 		return reflect.DeepEqual(a, b)
@@ -48,11 +47,10 @@ func SameMapKey(a, b any) bool {
 	return bNamed && aKind == bKind && aName == bName
 }
 
-// KeyIDOf returns the kind and the name a Go key is compared by in YAML, and
-// whether it is a scalar YAML has a kind for.
+// KeyIDOf returns the kind and the name that identify a Go key in YAML, and whether v is a scalar with a YAML kind.
 //
-// [ast.ComparedKeyName] gives a key node its identity, and KeyIDOf gives the same identity to the value the node
-// decodes to. TestAKeyNodeAndItsValueHaveOneIdentity checks that the two agree over the corpus.
+// It returns for a decoded value the same identity as [ast.ComparedKeyName] for its key node.
+// TestAKeyNodeAndItsValueHaveOneIdentity checks that the two agree over the corpus.
 //
 // The name of a key is:
 //
@@ -77,7 +75,7 @@ func KeyIDOf(v any) (token.KeyKind, string, bool) {
 	return NumberKey(v)
 }
 
-// ComparesByValue reports whether a decoded key can equal, as a YAML key, a key that a Go map lookup misses.
+// ComparesByValue reports whether a Go map lookup can miss a key equal to this one in YAML.
 //
 // Three kinds of key do:
 //
@@ -93,12 +91,11 @@ func ComparesByValue(key any) bool {
 	}
 }
 
-// SameKeyIn returns the key of m that equals key as a YAML key where a Go map lookup misses it,
-// and whether m holds one.
+// SameKeyIn returns the key of m that equals key in YAML and that a Go map lookup misses, and whether m holds one.
 //
-// SameKeyIn scans m, and the decoder calls it only on a merge.
-// The decoder builds uint64, int64 and float64 keys, which == compares by value,
-// so it scans only for the keys that ComparesByValue accepts.
+// It scans m, but only for a key that ComparesByValue accepts:
+// a map lookup finds the uint64, int64 and float64 keys the decoder builds.
+// The decoder calls it only for a merge.
 func SameKeyIn(m map[any]any, key any) (any, bool) {
 	if !ComparesByValue(key) {
 		return nil, false

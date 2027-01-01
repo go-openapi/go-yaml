@@ -1,52 +1,43 @@
 // SPDX-FileCopyrightText: Copyright 2025 go-swagger maintainers
 // SPDX-License-Identifier: Apache-2.0
 
-// Package tokenarena holds the tokens of a parse in chunks it can reuse.
+// Package tokenarena stores the tokens of a parse in chunks that it can reuse.
 //
-// EXPERIMENT (2026-08-30). Nothing here ships. The store the parser uses today
-// only grows: every token scanned stands until the parse ends, which is 34% of
-// what a parse of azure_swagger retains and the floor no progressive consumer
-// has got under.
+// The parser keeps its tokens in a [TokenArena].
+// Without reuse, every token scanned would stay in memory until the parse ends,
+// which was 34% of the memory a parse of azure_swagger retained.
 //
 // # The tape
 //
-// Tokens are held in chunks of a fixed size, in a list read front to back. The
-// parser says how far it has finished reading -- the tail -- and every chunk
-// entirely behind the tail goes on the free list to be filled again. Chunks are
-// never handed back to the collector while the arena lives, so a parse of any
-// length costs the chunks its widest moment needed and no more.
+// The arena holds tokens in chunks of a fixed size, in a list read front to back.
+// The parser calls [TokenArena.SetTail] to record how far it has finished reading: this position is the tail.
+// Every chunk entirely behind the tail goes on the free list, to be filled again.
+// The arena keeps its chunks until [TokenArena.Discard],
+// so a parse of any length allocates only the chunks needed at its widest moment.
 //
 // # What a pointer means here
 //
-// [TokenArena.Add] returns the address of a token inside a chunk, and that
-// address stays valid for as long as the arena does. What it points at does
-// not: once the chunk is recycled the address reads whatever was written there
-// next. Reading a token the parse has finished with is a bug in the caller and
-// this package will not report it -- see [TokenArena.Generation] for the check
-// the lab runs and the parser does not.
+// [TokenArena.Add] returns the address of a token inside a chunk, which stays valid as long as the arena does.
+// Its content does not: once the chunk is recycled, the address holds the token written there next.
+// A caller must not read a token the parse has finished with, and this package does not detect it.
+// Use [TokenArena.Generation] to check whether a chunk was refilled.
 //
 // # Two ways to hold what the tail has passed
 //
-// They are not the same mechanism at different scales. One works on the arena
-// and one works on chunks.
+// [TokenArena.Pin] applies to the whole arena, and [TokenArena.Save] to some chunks.
 //
-// [TokenArena.Pin] freezes recycling. The tail goes on being set and nothing is
-// reclaimed until the matching [TokenArena.Unpin], which lets the tail through
-// to where it had reached. It says nothing about which chunks matter; it says
-// not yet. A parse that pins before it starts and never unpins is the full
-// scan, holding everything, which is the mode the parser has today. A parse
-// that pins when a path search first matches records from there on.
+// [TokenArena.Pin] stops all recycling until the matching [TokenArena.Unpin].
+// The parser can still set the tail, and Unpin recycles every chunk the tail has passed in the meantime.
+// A parse that pins before it starts and never unpins holds every token, as a full scan does.
+// A parse that pins when a path search first matches keeps the tokens from there on.
 //
-// [TokenArena.Save] keeps the chunks holding one run of tokens, whatever the
-// tail does, until [TokenArena.Release] gives them back. A node spanning
-// several chunks saves all of them. Saves are counted per chunk, so two nodes
-// sharing a chunk both have to release it. Anchors use this, and so does a
-// parent held while its children are read: each child is forgotten as it goes
-// and the parent released after the last of them.
+// [TokenArena.Save] keeps the chunks of one run of tokens, wherever the tail is, until [TokenArena.Release].
+// A node that spans several chunks saves all of them.
+// Each chunk counts its saves, so two nodes that share a chunk must both release it.
+// Anchors use this, and so does a parent held while its children are read:
+// each child is recycled as it ends, and the parent is released after the last of them.
 //
-// Save and Release walk the chunks in hand rather than consulting an index. A
-// parse saves once per anchor and once per open level, which is rare enough
-// that a walk costs less than the map that would avoid it.
+// Save and Release look their chunks up in an index, so they cost only the chunks the run covers.
 package tokenarena
 
 import (
@@ -56,63 +47,61 @@ import (
 
 // Chunk sizes, in tokens.
 const (
-	// MinChunk is small enough that a document of a few lines pays little for
-	// the one chunk it needs.
+	// MinChunk is small, so that a document of a few lines pays little for its only chunk.
 	MinChunk = 32
-	// MaxChunk bounds a chunk at 14 kB of tokens, so a document's first
-	// allocation is never large and the tail moves in fine steps.
+	// MaxChunk limits a chunk to 18 kB of the parser's tokens, which take 72 bytes each.
+	// A document's first allocation is then never large, and the tail frees memory in small steps.
 	MaxChunk = 256
-	// bytesPerToken is what a token costs in source, near enough. The corpus
-	// runs from 6.0 to 15.3 and the stress documents from 1.0 to 194.3, so this
-	// sizes the common case and is wrong for the extremes either way.
+	// bytesPerToken is the approximate length of a token in the source.
+	// The corpus runs from 6.0 to 15.3 and the stress documents from 1.0 to 194.3,
+	// so this value fits the common case and is wrong for the extremes.
 	bytesPerToken = 8
 )
 
 // SizeFor returns the chunk size to use for a document of n bytes.
 //
-// A chunk holds a quarter of what the document is guessed to need, held between
-// [MinChunk] and [MaxChunk]: a short document does not pay for a chunk it will
-// use a tenth of, and a long one takes more chunks rather than one large one.
+// A chunk holds a quarter of the estimated number of tokens, between [MinChunk] and [MaxChunk].
+// A short document does not pay for a chunk it would use a tenth of,
+// and a long one takes more chunks instead of one large one.
 func SizeFor(n int) int {
 	return min(max(n/bytesPerToken/4, MinChunk), MaxChunk)
 }
 
-// Chunk holds a run of tokens at addresses that do not move.
+// Chunk holds consecutive tokens at addresses that do not move.
 type Chunk[T any] struct {
 	next, prev *Chunk[T]
 
 	// base is the sequence number of buf[0].
 	base int
-	// pos is how many of buf have been handed out.
+	// pos is the number of tokens in buf.
 	pos int
-	// saves counts the runs saved that fall in this chunk. Above zero it is
-	// never recycled, whatever the tail says.
+	// saves counts the saved runs that cover this chunk.
+	// Above zero, the chunk is never recycled, wherever the tail is.
 	saves int
-	// onSaved records that the chunk stands on the saved list, so Release finds it there without a search.
+	// onSaved records that the chunk is on the saved list, so that Release can tell without a search.
 	onSaved bool
-	// generation counts how many times this chunk has been filled. The lab
-	// reads it to catch a token read after the chunk was reused; the parser
-	// does not read it at all.
+	// generation counts how many times this chunk has been refilled.
+	// Use it to detect a token read after its chunk was reused.
 	generation int
 
-	// buf is allocated once and written by index. It never grows, which is what
-	// keeps the addresses handed out of it valid.
+	// buf is allocated once and written by index.
+	// It never grows, so the addresses [TokenArena.Add] returned stay valid.
 	buf []T
 }
 
 // Base returns the sequence number of this chunk's first token.
 func (c *Chunk[T]) Base() int { return c.base }
 
-// Len returns how many tokens this chunk holds.
+// Len returns the number of tokens in this chunk.
 func (c *Chunk[T]) Len() int { return c.pos }
 
-// Generation returns how many times this chunk has been filled.
+// Generation returns how many times this chunk has been refilled.
 func (c *Chunk[T]) Generation() int { return c.generation }
 
 // list is a doubly linked list of chunks.
 //
-// Doubly linked because a chunk is moved out of the middle of the tape when it
-// is pinned, and a singly linked list cannot do that without walking to it.
+// It is doubly linked because Release removes a chunk from the middle of the saved list.
+// A singly linked list would have to be walked up to that chunk.
 type list[T any] struct {
 	head, tail *Chunk[T]
 	n          int
@@ -150,7 +139,7 @@ func (l *list[T]) remove(c *Chunk[T]) {
 	l.n--
 }
 
-// holds reports whether c is on this list.
+// popFront removes the first chunk of the list and returns it, or returns nil if the list is empty.
 func (l *list[T]) popFront() *Chunk[T] {
 	c := l.head
 	if c == nil {
@@ -163,44 +152,43 @@ func (l *list[T]) popFront() *Chunk[T] {
 
 // TokenArena holds the tokens of one parse.
 //
-// The zero value is not usable; take one from [New].
+// The zero value is not usable.
+// Call [New].
 type TokenArena[T any] struct {
 	chunkSize int
 
 	// live holds the chunks the parse is reading and writing, oldest first.
-	// free holds chunks entirely behind the tail, ready to be filled again.
-	// saved holds chunks the tail has passed that a Save is keeping.
+	// free holds the chunks entirely behind the tail, ready to be refilled.
+	// saved holds the chunks the tail has passed and a Save keeps.
 	//
-	// saved is a list of its own rather than a mark on live, because the sweep
-	// walks live from the front and stops at the first chunk it may not take.
-	// Leaving saved chunks in the way would lengthen that walk every time it
-	// ran, and anchors_many holds four thousand anchors.
+	// saved is a separate list and not a mark on live,
+	// because sweep walks live from the front and stops at the first chunk it cannot take.
+	// Saved chunks left in live would lengthen every walk, and anchors_many holds four thousand anchors.
 	live, free, saved list[T]
 
-	// head is the chunk being written to.
+	// head is the chunk that Add writes to.
 	head *Chunk[T]
-	// next is the sequence number the next token added will take.
+	// next is the sequence number of the next token to add.
 	next int
-	// tail is the sequence number below which the parse is finished reading.
-	// It is recorded whatever frozen says; only the sweeping stops.
+	// tail is the sequence number below which the parse has finished reading.
+	// SetTail updates it even when frozen is above zero, which only stops sweep.
 	tail int
-	// frozen counts the pins held. Above zero, nothing is recycled.
+	// frozen counts the pins in place.
+	// Above zero, nothing is recycled.
 	frozen int
 
 	stats Stats
-	// released counts the chunks that have joined the free list, over the whole
-	// life of the arena.
+	// released counts the chunks put on the free list over the whole life of the arena.
 	released int
 
-	// byIndex finds the chunk holding a sequence without walking the lists.
-	// grow is called only when the chunk in hand is full, so every chunk but
-	// that one holds exactly chunkSize tokens and a chunk's base is always a
-	// multiple of it: the chunk holding seq is byIndex[seq/chunkSize].
+	// byIndex finds the chunk that holds a sequence number without walking the lists.
+	// Add calls grow only when the current chunk is full,
+	// so every other chunk holds exactly chunkSize tokens and the base of a chunk is always a multiple of chunkSize.
+	// The chunk that holds seq is then byIndex[seq/chunkSize].
 	//
-	// An entry is set when a chunk is filled and cleared when it joins the free
-	// list, so a lookup finds the chunks that are live or saved and no others,
-	// which is what chunkOf answers. It costs one pointer per chunk of the
-	// document -- 3 kB for citm_catalog.
+	// grow sets an entry, and freeChunk clears it when the chunk joins the free list,
+	// so chunkOf finds only the chunks that are live or saved.
+	// The index costs one pointer per chunk of the document: 3 kB for citm_catalog.
 	byIndex []*Chunk[T]
 }
 
@@ -209,12 +197,11 @@ func New[T any](size int) *TokenArena[T] {
 	return &TokenArena[T]{chunkSize: max(size, 1)}
 }
 
-// Add copies tk into the arena and returns where it now stands, along with its
-// sequence number.
+// Add copies v into the arena, and returns its address there and its sequence number.
 //
-// The address is valid for the life of the arena. What it holds is valid until
-// the chunk it sits in is recycled, which happens once the tail has passed it
-// and nothing has pinned it.
+// The address is valid for the life of the arena.
+// Its content is valid until the chunk is recycled,
+// which happens once the tail has passed it and no Pin or Save keeps it.
 func (a *TokenArena[T]) Add(v T) (*T, int) {
 	if a.head == nil || a.head.pos == len(a.head.buf) {
 		a.grow()
@@ -231,8 +218,8 @@ func (a *TokenArena[T]) Add(v T) (*T, int) {
 	return held, seq
 }
 
-// grow puts a fresh chunk at the head of the tape, reusing one where the free
-// list has it.
+// grow adds an empty chunk to the end of the live list.
+// It takes one from the free list, or allocates one.
 func (a *TokenArena[T]) grow() {
 	c := a.free.popFront()
 	switch c {
@@ -253,12 +240,10 @@ func (a *TokenArena[T]) grow() {
 	observe(&a.stats, a)
 }
 
-// SetTail records that the parse has finished reading every token below seq,
-// and recycles what that releases.
+// SetTail records that the parse has finished reading every token below seq, and recycles the chunks this frees.
 //
-// Only the parser knows this. The arena holds and reuses; it never decides what
-// is finished with. The tail is recorded whether or not a pin is held, so
-// unpinning reclaims everything the tail passed while it was frozen.
+// Only the parser can tell which tokens it has finished reading.
+// SetTail records the tail even under a pin, so that Unpin recycles every chunk the tail passed in the meantime.
 func (a *TokenArena[T]) SetTail(seq int) {
 	if seq > a.tail {
 		a.tail = seq
@@ -266,8 +251,8 @@ func (a *TokenArena[T]) SetTail(seq int) {
 	a.sweep()
 }
 
-// sweep moves the chunks the tail has passed off the live list, to be filled
-// again or to be kept where a Save asked for it.
+// sweep moves the chunks the tail has passed from the live list to the free list,
+// or to the saved list if a Save keeps them.
 func (a *TokenArena[T]) sweep() {
 	if a.frozen > 0 {
 		return
@@ -275,8 +260,8 @@ func (a *TokenArena[T]) sweep() {
 
 	for c := a.live.head; c != nil; {
 		next := c.next
-		// The chunk being written to stays whatever the tail says, and a chunk
-		// holding anything at or above the tail is still being read.
+		// Keep the chunk that Add writes to, wherever the tail is.
+		// Also keep a chunk with a token at or above the tail, because the parse is still reading it.
 		if c == a.head || c.base+c.pos > a.tail {
 			break
 		}
@@ -295,20 +280,19 @@ func (a *TokenArena[T]) sweep() {
 	observe(&a.stats, a)
 }
 
-// Pin freezes recycling where the tail now stands.
+// Pin stops all recycling until the matching Unpin.
 //
-// The tail goes on being set; nothing is reclaimed until the matching Unpin.
-// Pins count, so two callers may freeze and the tape moves again when the last
-// of them lets go.
+// The parser can still set the tail.
+// Pins are counted: recycling resumes when the last one is removed.
 //
-// A parse that pins before reading anything and never unpins holds the whole
-// document, which is what a full scan is.
+// A parse that pins before reading anything and never unpins holds the whole document, as a full scan does.
 func (a *TokenArena[T]) Pin() {
 	a.frozen++
 	a.stats.Pins++
 }
 
-// Unpin gives back one Pin, and lets the tail through to where it reached.
+// Unpin removes one Pin.
+// When none is left, it recycles the chunks the tail has passed.
 func (a *TokenArena[T]) Unpin() {
 	if a.frozen == 0 {
 		return
@@ -317,18 +301,15 @@ func (a *TokenArena[T]) Unpin() {
 	a.sweep()
 }
 
-// Frozen reports whether recycling is held by a pin.
+// Frozen reports whether a pin stops recycling.
 func (a *TokenArena[T]) Frozen() bool { return a.frozen > 0 }
 
-// Save keeps every chunk holding a token in [from, to] out of recycling until
-// Release, and returns how many chunks that is.
+// Save keeps every chunk that holds a token in [from, to] until Release, and returns the number of these chunks.
 //
-// A node whose tokens run over several chunks saves all of them. Saves count
-// per chunk, so a chunk holding two saved runs is kept until both release it.
+// Each chunk counts its saves, so a chunk that holds two saved runs is kept until both are released.
 //
-// It walks the chunks in hand. Save the run when the node that needs it is
-// complete, while the tail has not yet passed its start -- hold the tail with
-// Pin while the node is read, and Save and Unpin when it closes.
+// Save a node's run while the tail has not yet passed its start.
+// To save a node once it is complete, call Pin before reading it, then Save and Unpin at its end.
 func (a *TokenArena[T]) Save(from, to int) int {
 	var n int
 	a.eachChunkIn(from, to, func(c *Chunk[T]) {
@@ -341,11 +322,10 @@ func (a *TokenArena[T]) Save(from, to int) int {
 	return n
 }
 
-// Release gives back one Save of the chunks holding [from, to], and returns how
-// many chunks it let go of altogether.
+// Release undoes one Save of the chunks that hold [from, to], and returns the number of chunks it put on the free list.
 //
-// A chunk saved twice is kept until the second release. One the tail has
-// already passed joins the free list as its last save leaves it.
+// A chunk saved twice is kept until the second release.
+// If the tail has already passed a chunk, its last release puts it on the free list.
 func (a *TokenArena[T]) Release(from, to int) int {
 	var n int
 	a.eachChunkIn(from, to, func(c *Chunk[T]) {
@@ -367,11 +347,11 @@ func (a *TokenArena[T]) Release(from, to int) int {
 	return n
 }
 
-// ReleaseAll gives back every save at once.
+// ReleaseAll undoes every Save.
 //
-// A document boundary is where this belongs: an alias names its anchor within
-// one document, so what that document's anchors saved is finished with when the
-// document is. Call it only where nothing holds those tokens any more.
+// Call it at the end of a document:
+// an alias refers to an anchor of its own document, so the tokens saved for anchors are no longer needed.
+// Call it only when nothing holds those tokens any more.
 func (a *TokenArena[T]) ReleaseAll() {
 	for c := a.saved.popFront(); c != nil; c = a.saved.popFront() {
 		c.saves, c.onSaved = 0, false
@@ -382,11 +362,12 @@ func (a *TokenArena[T]) ReleaseAll() {
 	}
 }
 
-// eachChunkIn calls do for every chunk in hand holding a token in [from, to].
+// eachChunkIn calls do for every live or saved chunk that holds a token in [from, to].
 //
-// It looks the chunks up in byIndex, which holds exactly the live and saved ones, so it costs the chunks the
-// run covers. Walking the lists instead cost every chunk in hand, and a pin keeps them all: holdRun saves one
-// token for each collection, so a walk under an anchor or a kept node was quadratic in the node's size.
+// It looks the chunks up in byIndex, so it costs only the chunks the run covers.
+// Do not walk the lists instead: that costs every chunk the arena holds, and a pin keeps them all.
+// holdRun saves one token for each collection,
+// so a walk under an anchor or a kept node would be quadratic in the node's size.
 func (a *TokenArena[T]) eachChunkIn(from, to int, do func(*Chunk[T])) {
 	from = max(from, 0)
 	last := min(to/a.chunkSize, len(a.byIndex)-1)
@@ -399,8 +380,7 @@ func (a *TokenArena[T]) eachChunkIn(from, to int, do func(*Chunk[T])) {
 	}
 }
 
-// chunkOf returns the chunk holding seq, wherever it stands, or nil where none
-// does any more.
+// chunkOf returns the live or saved chunk that holds seq, or nil if there is none.
 func (a *TokenArena[T]) chunkOf(seq int) *Chunk[T] {
 	at := seq / a.chunkSize
 	if seq < 0 || at >= len(a.byIndex) {
@@ -415,7 +395,7 @@ func (a *TokenArena[T]) chunkOf(seq int) *Chunk[T] {
 	return c
 }
 
-// index records where a chunk's run of sequences may be found.
+// index adds c to byIndex, at the entry of its sequence numbers.
 func (a *TokenArena[T]) index(c *Chunk[T]) {
 	at := c.base / a.chunkSize
 	for len(a.byIndex) <= at {
@@ -424,11 +404,10 @@ func (a *TokenArena[T]) index(c *Chunk[T]) {
 	a.byIndex[at] = c
 }
 
-// freeChunk puts a chunk on the free list and counts it.
+// freeChunk puts c on the free list and counts it in released.
 //
-// The chunk stops answering for its run here rather than when it is filled
-// again: a caller asking what holds a sequence is asking whether the arena
-// still holds it, and once a chunk is free the answer is no.
+// It also removes c from byIndex at once, and not when the chunk is refilled,
+// so that a lookup finds only the tokens the arena still holds.
 func (a *TokenArena[T]) freeChunk(c *Chunk[T]) {
 	if at := c.base / a.chunkSize; at < len(a.byIndex) && a.byIndex[at] == c {
 		a.byIndex[at] = nil
@@ -437,20 +416,18 @@ func (a *TokenArena[T]) freeChunk(c *Chunk[T]) {
 	a.released++
 }
 
-// Released counts the chunks the arena has let go of, over the whole of its
-// life. A caller keeping state beside the tape reads it to know whether
-// anything can have died since it last looked, which is one integer against
-// walking what it holds.
+// Released returns the number of chunks the arena has put on the free list over its whole life.
+// A caller that keeps state for the tokens compares it with the last value it read.
+// If it has not changed, no token was recycled, and the caller does not need to check its state.
 func (a *TokenArena[T]) Released() int { return a.released }
 
-// Len returns how many tokens have been added.
+// Len returns the number of tokens added.
 func (a *TokenArena[T]) Len() int { return a.stats.Tokens }
 
-// All yields every token the arena still holds, in the order they were added.
+// All yields every token of the live chunks, in the order they were added.
 //
-// It walks the live chunks, so it yields what has not been recycled or saved
-// away. Under a pin held for the whole parse nothing leaves the live list and
-// this is the whole stream, which is what a full scan reads.
+// It skips the tokens that were recycled, and those in a chunk that the tail has passed and a Save keeps.
+// Under a pin held for the whole parse, every chunk stays live and All yields the whole stream.
 func (a *TokenArena[T]) All() iter.Seq[*T] {
 	return func(yield func(*T) bool) {
 		for c := a.live.head; c != nil; c = c.next {
@@ -463,12 +440,10 @@ func (a *TokenArena[T]) All() iter.Seq[*T] {
 	}
 }
 
-// At returns the token seq stands at, or nil where the chunk holding it has
-// been recycled.
+// At returns the token with sequence number seq, or nil if its chunk has been recycled.
 //
-// The parser does not read tokens this way -- it holds the addresses [Add] gave
-// it -- so this is for tests, and for a caller that wants to be told rather
-// than to read stale data.
+// Reading through the address that [TokenArena.Add] returned does not detect a recycled chunk.
+// At does.
 func (a *TokenArena[T]) At(seq int) *T {
 	c := a.chunkOf(seq)
 	if c == nil {
@@ -478,11 +453,11 @@ func (a *TokenArena[T]) At(seq int) *T {
 	return &c.buf[seq-c.base]
 }
 
-// Generation returns how many times the chunk holding seq has been filled, and
-// false where no live chunk holds it.
+// Generation returns how many times the chunk that holds seq has been refilled,
+// and false if no live or saved chunk holds it.
 //
-// A caller holding a token from generation g may check it is still reading what
-// it was given. The lab does; the parser does not, and pays nothing for it.
+// A caller can compare it with an earlier result to check that its token was not overwritten.
+// The parser only reads the second result, to check that the arena still holds a token.
 func (a *TokenArena[T]) Generation(seq int) (int, bool) {
 	c := a.chunkOf(seq)
 	if c == nil {
@@ -492,18 +467,17 @@ func (a *TokenArena[T]) Generation(seq int) (int, bool) {
 	return c.generation, true
 }
 
-// Discard empties the arena, letting the collector take every chunk.
+// Discard empties the arena and drops every chunk, so that the garbage collector can free them.
 //
-// [TokenArena.Reset] and the tail's recycling keep the chunks for the arena,
-// so Discard is the only method that gives the memory up.
+// It is the only method that frees memory: [TokenArena.Reset] and [TokenArena.SetTail] keep the chunks for reuse.
 func (a *TokenArena[T]) Discard() {
 	*a = TokenArena[T]{chunkSize: a.chunkSize}
 }
 
-// Reset empties the arena for another stream and puts every chunk it holds on the free list,
-// so the tokens added next fill those chunks instead of new ones. Sequence numbers start again at 0.
+// Reset empties the arena for another stream and puts every chunk on the free list, for the next tokens to fill.
+// Sequence numbers start again at 0.
 //
-// Every token Add returned before Reset is invalid afterwards, because its chunk is filled again.
+// Do not use a token that Add returned before Reset: its chunk will be refilled.
 func (a *TokenArena[T]) Reset() {
 	for _, l := range []*list[T]{&a.live, &a.saved} {
 		for c := l.popFront(); c != nil; c = l.popFront() {
@@ -515,7 +489,7 @@ func (a *TokenArena[T]) Reset() {
 	*a = TokenArena[T]{chunkSize: a.chunkSize, free: a.free, byIndex: a.byIndex[:0]}
 }
 
-// Stats reports what this arena has done.
+// Stats returns the counters of this arena.
 func (a *TokenArena[T]) Stats() Stats {
 	out := a.stats
 	out.ChunkSize = a.chunkSize
@@ -531,35 +505,34 @@ func (a *TokenArena[T]) Stats() Stats {
 	return out
 }
 
-// Stats is what an arena has held and what holding it cost.
+// Stats holds the counters of an arena: its tokens, its chunks and their memory.
 type Stats struct {
-	// Tokens is how many were added.
+	// Tokens is the number of tokens added.
 	Tokens int
-	// ChunkSize is how many tokens one chunk holds.
+	// ChunkSize is the number of tokens in a full chunk.
 	ChunkSize int
-	// Allocated is how many chunks were taken from the collector, and Recycled
-	// how many were filled again from the free list. The second against the
-	// sum is how well the tape is reclaiming.
+	// Allocated counts the chunks allocated, and Recycled the chunks refilled from the free list.
+	// The share of Recycled in their sum measures how well the arena reuses its chunks.
 	Allocated int
 	Recycled  int
-	// Bytes is what the allocated chunks cost. Recycling one does not add to
-	// it, which is the point of the whole thing.
+	// Bytes is the size of the allocated chunks.
+	// Recycling a chunk does not add to it.
 	Bytes int
-	// Live, Free and Saved are the lists as they stand now. Saved counts the
-	// chunks a Save is keeping, wherever they are.
+	// Live, Free and Saved are the current numbers of chunks.
+	// Saved counts the chunks that a Save keeps, on the live list or on the saved list.
 	Live, Free, Saved int
-	// LiveHigh, FreeHigh and SavedHigh are the most each has held. LiveHigh is
-	// what the parse needed to read at once, and SavedHigh what its saves cost.
+	// LiveHigh, FreeHigh and SavedHigh are the longest each list has been.
+	// LiveHigh measures how much the parse needed to read at once, and SavedHigh the cost of its saves.
 	LiveHigh, FreeHigh, SavedHigh int
-	// Pins counts the freezes taken and Saves the runs saved.
+	// Pins counts the calls to Pin, and Saves the calls to Save.
 	Pins, Saves int
-	// Visited counts the chunks Save and Release looked at, which is the chunks their runs cover.
+	// Visited counts the chunks Save and Release looked up, which are the chunks their runs cover.
 	Visited int
-	// Frozen says a pin is held now, so nothing is being recycled.
+	// Frozen reports whether a pin currently stops recycling.
 	Frozen bool
 }
 
-// observe records the high-water marks.
+// observe updates LiveHigh, FreeHigh and SavedHigh.
 func observe[T any](s *Stats, a *TokenArena[T]) {
 	s.LiveHigh = max(s.LiveHigh, a.live.len())
 	s.FreeHigh = max(s.FreeHigh, a.free.len())

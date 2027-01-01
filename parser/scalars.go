@@ -75,9 +75,9 @@ func (p *Parser) parseTokenNode(ctx context, tk *group.TapeToken) (ast.Node, err
 	return p.resolveTimestamp(ctx, tk, node), nil
 }
 
-// parseScalarValue builds the scalar node tk opens.
+// parseScalarValue builds the scalar node that starts at tk.
 //
-// It returns a node or an error, never neither, so a caller has no nil node to check for.
+// It always returns a node or an error, so a caller does not need to check for a nil node.
 func (p *Parser) parseScalarValue(ctx context, tk *group.TapeToken) (ast.ScalarNode, error) {
 	if tk.Group != nil {
 		switch tk.GroupType() {
@@ -124,7 +124,7 @@ func (p *Parser) parseScalarValue(ctx context, tk *group.TapeToken) (ast.ScalarN
 	case token.FloatType:
 		return newFloatNode(ctx, tk)
 	case token.InfinityType, token.NanType:
-		// A written tag decides what the scalar is, so jsonNumberless checks a tagged one once the tag resolves.
+		// A written tag sets the scalar's type, so jsonNumberless checks a tagged one once the tag resolves.
 		if p.opts.jsonCompatible && !p.descent.isTagged(tk.RawToken()) {
 			return nil, yamlerrors.NewNotJSON(
 				"JSON has no number for "+tk.RawToken().Value, tk.RawToken())
@@ -140,8 +140,9 @@ func (p *Parser) parseScalarValue(ctx context, tk *group.TapeToken) (ast.ScalarN
 		// A scalar tag with no value, as in "key: !!str," or "!!str : value".
 		return p.parseScalarTag(ctx)
 	case token.AliasType:
-		// The grouper joins a '*' to its name only where no property stands in front of it, so a '*' reaching here
-		// follows an anchor or a tag. c-ns-alias-node takes neither: "&a *b" and "!!bool *TRUE" are refused.
+		// The grouper joins a '*' to its name only when no property comes before it,
+		// so a '*' found here follows an anchor or a tag.
+		// c-ns-alias-node allows neither, so "&a *b" and "!!bool *TRUE" are errors.
 		return nil, yamlerrors.NewSyntax("an alias cannot carry an anchor or a tag", tk.RawToken())
 	default:
 		// nothing to do
@@ -149,11 +150,12 @@ func (p *Parser) parseScalarValue(ctx context, tk *group.TapeToken) (ast.ScalarN
 	return nil, yamlerrors.NewSyntax(fmt.Sprintf("found %q where a scalar is expected", tk.RawToken().Value), tk.RawToken())
 }
 
-// resolveTimestamp tags a plain scalar as a timestamp where YAML 1.1 resolves one, and returns node otherwise.
+// resolveTimestamp returns node under an implicit "!!timestamp" tag when YAML 1.1 resolves it to a timestamp.
+// Otherwise it returns node unchanged.
 //
-// A timestamp, tag:yaml.org,2002:timestamp, is a 1.1 type. The 1.2 core schema resolves no timestamp,
-// so under 1.2 "a: 2001-12-14" is a string.
-// As for the merge key, the version the document declares decides, and WithYAMLVersion applies where it declares none.
+// A timestamp, tag:yaml.org,2002:timestamp, is a 1.1 type.
+// The 1.2 core schema resolves no timestamp, so under 1.2 "a: 2001-12-14" is a string.
+// As for the merge key, the version comes from the document's "%YAML" line, or from [WithYAMLVersion] without one.
 //
 // The tag is marked implicit, so a renderer writing the document back leaves it off.
 // The decoder and ToJSON read the tag's URI, so a timestamp needs no token type of its own.
@@ -162,12 +164,13 @@ func (p *Parser) parseScalarValue(ctx context, tk *group.TapeToken) (ast.ScalarN
 // So is the content of a block scalar, which section 10.2.1.2 types tag:yaml.org,2002:str.
 // The scanner cuts that content as a plain String token, so the inBlockScalar check tells the two apart.
 //
-// Resolution types an untagged scalar only. A written tag types the scalar itself, even a tag that resolves to nothing,
+// Only an untagged scalar resolves.
+// A written tag types its scalar, even a tag that resolves to nothing,
 // so "!a 2001-12-14" is a string with the local tag "!a", and "!!str &x 2001-12-14" a string.
-// parseTagValue marks the scalar its tag stands on, and the isTagged check leaves that scalar alone.
-// A tag on a collection marks no scalar, so a timestamp inside a tagged collection still resolves.
+// parseTagValue records the scalar under its tag, and the isTagged check excludes it here.
+// A tag on a collection records no scalar, so a timestamp inside a tagged collection still resolves.
 //
-// token.ParseTimestamp defines which spellings are timestamps.
+// token.ParseTimestamp defines the accepted formats.
 func (p *Parser) resolveTimestamp(ctx context, tk *group.TapeToken, node ast.ScalarNode) ast.Node {
 	if tk.Type() != token.StringType || p.descent.inBlockScalar() || p.descent.isTagged(tk.RawToken()) ||
 		p.schemaInForce() != token.Schema11 {
@@ -181,8 +184,8 @@ func (p *Parser) resolveTimestamp(ctx context, tk *group.TapeToken, node ast.Sca
 		return node
 	}
 
-	// A tag token the document did not write, at the scalar's position, so the node is shaped like any other tagged node.
-	// It is built and not inserted into the stream, where the descent would read it again.
+	// Build a tag token at the scalar's position, so the node has the same shape as any other tagged node.
+	// Do not insert it into the stream, where the descent would read it again.
 	at := tk.RawToken()
 	marker := token.Tag(string(token.TimestampTag), string(token.TimestampTag), at.Position)
 
@@ -192,8 +195,8 @@ func (p *Parser) resolveTimestamp(ctx context, tk *group.TapeToken, node ast.Sca
 	tag.Value = node
 	tag.SetPathNode(ctx.path)
 
-	// The tag is handed over like a written tag on a scalar.
-	// parseToken leaves a TagNode to hand itself over, so without this a walk sees the entry with no value.
+	// Pass the tag to the walk like a written tag on a scalar.
+	// parseToken does not pass a TagNode, so without this a walk receives no value for the entry.
 	p.enter(ctx, tag, KindTag)
 	p.leave(ctx, tag)
 
@@ -216,7 +219,7 @@ func (p *Parser) parseLiteral(ctx context) (*ast.LiteralNode, error) {
 		node.Value = value
 		return node, nil
 	}
-	// The content belongs to the literal, so the walk does not hand it over as a value of its own.
+	// The content belongs to the literal, so stop the walk from passing it as a separate value.
 	loud := p.quiet()
 	doneLiteral := p.descent.enterLiteral()
 	value, err := p.parseToken(ctx, tk)
@@ -237,10 +240,9 @@ func (p *Parser) parseLiteral(ctx context) (*ast.LiteralNode, error) {
 	return node, nil
 }
 
-// handNull builds the null node for a missing value and hands it to the walk.
+// handNull builds the null node for a missing value and passes it to the walk.
 //
-// The null is built from a token the stream does not hold,
-// so it never passes through parseToken, which hands the other nodes over.
+// The null's token is not in the stream, so the null does not go through parseToken, which passes the other nodes.
 func (p *Parser) handNull(ctx context, tk *group.TapeToken) (ast.Node, error) {
 	node, err := newNullNode(ctx, tk)
 	if err != nil {

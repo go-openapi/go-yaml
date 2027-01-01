@@ -7,11 +7,11 @@ package probe
 
 import "sync"
 
-// Enabled says whether this build counts anything.
+// Enabled reports whether this build counts anything.
 const Enabled = true
 
-// samplesKept is how many failures of one invariant are described. Enough to
-// see a shape, few enough that a broken invariant does not fill a terminal.
+// samplesKept is the number of failures described for one invariant.
+// It is enough to see a pattern without filling the terminal.
 const samplesKept = 8
 
 var (
@@ -27,7 +27,8 @@ func Count(name string, n int64) {
 	mx.Unlock()
 }
 
-// Check records one test of the invariant named name and whether it held.
+// Check records one test of the invariant named name, and whether it held.
+// It calls detail only for the first failures, up to samplesKept.
 func Check(name string, ok bool, detail func() string) {
 	mx.Lock()
 	defer mx.Unlock()
@@ -52,7 +53,7 @@ func Max(name string, n int64) {
 	mx.Unlock()
 }
 
-// Counts returns what Count recorded, by name.
+// Counts returns the values that [Count] and [Max] recorded, by name.
 func Counts() map[string]int64 {
 	mx.Lock()
 	defer mx.Unlock()
@@ -65,7 +66,7 @@ func Counts() map[string]int64 {
 	return out
 }
 
-// Checks returns what Check recorded, by name.
+// Checks returns the results that [Check] recorded, by name.
 func Checks() map[string]Invariant {
 	mx.Lock()
 	defer mx.Unlock()
@@ -78,7 +79,7 @@ func Checks() map[string]Invariant {
 	return out
 }
 
-// Reset drops everything recorded so far.
+// Reset clears everything recorded so far.
 func Reset() {
 	mx.Lock()
 	counts = map[string]int64{}

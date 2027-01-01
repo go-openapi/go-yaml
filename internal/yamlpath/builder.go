@@ -29,7 +29,8 @@ func (b *PathBuilder) Recursive(selector string) *PathBuilder {
 	return b
 }
 
-// Child adds '.name', the entry of a mapping called name. A name holding '.' or '*' is quoted.
+// Child adds '.name', the entry of a mapping called name.
+// It quotes a name that holds '.' or '*'.
 func (b *PathBuilder) Child(name string) *PathBuilder {
 	return b.child(b.normalizeSelectorName(name))
 }

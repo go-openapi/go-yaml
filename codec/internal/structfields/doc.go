@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2025 go-swagger maintainers
 // SPDX-License-Identifier: Apache-2.0
 
-// Package structfields reads the fields a Go struct type shows to the codec: the name each is written under, its
-// `yaml` flags, and the fields an embedded or `,inline` struct promotes.
+// Package structfields reads the fields of a Go struct type for the codec:
+// the key name of each field, its `yaml` flags, and the fields an embedded or `,inline` struct promotes.
 //
 // [Mode] selects the tags read: `yaml` alone, as go.yaml.in/yaml/v3 does, or with encoding/json's rules added for
 // [github.com/go-openapi/go-yaml/codec.UseJSONTags] and [github.com/go-openapi/go-yaml/codec.UseInferredNames].

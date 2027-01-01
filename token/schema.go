@@ -41,11 +41,10 @@ var (
 		"Off",
 		"OFF",
 	}
-	// reservedInfKeywords spells the 1.2 core schema's float production
-	// `[-+]? ( \.inf | \.Inf | \.INF )`, so the sign is optional and may be a
-	// "+". reservedNanKeywords carries no sign because the production for a NaN
-	// is `\.nan | \.NaN | \.NAN` and admits none: "+.nan" is a string here, in
-	// go.yaml.in/yaml/v3 and in libfyaml alike.
+	// reservedInfKeywords lists the infinities of the 1.2 core schema, `[-+]? ( \.inf | \.Inf | \.INF )`.
+	// The sign is optional and may be a "+".
+	// reservedNanKeywords has no sign, because the production for a NaN, `\.nan | \.NaN | \.NAN`, allows none:
+	// "+.nan" is a string here, in go.yaml.in/yaml/v3 and in libfyaml.
 	reservedInfKeywords = []string{
 		".inf",
 		".Inf",
@@ -65,12 +64,12 @@ var (
 	// reservedKeywordTypes maps each keyword YAML 1.2 resolves to a type of its
 	// own -- null, true, .inf, .nan -- to that type.
 	reservedKeywordTypes = map[string]Type{}
-	// reservedEncKeywordTypes holds every keyword of either schema: reservedKeywordTypes and
-	// reservedLegacyBoolKeywords. IsNeedQuoted quotes a string that spells one.
+	// reservedEncKeywordTypes holds every keyword of either schema:
+	// reservedKeywordTypes and reservedLegacyBoolKeywords.
+	// IsNeedQuoted quotes a string equal to one of them.
 	reservedEncKeywordTypes = map[string]Type{}
-	// reserved11KeywordTypes is reservedKeywordTypes with YAML 1.1's spellings
-	// of true and false added: "no" and "off" name the boolean there and a
-	// string here.
+	// reserved11KeywordTypes is reservedKeywordTypes plus YAML 1.1's spellings of true and false:
+	// "no" and "off" are booleans under 1.1 and strings under 1.2.
 	reserved11KeywordTypes = map[string]Type{}
 	// boolValues maps each spelling of a boolean, under either schema, to its value. No spelling is true under
 	// one schema and false under the other, so ParseBool needs no schema, only a BoolType token.
@@ -101,7 +100,7 @@ const (
 	Schema11
 )
 
-// keywordTypes is the keyword table schema resolves against.
+// keywordTypes returns the keyword table of schema.
 func keywordTypes(schema Schema) map[string]Type {
 	if schema == Schema11 {
 		return reserved11KeywordTypes

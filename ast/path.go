@@ -16,8 +16,7 @@ const (
 	pathKey pathKind = iota
 	// pathIndex steps into a sequence by position.
 	pathIndex
-	// pathLiteral holds a whole path already written out. The root "$" is one,
-	// and so is anything [PathNode.Literal] is handed.
+	// pathLiteral holds a whole path already written out: the root "$", or the text given to [PathNode.Literal].
 	pathLiteral
 )
 
@@ -77,7 +76,7 @@ func (p *PathNode) String() string {
 	return b.String()
 }
 
-// width is how many bytes the rendered path takes, so String allocates once.
+// width returns the length of the rendered path in bytes, so that String allocates once.
 func (p *PathNode) width() int {
 	var n int
 	for step := p; step != nil; step = step.parent {

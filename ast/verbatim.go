@@ -96,13 +96,11 @@ func WithSource(src []byte) RenderOption {
 	return func(r *Renderer) { r.src = src }
 }
 
-// extent is the stretch of source a node covers: from the first token any leaf
-// under it was cut from, to the end of the last.
+// extent is the stretch of source a node covers, from the start of its first token to the end of its last.
 //
-// A node does not record it and does not need to. [Node.GetToken] is no help --
-// a block mapping's token is the ":" of its first entry, which stands after its
-// first key -- but the leaves have everything, so the extent is the union of
-// theirs.
+// A node does not record its extent, and [Node.GetToken] does not give it:
+// the token of a block mapping is the ":" of its first entry, which comes after the first key.
+// So sourceExtent computes the union of the extents of the tokens under the node.
 type extent struct{ from, to int }
 
 var noExtent = extent{from: -1, to: -1}
@@ -126,13 +124,12 @@ func (e extent) union(other extent) extent {
 	return e
 }
 
-// fits reports whether e lies within the first size bytes of a source. The copy indexes the source at a token's
-// offsets, so a token from another, longer document panicked it.
+// fits reports whether e lies within the first size bytes of a source.
+// The copy indexes the source at a token's offsets, so a token from another, longer document would make it panic.
 func (e extent) fits(size int) bool { return e.to <= size }
 
-// sourceExtent returns what n covers in the document it was parsed from, and
-// reports nothing for a node built rather than read: a synthetic token carries
-// a position the parser chose, which addresses no text.
+// sourceExtent returns the extent of n in the document it was parsed from.
+// It returns noExtent for a built node: the parser chooses the position of a synthetic token, which addresses no text.
 func sourceExtent(n Node) extent {
 	if n == nil {
 		return noExtent
@@ -146,18 +143,16 @@ func sourceExtent(n Node) extent {
 	return out
 }
 
-// walkSourceTokens hands over every token under n that was cut from a document,
-// in the order the document wrote them.
+// walkSourceTokens calls fn with the tokens under n that were cut from a document, in document order.
 //
-// The scanner mints tokens in order and the parse builds nodes as it reads, so a
-// descent follows the document. Two things it must not do: read a collection's
-// own token, which is a delimiter from inside it, and follow a token the parser
-// made up, whose position points wherever the parser put it -- an anchored empty
-// node's implicit null points back at the "&" that opened it.
+// The parse builds nodes in the order the scanner cuts tokens, so a descent follows the document.
+// The descent must not read the token of a block collection, which is a delimiter from inside it.
+// It must not read a token the parser made up either, because its position is not in document order:
+// the implicit null of an anchored empty node points back at the "&" that opened it.
 //
-// It does not have to reach every token. The comments hang beside a node, not
-// in the descent, and are written out with the token that follows them, since
-// the extents tile the document and nothing between two of them is lost.
+// It does not reach every token.
+// The comments are beside a node and not in the descent, and the copy writes them with the token that follows them:
+// the extents tile the document, so nothing between two of them is lost.
 func walkSourceTokens(n Node, fn func(*token.Token)) {
 	if n == nil {
 		return
@@ -175,8 +170,8 @@ func walkSourceTokens(n Node, fn func(*token.Token)) {
 		walkSourceTokens(v.Body, fn)
 		hand(v.End)
 	case *MappingNode:
-		// Only a flow mapping has brackets of its own. A block mapping's Start
-		// is the ":" its first entry hands over itself.
+		// Only a flow mapping has brackets of its own.
+		// The Start of a block mapping is the ":" of its first entry, which the entry passes itself.
 		if v.IsFlowStyle {
 			hand(v.Start)
 		}
@@ -191,8 +186,8 @@ func walkSourceTokens(n Node, fn func(*token.Token)) {
 		hand(v.CollectEntry)
 		walkSourceTokens(v.Key, fn)
 		if v.Start != nil && v.Start.Type == token.MappingValueType {
-			// An entry written with no ':', "{&a1 x}" or "? []: x", holds its key's first token in Start, which
-			// the key has already handed over. Handed again, it read the descent backwards.
+			// An entry written with no ':', as in "{&a1 x}" or "? []: x", holds its key's first token in Start.
+			// The key has already passed that token, and passing it again would break the document order.
 			hand(v.Start)
 		}
 		walkSourceTokens(v.Value, fn)
@@ -203,12 +198,10 @@ func walkSourceTokens(n Node, fn func(*token.Token)) {
 		if v.IsFlowStyle {
 			hand(v.Start)
 		}
-		// A parse without parser.WithComments records no Entries, so the loop
-		// below reaches no "-" at all. Where the values carry no token either --
-		// "-" over nothing is a sequence of one implicit null -- the sequence
-		// would cover no text, and writeInPlaceOf would take it for a node a
-		// caller put in and write it as layout. Its first "-" is the one token
-		// left to hand over.
+		// Without parser.WithComments the parse records no Entries, so the loop below passes no "-".
+		// The values may have no token either: "-" over nothing is a sequence of one implicit null.
+		// The sequence would then cover no text, and writeInPlaceOf would lay it out as an inserted node.
+		// So pass its first "-" here.
 		if !v.IsFlowStyle && len(v.Entries) == 0 && len(v.Values) > 0 {
 			hand(v.Start)
 		}
@@ -254,57 +247,56 @@ type verbatimWriter struct {
 	w   io.Writer
 	fn  TransformFunc
 	src []byte
-	// cursor is how far the copy of the source has reached.
+	// cursor is the offset the copy of the source has reached.
 	cursor int
-	// atLineStart is true when the last byte written was a line break. An
-	// inserted entry reads it: the entry opens a line of its own, and the entry
-	// before it may already have ended one.
+	// atLineStart is true when the last byte written was a line break.
+	// An inserted entry starts on its own line, and the entry before it may already have ended one.
 	atLineStart bool
 	// keys counts the mapping keys being written, since a key may hold a
 	// collection whose entries have keys of their own.
 	keys int
-	// pending holds the tokens the descent writes after the node it is in, innermost last: the ':' of an entry while
-	// its key is written, and the '}' or ']' of a flow collection while its entries are. A comment beside the node
-	// may stand after one of them, "hr: # c" or "{a: []}" over "# c", and writing the comment copied the token as
-	// filler in front of it, where a transform saw no token. See writePendingBefore.
+	// pending holds the tokens the descent writes after the node it is in, innermost last:
+	// the ':' of an entry while it writes the key, and the '}' or ']' of a flow collection while it writes the entries.
+	// A comment of the node may come after one of them, as in "hr: # c", or "{a: []}" over "# c".
+	// Without pending, writing that comment would copy the token as filler, and a transform would not see the token.
+	// See writePendingBefore.
 	pending []pendingToken
-	// flow counts the flow collections being written. A mapping that is not
-	// written in flow but stands inside one is a pair of a flow sequence, as in
-	// "[a: b]", and takes an inserted entry the way a flow mapping does.
+	// flow counts the flow collections being written.
+	// A mapping inside one without braces of its own is a pair of a flow sequence, as in "[a: b]".
+	// It takes an inserted entry the way a flow mapping does.
 	flow int
-	// dropping is true when a node the caller replaced has been written and the
-	// text it replaced is still ahead of the copy. See take.
+	// dropping is true when the writer has written a replacement node
+	// and the copy has not passed the replaced text yet.
+	// See take.
 	dropping bool
-	// edits holds the comment edits still ahead of the copy, in the order the
-	// copy reaches them, with the ones already applied dropped from the front.
+	// edits holds the comment edits the copy has not reached yet, in source order.
+	// applyEdits removes each one from the front as it applies it.
 	edits []pendingComment
-	// above holds the comments a caller added that the descent writes above
-	// their node, the copy having no place on the node's own line for them. It
-	// is empty for a rendering that adds nothing, which is why the descent may
-	// leave the comments alone when nothing is transforming the output.
+	// above holds the comments a caller added that the descent writes above their node,
+	// because they do not go on the node's own line.
+	// It is empty for a rendering that adds nothing, so writeComments can return at once when there is no transform.
 	above map[*CommentNode]bool
-	// hoisted holds the comments a caller added beside a block scalar, in a
-	// group of more than one line, keyed by the node that opens the header's
-	// line. The descent writes them above that node. See collectEdits.
+	// hoisted holds the comments a caller added beside a block scalar in a group of more than one line.
+	// Its key is the node that opens the header's line, and the descent writes the comments above that node.
+	// See collectEdits.
 	hoisted map[Node][]*CommentNode
-	// roots are the nodes being written, and held the offsets of the comments
-	// they hold. held is built at most once, when settleGap reads a gap holding
-	// text a removed node left; a rendering that removes nothing never builds it.
-	// See settleGap.
+	// roots holds the nodes being written, and held the offsets of their comments.
+	// holdsComment builds held at most once, when settleGap reads a gap that holds the text of a removed node.
+	// A rendering that removes nothing never builds it.
 	roots []Node
 	held  map[int]bool
-	// dashes records whether the tree holds a block sequence with no entries
-	// recorded: 1 where it does, -1 where it does not, 0 until untrackedDashes
-	// first runs. See verbatimWriter.holdsText.
+	// dashes records whether the tree holds a block sequence with no entries recorded:
+	// 1 if it does, -1 if it does not, and 0 until untrackedDashes first runs.
+	// See verbatimWriter.holdsText.
 	dashes int8
 	err    error
 }
 
 // upTo writes the source from where the last write stopped to end.
 //
-// Everything between two tokens goes out with the second of them: the
-// indentation, the comments, a flow collection's commas, a "---". The extents
-// tile the document, so copying forward to each token's end copies all of it.
+// It writes everything between two tokens with the second one:
+// the indentation, the comments, a flow collection's commas, a "---".
+// The extents tile the document, so copying forward to each token's end copies all of it.
 func (vw *verbatimWriter) upTo(end int) {
 	if vw.err != nil {
 		return
@@ -317,9 +309,10 @@ func (vw *verbatimWriter) upTo(end int) {
 	}
 	vw.applyEdits(end)
 	if vw.removalAt(end) && opensItsLine(vw.src, end) {
-		// A comment being removed opens at end, alone on its line, and skipComment takes the line from its start.
-		// Copied to end, the line's indentation was written first and stayed: after an empty block scalar, whose
-		// content holds no text, "  - a: >4" over "  # c7" over "  - b: 1" came back with "    - b: 1".
+		// A comment to remove starts at end, alone on its line, and skipComment cuts that line from its start.
+		// So stop the copy before the line's indentation.
+		// Otherwise the indentation stays when the comment follows an empty block scalar, whose content holds no text:
+		// "  - a: >4" over "  # c7" over "  - b: 1" gives "    - b: 1".
 		if start := vw.startOfLine(end); start >= vw.cursor {
 			end = start
 		}
@@ -332,26 +325,21 @@ func (vw *verbatimWriter) upTo(end int) {
 	vw.hand(Written{Text: written, FromSource: true})
 }
 
-// settleGap leaves out of the copy the lines between the cursor and end that
-// hold a node taken out of the tree.
+// settleGap leaves out of the copy the lines between the cursor and end that hold the text of a removed node.
 //
-// The copy runs forward to each token the descent hands over, and the source
-// between two of them is layout: spacing, comments, a flow collection's commas.
-// A node taken out of the tree leaves its text there instead. Copying the stretch
-// whole would write it back, and a caller removing an entry would get the
-// document it started from. settleGap reads the stretch line by line:
+// The source between two tokens of the tree is usually layout: spacing, comments, a flow collection's commas.
+// A node removed from the tree leaves its text there, and copying the whole stretch would write the node back.
+// settleGap reads the stretch line by line:
 //
-//   - the rest of the line the copy stands on loses the text after the last
-//     token written, and keeps its line break;
-//   - a line holding text goes, and so does a line holding only a comment no
-//     node in the tree holds -- the one above a removed entry;
-//   - a blank line goes when the line before it went, so that a gap the author
-//     left above the next entry stays and the removed entry's own does not;
-//   - the text in front of end on its line is the indentation of the token
-//     about to be written, and stays.
+//   - on the cursor's line, it drops the text after the last token written and keeps the line break;
+//   - it drops a line that holds text, and a line that holds only a comment missing from the tree,
+//     such as the comment above a removed entry;
+//   - it drops a blank line after a dropped line, so the gap above the next entry stays
+//     and the gap of the removed entry does not;
+//   - it keeps the text before end on its line, which is the indentation of the token to write.
 //
-// A stretch with no line break in it holds a node taken from inside a line --
-// an entry of a flow collection -- and no line can be left out for it.
+// A stretch with no line break holds a node removed from inside a line, such as an entry of a flow collection.
+// No line can be left out for it, so settleGap sets [ErrRemove].
 func (vw *verbatimWriter) settleGap(end int) {
 	if vw.err != nil || vw.dropping || end <= vw.cursor || end > len(vw.src) ||
 		!vw.holdsNodeText(vw.cursor, end) {
@@ -388,14 +376,14 @@ LOOP:
 
 		switch {
 		case at == from && from > 0 && !isBreak(vw.src[from-1]):
-			// The rest of the line the last token written stands on.
+			// The rest of the line that holds the last token written.
 			if vw.holdsText(at, brk) {
 				drops = append(drops, extent{from: at, to: brk})
 			}
 			dropped = false
 		case isBlank(vw.src[at:brk]) || isDocumentEnd(vw.src[at:brk]):
-			// A "..." no node holds closes a stream with nothing in it, or the
-			// document before it; it goes with a removed document the same way.
+			// A "..." with no node ends an empty stream, or the document before it.
+			// It goes with a removed document the same way.
 			if dropped {
 				drops = append(drops, extent{from: at, to: next})
 			}
@@ -414,17 +402,17 @@ LOOP:
 	}
 }
 
-// refuseMoved fails the rendering where n -- an entry, a document, or the node
-// standing in place of a key or a value -- stands wholly behind the copy: the
-// tree put it after something the document wrote below it, or holds it a second
-// time.
+// refuseMoved sets [ErrMove] when the copy has already passed the whole of n.
+// n is an entry, a document, or the node in place of a key or a value.
+// The tree either put it after something the document wrote below it, or holds it twice.
 //
-// The copy only runs forward. Without this check the copy would pass over the
-// node silently, and swapping two entries would write the document unchanged.
-// A node standing partly behind is not a move: an inserted flow entry leaves the
-// copy on the next key, past the comma that entry opens with, and an entry whose
-// value the tree also holds elsewhere has its key still ahead. refuseMoved
-// rejects that value when writeInPlaceOf reaches it.
+// The copy only runs forward.
+// Without this check it would skip the node silently, and swapping two entries would write the document unchanged.
+//
+// A node that the copy has passed only in part is not a move.
+// An inserted flow entry leaves the cursor on the next key, past the comma that the next entry starts with.
+// An entry whose value the tree also holds elsewhere still has its key ahead,
+// and refuseMoved rejects that value when writeInPlaceOf reaches it.
 func (vw *verbatimWriter) refuseMoved(n Node, span extent) {
 	if vw.err != nil || span.to > vw.cursor {
 		return
@@ -438,8 +426,7 @@ func (vw *verbatimWriter) refuseMoved(n Node, span extent) {
 		ErrMove, n, line)
 }
 
-// holdsComment reports whether the comment on the line from..to is one the tree
-// holds.
+// holdsComment reports whether the tree holds the comment on the line from..to.
 func (vw *verbatimWriter) holdsComment(from, to int) bool {
 	at := from
 	for at < to && (vw.src[at] == ' ' || vw.src[at] == '\t') {
@@ -467,21 +454,19 @@ func (vw *verbatimWriter) holdsComment(from, to int) bool {
 	return vw.held[at]
 }
 
-// holdsText reports whether src[from:to] holds anything but spacing, commas, a
-// byte order mark and comments.
+// holdsText reports whether src[from:to] holds anything but spacing, commas, comments and byte order marks.
 func holdsText(src []byte, from, to int) bool {
 	return textIn(src, from, to, false)
 }
 
-// holdsText is holdsText for this rendering.
+// holdsText calls the function holdsText, and then ignores a "-" that the tree does not record.
 //
-// A tree that records no "-" for the entries of a block sequence -- a parse
-// without parser.WithComments builds no SequenceNode.Entries -- hands none over,
-// and the copy writes each as the layout in front of its value. Read as text a
-// removed entry left behind, "- a" at the start of a document would fail with
-// ErrRemove, and "-" over "  x" would lose its dash and read back as "x". There a "-"
-// followed by a blank, a break or the end is layout too; a removed entry's value
-// is still text, and its line still goes.
+// A parse without parser.WithComments builds no SequenceNode.Entries,
+// so the descent passes no "-", and the copy writes each one as the layout before its value.
+// In such a tree, a "-" followed by a blank, a break or the end is layout.
+// Reading it as the text of a removed entry would fail with ErrRemove on "- a" at the start of a document,
+// and would drop the dash of "-" over "  x", which then reads back as "x".
+// The value of a removed entry is still text, and its line is still left out.
 func (vw *verbatimWriter) holdsText(from, to int) bool {
 	if !holdsText(vw.src, from, to) {
 		return false
@@ -490,15 +475,15 @@ func (vw *verbatimWriter) holdsText(from, to int) bool {
 	return textIn(vw.src, from, to, vw.untrackedDashes())
 }
 
-// holdsNodeText reports whether src[from:to] holds text a removed node left.
+// holdsNodeText reports whether src[from:to] holds the text of a removed node.
 // settleGap reads the stretch only when it does.
 //
-// A "..." opening its line is no node's text: it closes a document, and one the
-// tree holds no node for -- after a comment in a stream holding nothing else,
-// or closing a document with no content -- is layout. Taken for a removed
-// node's text, it would send settleGap through a stretch no caller touched, and
-// a parse without parser.WithComments, whose tree holds no comment, would lose
-// "# comment" over "..." whole. A removed document still leaves text of its own.
+// A "..." at the start of a line closes a document and is not the text of a node.
+// The tree has no node for one after a comment in a stream that holds nothing else, or after an empty document.
+// Reading it as the text of a removed node would make settleGap process a stretch no caller changed.
+// A parse without parser.WithComments keeps no comment in its tree,
+// so the copy would then lose all of "# comment" over "...".
+// A removed document still leaves text of its own.
 func (vw *verbatimWriter) holdsNodeText(from, to int) bool {
 	for at := from; at < to; {
 		end := to
@@ -518,17 +503,15 @@ func (vw *verbatimWriter) holdsNodeText(from, to int) bool {
 	return false
 }
 
-// untrackedDashes reports whether the tree holds a block sequence read from the
-// document that records no entries. It is worked out once, the first time a
-// stretch holds text.
+// untrackedDashes reports whether the tree holds a parsed block sequence that records no entries.
+// It computes the answer once, the first time a stretch holds text.
 func (vw *verbatimWriter) untrackedDashes() bool {
 	if vw.dashes == 0 {
 		vw.dashes = -1
 		for _, root := range vw.roots {
 			eachNode(root, func(n Node) {
-				// Read from the document by its first "-" and not by its values,
-				// which may hold no token at all: "&a" over "-" is a sequence of
-				// one null.
+				// Test the first "-" to tell whether the sequence was parsed, and not the values,
+				// which may have no token: "&a" over "-" is a sequence of one null.
 				s, ok := n.(*SequenceNode)
 				if ok && !s.IsFlowStyle && len(s.Values) > 0 && len(s.Entries) == 0 &&
 					s.Start != nil && s.Start.FromSource() {
@@ -541,8 +524,8 @@ func (vw *verbatimWriter) untrackedDashes() bool {
 	return vw.dashes > 0
 }
 
-// textIn reports whether src[from:to] holds text, reading a "-" followed by a
-// blank, a break or the end as layout where dashes is set.
+// textIn reports whether src[from:to] holds text.
+// With dashes set, it reads a "-" followed by a blank, a break or the end as layout.
 func textIn(src []byte, from, to int, dashes bool) bool {
 	for i := from; i < to; i++ {
 		switch c := src[i]; {
@@ -570,15 +553,13 @@ const (
 	documentEndMarker = "..."
 )
 
-// afterByteOrderMark reports whether a byte order mark stands just before at.
-// A comment may open straight after one, at the start of a stream or of a
-// document.
+// afterByteOrderMark reports whether a byte order mark ends at the offset at.
+// A comment may follow one directly, at the start of a stream or of a document.
 func afterByteOrderMark(src []byte, at int) bool {
 	return at >= byteOrderMarkLen && string(src[at-byteOrderMarkLen:at]) == byteOrderMark
 }
 
-// isDocumentEnd reports whether line is a "..." marker, with nothing after it
-// but spacing and a comment.
+// isDocumentEnd reports whether line is a "..." marker, followed only by spacing and a comment.
 func isDocumentEnd(line []byte) bool {
 	if !bytes.HasPrefix(line, []byte(documentEndMarker)) {
 		return false
@@ -587,7 +568,7 @@ func isDocumentEnd(line []byte) bool {
 	return !holdsText(line, len(documentEndMarker), len(line))
 }
 
-// indexBreak is the offset of the first line break in src[from:to], or -1.
+// indexBreak returns the offset of the first line break in src[from:to], or -1.
 func indexBreak(src []byte, from, to int) int {
 	for i := from; i < to; i++ {
 		if isBreak(src[i]) {
@@ -609,11 +590,11 @@ func isBlank(line []byte) bool {
 	return true
 }
 
-// flushEdits applies the edits the copy never reached, which is one: a document
-// that does not end in a line break anchors a comment added to its last node at
-// the last byte, and applyEdits only fires on an edit standing *before* where the
-// copy is going. "- false" with no break after it dropped the comment; "- false\n"
-// kept it.
+// flushEdits applies the edits the copy did not reach, then calls refuseUnwritten.
+//
+// When a document does not end in a line break, a comment added to its last node is anchored at the end of the source.
+// applyEdits only applies an edit before the offset the copy goes to, so it skips that one.
+// Without flushEdits, "- false" would lose the comment and "- false\n" would keep it.
 func (vw *verbatimWriter) flushEdits() {
 	if len(vw.edits) > 0 {
 		vw.applyEdits(len(vw.src) + 1)
@@ -621,19 +602,17 @@ func (vw *verbatimWriter) flushEdits() {
 	vw.refuseUnwritten()
 }
 
-// wroteWhole records that the depth renderer wrote n, a node the source does not
-// reach, as text, outside a flow collection.
+// wroteWhole records that the depth renderer wrote n as text, outside a flow collection.
+// n is a node that is not in the source.
 //
-// collectEdits sees a comment there as one a caller added, since [Clone] and a
-// node built by hand carry no token cut from the source, and books it for the
-// descent to write. The descent never reaches n, so refuseUnwritten failed a
-// rendering that had written the comment: a clone of "[1, 2] # far" put in as a
-// value came out right with "# far was added to a node this rendering does not
-// reach". Inside a flow collection a line comment would end the line on the
-// rest of the collection, "[a, c # cc, b]", so the error stays there.
+// collectEdits lists the comments of n as added by a caller, for the descent to write,
+// because a [Clone] or a node built by hand has no token cut from the source.
+// The descent never reaches n, so refuseUnwritten would return an error for a comment that is already written:
+// a clone of "[1, 2] # far" set as a value would fail with "# far was added to a node this rendering does not reach".
+// Inside a flow collection, a line comment would hide the rest of the collection,
+// as in "[a, c # cc, b]", so wroteWhole does nothing there and the error stays.
 //
-// Only a comment text holds is taken off the books, so one the depth renderer
-// left out still fails the rendering.
+// It removes only the comments that text holds, so a comment the depth renderer left out still fails the rendering.
 func (vw *verbatimWriter) wroteWhole(n Node, text string) {
 	if vw.flow > 0 {
 		return
@@ -655,11 +634,11 @@ func (vw *verbatimWriter) wroteWhole(n Node, text string) {
 	})
 }
 
-// takeAddedFoot returns the comments a caller added to doc's FootComment, and
-// takes them off the comments collectEdits booked to go above their node.
+// takeAddedFoot returns the comments a caller added to doc's FootComment,
+// and removes them from the comments to write above their node.
 //
-// A foot comment goes below the body. Booked as a head comment, the way a
-// mapping's FootComment is, "x" with one added came back as "# added" over "x".
+// A foot comment goes below the body.
+// Written as a head comment, as a mapping's FootComment is, "x" with "# added" would give "# added" over "x".
 func (vw *verbatimWriter) takeAddedFoot(doc *DocumentNode) []*CommentNode {
 	if doc.FootComment == nil {
 		return nil
@@ -677,9 +656,8 @@ func (vw *verbatimWriter) takeAddedFoot(doc *DocumentNode) []*CommentNode {
 	return added
 }
 
-// writeAddedFoot writes the comments a caller added to doc's FootComment on
-// lines of their own after the body, below the foot comments the document
-// wrote, and ahead of any "...".
+// writeAddedFoot writes the comments a caller added to doc's FootComment, each on its own line.
+// They go after the body and the foot comments the document wrote, and before any "...".
 func (vw *verbatimWriter) writeAddedFoot(doc *DocumentNode, added []*CommentNode) {
 	if len(added) == 0 || vw.err != nil {
 		return
@@ -700,15 +678,11 @@ func (vw *verbatimWriter) writeAddedFoot(doc *DocumentNode, added []*CommentNode
 	}
 }
 
-// refuseUnwritten fails the rendering where a comment a caller added never
-// reached the output.
+// refuseUnwritten sets an error when the output is missing a comment a caller added.
 //
-// A comment goes above its node only where the descent hands that node over, and
-// the descent does not reach every node it holds: a flow sequence's entries, a
-// document's own body wrapper. For those, refuseUnwritten returns an error
-// instead of dropping the comment: silent drops hid four misplacements until
-// they were looked for. An edit the renderer cannot carry out is an error, never
-// a silent drop.
+// The descent writes a comment above its node when it reaches the node, and it does not reach every node:
+// it skips a flow sequence's entries and a document's own body wrapper.
+// Keep the error: dropping such a comment silently once hid four misplaced comments.
 func (vw *verbatimWriter) refuseUnwritten() {
 	if vw.err != nil {
 		return
@@ -725,13 +699,12 @@ func (vw *verbatimWriter) refuseUnwritten() {
 	}
 }
 
-// applyEdits writes out every comment edit standing between the copy and end.
+// applyEdits applies every comment edit between the cursor and end.
 //
-// A comment may stand anywhere inside a node -- between an explicit key and its
-// ":", inside a flow collection, beside an anchor's name -- so the descent has no
-// single point at which to check the node holding it. The copy passes over every
-// byte of the document in order, so the copy applies each edit when it reaches
-// the edit's offset, exactly where the comment stands.
+// A comment may be anywhere inside a node:
+// between an explicit key and its ":", inside a flow collection, beside an anchor's name.
+// So the descent has no single point at which to check a node for comments.
+// The copy passes over every byte of the document in order, and applies each edit when it reaches its offset.
 func (vw *verbatimWriter) applyEdits(end int) {
 	for len(vw.edits) > 0 && vw.err == nil {
 		pending := vw.edits[0]
@@ -744,8 +717,7 @@ func (vw *verbatimWriter) applyEdits(end int) {
 			continue
 		}
 		if pending.add {
-			// A comment a caller put beside a node, written where the line the
-			// node opens on ends.
+			// A comment a caller put beside a node goes at the end of the line the node opens on.
 			vw.upTo(at)
 			vw.raw(" " + pending.comment.String())
 
@@ -763,15 +735,13 @@ func (vw *verbatimWriter) applyEdits(end int) {
 	}
 }
 
-// take is the source from where the copy stands to end, less the text a node
-// the caller replaced left behind.
+// take returns the source from the cursor to end, without the text of a node the caller replaced.
+// It moves the cursor to end.
 //
-// A replaced node's text is still in the document and still in front of the
-// copy, and nothing in the tree records where it ended: the replaced node is
-// gone from the tree. The text does run to the last thing before the next token
-// the descent hands over, so the copy drops everything up to the spacing that
-// closes it: the line break before the next entry, the spaces before a comment
-// beside it.
+// The text of a replaced node is still in the source, after the cursor, and the tree does not record where it ends.
+// It ends before the spacing that precedes the next token of the descent:
+// the line break before the next entry, or the spaces before a comment beside it.
+// So take drops everything up to that spacing.
 func (vw *verbatimWriter) take(end int) []byte {
 	text := vw.src[vw.cursor:end]
 	vw.cursor = end
@@ -783,14 +753,12 @@ func (vw *verbatimWriter) take(end int) []byte {
 	return text[endOfReplaced(text):]
 }
 
-// endOfReplaced returns the offset where the text a replaced node left behind
-// stops, inside the stretch between the copy and the next token the descent
-// hands over.
+// endOfReplaced returns the offset where the text of a replaced node ends,
+// in the stretch between the cursor and the next token of the descent.
 //
-// Everything up to the spacing that closes the stretch goes: the node's text, and
-// the lines under it where it was a block. The break before the next entry stays,
-// or the spaces before a comment beside it -- the comment itself is a token the
-// descent hands over, so the stretch stops in front of it.
+// take drops the node's text, including the lines under it when it was a block.
+// It keeps the break before the next entry, or the spaces before a comment beside the node.
+// That comment is itself a token of the descent, so the stretch stops before it.
 func endOfReplaced(text []byte) int {
 	end := len(text)
 	for end > 0 && isSpacing(text[end-1]) {
@@ -800,26 +768,25 @@ func endOfReplaced(text []byte) int {
 	return end
 }
 
-// isBreak reports whether c ends a line. YAML 1.1 counts a lone "\r" as a line
-// break and the scanner reads one, so anything walking the source by lines has
-// to as well: reading only "\n" ran off the end of a document written with
-// "\r", and a comment anchored there landed inside a block scalar.
+// isBreak reports whether c ends a line.
+//
+// YAML 1.1 counts a lone "\r" as a line break and the scanner reads one,
+// so code that walks the source by lines must too.
+// Reading only "\n" would run to the end of a document written with "\r",
+// and would put a comment anchored there inside a block scalar.
 func isBreak(c byte) bool {
 	return c == '\n' || c == '\r'
 }
 
-// isSpacing reports whether c separates two things in a document without being
-// either of them.
+// isSpacing reports whether c is a space, a tab or a line break character.
 func isSpacing(c byte) bool {
 	return c == ' ' || c == '\t' || c == '\n' || c == '\r'
 }
 
-// upToToken writes the source as far as tk, handing the space in front of it
-// over separately from the token's own text.
+// upToToken writes the source up to the end of tk, and passes the space before tk separately from the token's text.
 //
-// Handing them over apart lets a caller coloring a document leave the
-// indentation unwrapped: the indentation before a token is not the token, and
-// wrapping it would paint the start of the line.
+// A transform that colors a document can then leave the indentation unwrapped.
+// Wrapping it with the token would paint the start of the line.
 func (vw *verbatimWriter) upToToken(tk *token.Token, n Node) {
 	if vw.err != nil || tk == nil {
 		return
@@ -837,20 +804,18 @@ func (vw *verbatimWriter) upToToken(tk *token.Token, n Node) {
 	}
 }
 
-// skipComment takes a comment out of the copy, having written the source in
-// front of it. A comment token runs from its "#" through the line break that
-// ends it, so the cases below differ in where the cut starts and whether the
-// break goes with it.
+// skipComment leaves a comment out of the copy, after writing the source before it.
+// A comment token runs from its "#" through the line break that ends it,
+// so the cases below differ in where the cut starts and whether it includes the break.
 //
-// whole is true when the comment is removed, false when it is written over. A
-// removed comment takes more than its "#", by where it stands. A comment alone
-// on its line owns that line, and leaving the indentation and the break behind
-// would put a blank line where the comment was. One closing a line of content
-// owns the spacing in front of it and nothing else: the break belongs to the
-// content's line.
+// whole is true when the comment is removed, and false when it is replaced.
+// Removing a comment that is alone on its line cuts the whole line.
+// Keeping the indentation and the break would leave a blank line in its place.
+// Removing a comment at the end of a line of content also cuts the spacing before it.
+// The break belongs to the content's line and stays.
 //
-// Written over, only the "#" and its words go: the replacement stands where they
-// stood, on the same line, at the same column.
+// For a replaced comment, skipComment cuts only the "#" and its words,
+// so the replacement goes on the same line at the same column.
 func (vw *verbatimWriter) skipComment(tk *token.Token, whole bool) {
 	if vw.err != nil || tk == nil {
 		return
@@ -881,7 +846,7 @@ func (vw *verbatimWriter) skipComment(tk *token.Token, whole bool) {
 	}
 }
 
-// startOfLine is the offset the line holding at opens on.
+// startOfLine returns the offset where the line that holds at starts.
 func (vw *verbatimWriter) startOfLine(at int) int {
 	for i := at - 1; i >= 0; i-- {
 		if isBreak(vw.src[i]) {
@@ -892,7 +857,7 @@ func (vw *verbatimWriter) startOfLine(at int) int {
 	return 0
 }
 
-// withoutBreak is the length of text less the line break it ends on.
+// withoutBreak returns the length of text without the line break at its end.
 func withoutBreak(text []byte) int {
 	end := len(text)
 	if end > 0 && text[end-1] == '\n' {
@@ -905,7 +870,7 @@ func withoutBreak(text []byte) int {
 	return end
 }
 
-// onlySpacing reports whether text is nothing but spaces and tabs.
+// onlySpacing reports whether text holds only spaces and tabs.
 func onlySpacing(text []byte) bool {
 	for _, c := range text {
 		if c != ' ' && c != '\t' {
@@ -916,8 +881,7 @@ func onlySpacing(text []byte) bool {
 	return true
 }
 
-// lineOf is the number of line breaks before at, which is enough to tell two
-// offsets apart by line.
+// lineOf returns the number of line breaks before at, to compare the lines of two offsets.
 func lineOf(src []byte, at int) int {
 	at = min(max(at, 0), len(src))
 	var lines int
@@ -930,8 +894,8 @@ func lineOf(src []byte, at int) int {
 	return lines
 }
 
-// lastByteOf is the node's last character, the spacing its final token carries
-// after it taken off.
+// lastByteOf returns the offset of the last character before to that is not spacing.
+// A node's final token carries the spacing after it.
 func lastByteOf(src []byte, to int) int {
 	to = min(max(to, 0), len(src))
 	for to > 0 && isSpacing(src[to-1]) {
@@ -941,21 +905,19 @@ func lastByteOf(src []byte, to int) int {
 	return max(to-1, 0)
 }
 
-// writeAddedComment lays out a comment a caller put above a node the document
-// holds, which has no bytes of its own to copy.
+// writeAddedComment writes a comment that a caller put above a node of the document.
 //
-// It opens a line of its own above the node, and the node's own indentation goes
-// back under it so that what follows stands where it stood.
+// It writes the comment on its own line above the node,
+// and repeats the node's indentation below it, so that the node keeps its column.
 func (vw *verbatimWriter) writeAddedComment(comment *CommentNode, span extent, n Node) {
 	if vw.err != nil {
 		return
 	}
 	if !span.found() || !opensItsLine(vw.src, span.from) {
-		// Nothing to hang it on, or the node begins partway along a line, where
-		// a comment above it would stand above whatever shares that line:
-		// "a: one" over "  two" with a comment on the scalar wrote "a: # c"
-		// over "one", which is a different document. Refusing beats writing
-		// that, and the layout renderer places it correctly.
+		// The node has no place in the source, or starts partway along a line.
+		// In the second case, a comment above it would change the document:
+		// "a: one" over "  two" with a comment on the scalar would give "a: # c" over "one".
+		// Return an error, since the layout renderer places the comment correctly.
 		vw.err = fmt.Errorf(
 			"%s cannot be written beside or above %T here: it is neither at the end of a line nor at the start of one",
 			comment.String(), n,
@@ -964,15 +926,14 @@ func (vw *verbatimWriter) writeAddedComment(comment *CommentNode, span extent, n
 		return
 	}
 
-	// The gap in front of the node: its line break and its indentation.
+	// Write the gap before the node: its line break and its indentation.
 	vw.settleGap(span.from)
 	vw.upTo(span.from)
 	vw.raw(comment.String() + vw.breakBefore(span.from) + vw.lineIndent())
 }
 
-// breakBefore is the line break the document uses, read off the one that opens
-// the line at stands on. A document written with "\r" gets a "\r" back, where a
-// "\n" put into it would leave the comment and the node on one line.
+// breakBefore returns the line break that starts the line holding at, or "\n" if there is none.
+// In a document written with "\r", a "\n" would leave the comment and the node on one line.
 func (vw *verbatimWriter) breakBefore(at int) string {
 	at = min(max(at, 0), len(vw.src))
 	for i := at - 1; i >= 0; i-- {
@@ -994,7 +955,7 @@ func (vw *verbatimWriter) breakBefore(at int) string {
 	return "\n"
 }
 
-// opensItsLine reports whether nothing but spacing stands before at on its line.
+// opensItsLine reports whether only spaces and tabs come before at on its line.
 func opensItsLine(src []byte, at int) bool {
 	at = min(max(at, 0), len(src))
 	for i := at - 1; i >= 0; i-- {
@@ -1009,9 +970,8 @@ func opensItsLine(src []byte, at int) bool {
 	return true
 }
 
-// removalAt reports whether a comment being removed opens at end, so that the
-// spacing the token before it carries has to wait: skipComment takes that
-// spacing out and cannot once it is written.
+// removalAt reports whether a comment to remove starts at end.
+// The spacing that the previous token carries must then wait, because skipComment cannot remove it once it is written.
 func (vw *verbatimWriter) removalAt(end int) bool {
 	if len(vw.edits) == 0 {
 		return false
@@ -1021,26 +981,22 @@ func (vw *verbatimWriter) removalAt(end int) bool {
 	return !next.add && next.comment.edit == commentRemoved && next.at == end
 }
 
-// tokenEnd returns the offset where tk's text ends, less the spacing it carries
-// after it in front of a comment being removed or added.
+// tokenEnd returns the offset where tk's text ends.
+// It leaves out the spacing after the text when a comment to remove or to add comes next.
 //
-// A token's text runs to where the next one starts, so the spacing between two
-// tokens belongs to the first. Copied with it, it is already written by the time
-// a comment edit applies: removing the comment of "a: 1 # old" would leave
-// "a: 1 " with the space it stood behind, and adding one to "a: 1" over "b: 2"
-// would put it after the line break. Held back, the spacing is copied by the next
-// stretch as the gap it is.
+// A token's text runs to the start of the next token, so the spacing between two tokens belongs to the first.
+// If upTo copied it with the token, it would be written before a comment edit applies:
+// removing the comment of "a: 1 # old" would leave "a: 1 " with its trailing space,
+// and adding one to "a: 1" over "b: 2" would put it after the line break.
+// The next stretch copies the spacing left out here.
 //
-// Only while an edit is pending. The cursor stands one place further on either
-// way, and Renderer.writeEntry places an inserted entry by where the cursor
-// stands, so holding the spacing back for every document would move an
-// insertion that has nothing to do with any comment.
+// Do this only while an edit is pending.
+// Renderer.writeEntry places an inserted entry at the cursor,
+// so leaving out the spacing in every document would move insertions that involve no comment.
 //
-// Spacing that runs onto the next line is held back as well. It ends in that
-// line's indentation, and where a caller removed the node the line held, the
-// indentation would already be written by the time settleGap leaves the line
-// out: "r:" over "  a: 1" over "  b: 2" with b taken out would come back as
-// "r:" over "  a: 1" over "  ".
+// tokenEnd also leaves out spacing that runs onto the next line, because it ends with that line's indentation.
+// If a caller removed the node on that line, the indentation would be written before settleGap leaves the line out:
+// "r:" over "  a: 1" over "  b: 2" with b removed would give "r:" over "  a: 1" over "  ".
 func (vw *verbatimWriter) tokenEnd(tk *token.Token) int {
 	end := min(tk.EndOffset(), len(vw.src))
 	start := min(max(tk.Position.Offset(), 0), end)
@@ -1052,13 +1008,13 @@ func (vw *verbatimWriter) tokenEnd(tk *token.Token) int {
 	case vw.removalAt(end):
 		return text
 	case vw.flow > 0 && text > start && end < len(vw.src) && vw.src[end] == '#':
-		// Inside a flow collection, the spacing in front of a comment goes out with the comment. An entry inserted
-		// after this token then lands on the token, "{a: b, c: d # x", and not against the "#", where "d# x" reads as
-		// a scalar and the comment is gone.
+		// Inside a flow collection, write the spacing before a comment with the comment.
+		// An entry inserted after this token then goes directly after it, as in "{a: b, c: d # x".
+		// Inserted against the "#", it would give "d# x", a scalar that swallows the comment.
 		return text
 	case text == start:
-		// The token is spacing through and through -- a block scalar holding a
-		// line of blanks -- and holding all of it back left nothing to hand over.
+		// The whole token is spacing, as for a block scalar that holds a line of blanks.
+		// Leaving it all out would leave nothing to write.
 		return end
 	case indexBreak(vw.src, text, end) >= 0:
 		return text
@@ -1067,7 +1023,7 @@ func (vw *verbatimWriter) tokenEnd(tk *token.Token) int {
 	}
 }
 
-// hand gives one stretch to the transform, or writes it where there is none.
+// hand passes one stretch to the transform, or writes it when there is none.
 func (vw *verbatimWriter) hand(s Written) {
 	if vw.err != nil || len(s.Text) == 0 {
 		return
@@ -1083,7 +1039,7 @@ func (vw *verbatimWriter) hand(s Written) {
 	vw.err = vw.fn(vw.w, s)
 }
 
-// note records what the last byte written was.
+// note records whether the last byte written was a line break.
 func (vw *verbatimWriter) note(text string) {
 	if text == "" {
 		return
@@ -1100,13 +1056,11 @@ func (vw *verbatimWriter) raw(text string) {
 	vw.hand(Written{Text: []byte(text)})
 }
 
-// asIndent turns what stands in front of an entry into indentation of the same
-// width.
+// asIndent replaces the text before an entry with indentation of the same width.
 //
-// An entry written as "- a: 1" opens after a sequence indicator, so the text in
-// front of it is "- " and copying that would make the new entry an element of
-// the sequence instead of a key beside "a". Only the column counts, so anything
-// that is not a space becomes one.
+// In "- a: 1", the text before the entry is "- ".
+// Copying it would make the new entry an element of the sequence, and not a key beside "a".
+// asIndent keeps spaces and tabs, and turns every other character into a space.
 func asIndent(lead string) string {
 	return strings.Map(func(r rune) rune {
 		if r == ' ' || r == '\t' {
@@ -1117,7 +1071,7 @@ func asIndent(lead string) string {
 	}, lead)
 }
 
-// lineIndent is the spacing the line the copy stands on opens with.
+// lineIndent returns the spaces and tabs at the start of the line that holds the cursor.
 func (vw *verbatimWriter) lineIndent() string {
 	start := 0
 	for i := min(vw.cursor, len(vw.src)) - 1; i >= 0; i-- {
@@ -1136,7 +1090,7 @@ func (vw *verbatimWriter) lineIndent() string {
 	return string(vw.src[start:end])
 }
 
-// spacingAfter is the offset the run of spaces and tabs at from ends on.
+// spacingAfter returns the offset where the run of spaces and tabs at from ends.
 func (vw *verbatimWriter) spacingAfter(from int) int {
 	i := from
 	for i < len(vw.src) && (vw.src[i] == ' ' || vw.src[i] == '\t') {
@@ -1146,14 +1100,13 @@ func (vw *verbatimWriter) spacingAfter(from int) int {
 	return i
 }
 
-// restOfLine is the offset just past the break that ends the line the copy
-// stands on, where nothing but spacing and a comment stands in between, and the
-// cursor itself where anything else does.
+// restOfLine returns the offset just past the end of the cursor's line, line break included.
+// It returns the cursor itself when anything but spacing and a comment comes before the break.
 //
-// An entry appended to a collection goes on a line of its own, and the line the
-// entry before it ends on is still open: the spaces after it, a comment beside
-// it, the break itself. Those belong to that entry and go out first. Anything
-// else on the way is another entry's, and the copy stays where it is.
+// An entry appended to a collection goes on its own line, after the line of the previous entry.
+// The rest of that line belongs to the previous entry and is written first:
+// the spaces after it, a comment beside it, and the break.
+// Any other text belongs to another entry, so the copy does not move.
 func (vw *verbatimWriter) restOfLine() int {
 	for i := vw.cursor; i < len(vw.src); i++ {
 		switch c := vw.src[i]; c {
@@ -1176,12 +1129,11 @@ func (vw *verbatimWriter) restOfLine() int {
 	return len(vw.src)
 }
 
-// afterBreak is the offset just past the line break standing at i, a "\r\n"
-// counted as one.
+// afterBreak returns the offset just past the line break at i, and counts "\r\n" as one break.
 //
-// A lone "\r" ends a line as "\n" does. Read as spacing, it sent the search for
-// the end of a line on through the lines after it, and an entry inserted after
-// the last of a document written with "\r" went in after the next document.
+// A lone "\r" ends a line as "\n" does.
+// Reading it as spacing would extend the line over the ones after it:
+// in a document written with "\r", an entry inserted after the last one would go after the next document.
 func afterBreak(src []byte, i int) int {
 	if src[i] == '\r' && i+1 < len(src) && src[i+1] == '\n' {
 		return i + 2
@@ -1190,11 +1142,10 @@ func afterBreak(src []byte, i int) int {
 	return i + 1
 }
 
-// indentAt is the indentation the line holding from opens with, taken from the
-// document rather than counted from the tree's depth.
+// indentAt returns the text of the document between the start of from's line and from.
 //
-// It is the characters between the last line break and from, so a document
-// written with tabs gets tabs back and one indented three spaces gets three.
+// It copies the document's characters, so a document written with tabs gets tabs,
+// and one indented by three spaces gets three.
 // The depth renderer counts spaces from the tree's depth instead.
 func (vw *verbatimWriter) indentAt(from int) string {
 	end := min(from, len(vw.src))
@@ -1217,8 +1168,7 @@ func (vw *verbatimWriter) indentAt(from int) string {
 	return string(vw.src[start:end])
 }
 
-// write puts n out, copying it from the source where it came from one and
-// laying it out where it did not.
+// write writes n: it copies the nodes that come from the source, and lays out the others.
 func (r *Renderer) write(vw *verbatimWriter, n Node) {
 	if n == nil || vw.err != nil {
 		return
@@ -1227,7 +1177,7 @@ func (r *Renderer) write(vw *verbatimWriter, n Node) {
 	span := sourceExtent(n)
 	var foot []*CommentNode
 	if doc, isDoc := n.(*DocumentNode); isDoc {
-		// Taken before writeComments, which writes an added comment above its node.
+		// Call takeAddedFoot before writeComments, which writes an added comment above its node.
 		foot = vw.takeAddedFoot(doc)
 	}
 	r.writeComments(vw, n, span, true)
@@ -1261,8 +1211,8 @@ func (r *Renderer) write(vw *verbatimWriter, n Node) {
 			release = vw.hold(v.End, v)
 		}
 		for i, value := range v.Values {
-			// A comment after a flow entry's ',' hangs on the value before it, so the ',' is held while that value
-			// is written, and goes out as a token before the comment.
+			// A comment after a flow entry's ',' belongs to the value before it.
+			// Hold the ',' while writing that value, so that it is written as a token before the comment.
 			releaseComma := vw.hold(commaAfter(v, i), v)
 			r.writeSequenceEntry(vw, v, value, i)
 			releaseComma()
@@ -1280,10 +1230,9 @@ func (r *Renderer) write(vw *verbatimWriter, n Node) {
 		r.writeTokenOf(vw, v.Start, v)
 		r.writeNameOf(vw, v.Name, v)
 		if v.Name != nil {
-			// The name carries the comment written beside the anchor, and a
-			// caller may put one there too. writeNameOf writes the token and
-			// not the node, so nothing else reaches it -- both passes, since a
-			// comment with no room on the anchor's line goes above it.
+			// The name carries the comment written beside the anchor, and a caller may set one there too.
+			// writeNameOf writes the token and not the node, so write the name's comments here.
+			// Both passes are needed, since a comment that does not fit on the anchor's line goes above it.
 			r.writeComments(vw, v.Name, sourceExtent(v.Name), false)
 		}
 		r.write(vw, v.Value)
@@ -1294,9 +1243,8 @@ func (r *Renderer) write(vw *verbatimWriter, n Node) {
 		r.writeTokenOf(vw, v.Start, v)
 		r.writeNameOf(vw, v.Value, v)
 		if v.Value != nil {
-			// As for an anchor: the comment written beside an alias is on its
-			// name, which writeNameOf writes as a token, so it is handed over
-			// here or not at all.
+			// As for an anchor, the comment beside an alias is on its name,
+			// and writeNameOf writes only the name's token.
 			r.writeComments(vw, v.Value, sourceExtent(v.Value), false)
 		}
 	case *TagNode:
@@ -1318,10 +1266,11 @@ func (r *Renderer) write(vw *verbatimWriter, n Node) {
 
 // writeMapping writes a mapping's entries, inside its brackets where it has them.
 //
-// A pair of a flow sequence, "[a: b]", is a mapping of one entry written without brackets. A second entry cannot
-// join it as it stands: "[a: b, c: d]" is two pairs, and a block line inside the brackets is no YAML at all. So a pair
-// that holds more than one entry is written as the flow mapping it has become, "[{a: b, c: d}]", and each entry a
-// caller put in goes in as a flow entry does.
+// A pair of a flow sequence, as in "[a: b]", is a mapping of one entry written without braces.
+// It cannot take a second entry as it is:
+// "[a: b, c: d]" is two pairs, and a block line inside the brackets is not YAML.
+// So writeMapping writes a pair that holds more than one entry as a flow mapping, "[{a: b, c: d}]",
+// and writes each inserted entry as a flow entry.
 func (r *Renderer) writeMapping(vw *verbatimWriter, v *MappingNode) {
 	pair := !v.IsFlowStyle && vw.flow > 0
 	braced := pair && len(v.Values) > 1
@@ -1331,7 +1280,7 @@ func (r *Renderer) writeMapping(vw *verbatimWriter, v *MappingNode) {
 		r.writeTokenOf(vw, v.Start, v)
 	}
 	if braced {
-		// The brace goes in front of the first entry the document holds, past the comma or the '[' before it.
+		// Write the brace before the first entry from the document, after the comma or the '[' that precedes it.
 		if first, found := nextFlowFromSource(siblings, -1); found {
 			vw.settleGap(first.from)
 			vw.upTo(first.from)
@@ -1346,7 +1295,7 @@ func (r *Renderer) writeMapping(vw *verbatimWriter, v *MappingNode) {
 		release = vw.hold(v.End, v)
 	}
 	for i, entry := range v.Values {
-		// As in a flow sequence: a comment after the ',' that follows an entry hangs on that entry.
+		// As in a flow sequence, a comment after the ',' that follows an entry belongs to that entry.
 		releaseComma := func() {}
 		if v.IsFlowStyle {
 			releaseComma = vw.hold(mappingCommaAfter(v, i), v)
@@ -1372,8 +1321,8 @@ func (r *Renderer) writeMapping(vw *verbatimWriter, v *MappingNode) {
 	}
 }
 
-// mappingCommaAfter is the ',' a flow mapping wrote after Values[i]: the next entry's CollectEntry, or the trailing
-// one after the last.
+// mappingCommaAfter returns the ',' that the document wrote after Values[i] of a flow mapping:
+// the next entry's CollectEntry, or the trailing comma after the last entry.
 func mappingCommaAfter(v *MappingNode, i int) *token.Token {
 	if i == len(v.Values)-1 {
 		return v.TrailingComma
@@ -1387,9 +1336,8 @@ func mappingCommaAfter(v *MappingNode, i int) *token.Token {
 
 // writeSequenceEntry writes the '-' of a block entry and then the entry's value.
 //
-// The entry node itself is not handed to write -- the sequence owns the '-' --
-// so writeSequenceEntry writes its comments here. Nothing else reaches them, and
-// without this a comment put on an entry would be dropped silently.
+// The sequence owns the '-', so write never receives the entry node itself.
+// writeSequenceEntry therefore writes the entry's comments, which would be lost otherwise.
 func (r *Renderer) writeSequenceEntry(vw *verbatimWriter, n *SequenceNode, value Node, i int) {
 	entry := entryAt(n, i)
 	if entry != nil {
@@ -1397,8 +1345,8 @@ func (r *Renderer) writeSequenceEntry(vw *verbatimWriter, n *SequenceNode, value
 		r.writeComments(vw, entry, span, true)
 		defer r.writeComments(vw, entry, span, false)
 	}
-	// A block entry starts on its '-', a flow one on the ',' before it. Both go to a transform as the token they are,
-	// as a flow mapping's ',' does.
+	// A block entry starts on its '-', and a flow one on the ',' before it.
+	// A transform gets both as tokens, like a flow mapping's ','.
 	switch {
 	case n.IsFlowStyle:
 		r.writeComma(vw, commaBefore(n, i), n)
@@ -1417,13 +1365,14 @@ func (r *Renderer) writeSequenceEntry(vw *verbatimWriter, n *SequenceNode, value
 	r.writeEntry(vw, value, coll, i)
 }
 
-// dashOf returns the offset of the "-" Values[j] of n was written with, and
-// false where the document holds none: an element a caller put in.
+// dashOf returns the offset of the "-" before Values[j] of n.
+// It returns false when the document has none, as for an element a caller inserted.
 //
-// The entry holds it under parser.WithComments. Without comments the parse
-// keeps no entries, and the "-" is read back from the value: the first
-// character before it that is not a space or a line break. A comment between
-// the two hides it, and an empty element has no value to read back from.
+// With parser.WithComments, the entry holds the "-".
+// Without it the parse keeps no entries,
+// and dashOf searches back from the value for the first character that is not a space or a line break.
+// It cannot find the "-" when a comment comes between the two,
+// or when the element is empty and has no value to start from.
 func (vw *verbatimWriter) dashOf(n *SequenceNode, j int) (int, bool) {
 	if j < 0 || j >= len(n.Values) {
 		return 0, false
@@ -1454,8 +1403,7 @@ func (vw *verbatimWriter) dashOf(n *SequenceNode, j int) (int, bool) {
 	return 0, false
 }
 
-// entryAt is the block entry at index i, or nil where the sequence is written in
-// flow or holds no entry there.
+// entryAt returns the entry that holds Values[i], or nil when there is none or it has no Start token.
 func entryAt(n *SequenceNode, i int) *SequenceEntryNode {
 	entry := entryFor(n, i)
 	if entry == nil || entry.Start == nil {
@@ -1465,15 +1413,14 @@ func entryAt(n *SequenceNode, i int) *SequenceEntryNode {
 	return entry
 }
 
-// entryFor is the entry of n that holds Values[i], or nil where none does.
+// entryFor returns the entry of n that holds Values[i], or nil when there is none.
 //
-// The parse fills Entries and Values together, so the entry at i holds the
-// value at i until a caller changes Values: an insertion or a removal moves the
-// values after it along and leaves the entries where they were. Taken by index,
-// the "-" of a removed entry was written for the value after it. The entry is
-// matched by the value it holds, looking outward from i, where one insertion or
-// removal puts it one step away. A value no entry holds -- one a caller put in
-// -- has none.
+// The parse fills Entries and Values together, so the entry at i holds the value at i until a caller changes Values.
+// An insertion or a removal shifts the later values and leaves the entries in place.
+// Looking up the entry by index would then write the "-" of a removed entry for the value after it.
+// So entryFor matches the entry by its value, searching outward from i:
+// one insertion or removal moves the match by one.
+// No entry holds a value that a caller inserted.
 func entryFor(n *SequenceNode, i int) *SequenceEntryNode {
 	if i >= len(n.Values) {
 		return nil
@@ -1492,10 +1439,10 @@ func entryFor(n *SequenceNode, i int) *SequenceEntryNode {
 	return nil
 }
 
-// commaBefore is the ',' a flow sequence wrote before Values[i], or nil.
+// commaBefore returns the ',' that the document wrote before Values[i] of a flow sequence, or nil.
 //
-// Under parser.WithComments the entry holding the value starts on it, and is matched by the value it holds, as
-// entryFor does. Without comments there is no entry, and [SequenceNode.Commas] holds it by index.
+// With parser.WithComments, the entry that holds the value starts on the ',', and entryFor finds that entry.
+// Without it there are no entries, and [SequenceNode.Commas] holds the ',' by index.
 func commaBefore(n *SequenceNode, i int) *token.Token {
 	switch {
 	case !n.IsFlowStyle:
@@ -1513,8 +1460,8 @@ func commaBefore(n *SequenceNode, i int) *token.Token {
 	}
 }
 
-// commaAfter is the ',' a flow sequence wrote after Values[i]: the one before the next value, or the trailing one
-// after the last.
+// commaAfter returns the ',' that the document wrote after Values[i] of a flow sequence:
+// the one before the next value, or the trailing comma after the last value.
 func commaAfter(n *SequenceNode, i int) *token.Token {
 	if i == len(n.Values)-1 {
 		return n.TrailingComma
@@ -1523,38 +1470,32 @@ func commaAfter(n *SequenceNode, i int) *token.Token {
 	return commaBefore(n, i+1)
 }
 
-// writeComments hands over the comments a node carries, before its own text
-// where they stand above it and after where they stand beside it.
+// writeComments writes the comments of a node.
+// It runs before the node's text for the comments above it, and after it for those beside it.
 //
-// A comment is written out with the token that follows it whether or not it is
-// handed over, since the copy moves forward and the source between two tokens
-// goes with the second. Handing it over separately, with the comment as its
-// Node, lets a transform tell a comment from the text around it. Without it, a
-// colorizer would leave every comment in a document uncolored.
+// The copy writes the document's comments in any case, with the token that follows them.
+// writeComments passes each one separately, as its own Node, so that a transform can tell it from the text around it.
+// Without this, a colorizer would leave every comment uncolored.
 func (r *Renderer) writeComments(vw *verbatimWriter, n Node, span extent, above bool) {
 	if vw.err != nil {
 		return
 	}
 	if vw.fn == nil && len(vw.above) == 0 && len(vw.hoisted) == 0 {
-		// Nothing was added and nothing is transforming the output, so every
-		// comment is either copied as the filler in front of the token after it
-		// or applied by verbatimWriter.upTo where it stands. Walking the slots
-		// here would cost a rendering that edits nothing an allocation on every
-		// node it holds.
+		// There is no added comment and no transform.
+		// verbatimWriter.upTo copies each comment as filler before the next token, or applies its edit.
+		// Walking the slots here would cost an allocation on every node of a rendering that edits nothing.
 		return
 	}
 
 	for _, placed := range commentsOn(n) {
 		comment, tk := placed.comment, placed.comment.GetToken()
 		if tk != nil && tk.FromSource() {
-			// The copy applies an edit where the comment stands, and writes an
-			// unedited one as the filler in front of the token after it. Both
-			// happen in verbatimWriter.upTo, which passes over every byte of
-			// the document; there is nothing to do here.
+			// verbatimWriter.upTo handles every comment of the document:
+			// it applies an edit at the comment's offset,
+			// and copies an unedited comment as filler before the next token.
 			//
-			// A transform gets the comment as a stretch of its own, and that
-			// still takes the descent, since only the descent holds the node
-			// the comment belongs to.
+			// Only a transform needs work here.
+			// It gets the comment as a stretch of its own, and only the descent has the node the comment belongs to.
 			if vw.fn != nil && comment.edit == commentAsWritten &&
 				tk.Position.Offset() >= vw.cursor &&
 				(!span.found() || (tk.Position.Offset() < span.from) == above) {
@@ -1566,9 +1507,9 @@ func (r *Renderer) writeComments(vw *verbatimWriter, n Node, span extent, above 
 
 			continue
 		}
-		// A comment a caller added. One beside the node is anchored by
-		// collectEdits and written by the copy; one above it is laid out here,
-		// where the node's indentation is known.
+		// A caller added this comment.
+		// collectEdits anchors a comment beside the node, and the copy writes it.
+		// Write one above the node here, where the node's indentation is known.
 		if comment.Removed() || !above || !vw.above[comment] {
 			continue
 		}
@@ -1584,7 +1525,7 @@ func (r *Renderer) writeComments(vw *verbatimWriter, n Node, span extent, above 
 	}
 }
 
-// pendingToken is a token the descent writes once the node it is in is done, and the node it belongs to.
+// pendingToken is a token the descent writes after the node it is in, with the node the token belongs to.
 type pendingToken struct {
 	tk *token.Token
 	n  Node
@@ -1601,8 +1542,9 @@ func (vw *verbatimWriter) hold(tk *token.Token, n Node) func() {
 	return func() { vw.pending = vw.pending[:depth] }
 }
 
-// writePendingBefore writes, as the tokens they are, the pending tokens that stand before offset at, earliest first.
-// The comment standing there is written next, and the copy up to it would otherwise take them as filler.
+// writePendingBefore writes the pending tokens before the offset at, earliest first, each as its own token.
+// The caller then writes the comment at that offset.
+// Without this, the copy up to the comment would write those tokens as filler.
 func (r *Renderer) writePendingBefore(vw *verbatimWriter, at int) {
 	for {
 		next := -1
@@ -1623,22 +1565,19 @@ func (r *Renderer) writePendingBefore(vw *verbatimWriter, at int) {
 	}
 }
 
-// collectEdits gathers the comments the document wrote that a caller has
-// replaced or removed, in the order the document wrote them.
+// collectEdits returns the comments to replace, remove or add, in the order of their offsets.
 //
-// The copy applies an edit where the comment stands, so it needs all of them
-// before it starts. Registering them as the descent reaches each node instead
-// costs nothing to a rendering with no edits in it and is wrong: a comment
-// attached to a node further on stands where it stands, and the copy had passed
-// it -- 957 corpus documents kept a comment that way, and 48 stopped parsing.
+// The copy applies an edit at the comment's offset, so it needs all the edits before it starts.
+// Registering them as the descent reaches each node does not work:
+// a comment may belong to a node further on, and the copy has passed the comment by then.
+// That version kept the comment in 957 corpus documents, and made 48 unparseable.
 //
-// A group of more than one line set beside a block scalar has no room there:
-// the header's line takes one comment, and the next line is content. hoisted
-// holds those under the node that opens the header's line, for the descent to
-// write above it.
+// A group of more than one line does not fit beside a block scalar:
+// the header's line takes one comment, and the next line is content.
+// hoisted holds such a group under the node that opens the header's line, and the descent writes it above that node.
 //
-// fits is false where a comment the tree holds lies past the end of src, and
-// nothing else is returned: settleAnchors would index src at it.
+// fits is false when a comment of the tree lies past the end of src.
+// The other results are then nil, because settleAnchors would index src out of range.
 func collectEdits(
 	n Node, src []byte,
 ) (edits []pendingComment, above map[*CommentNode]bool, hoisted map[Node][]*CommentNode, fits bool) {
@@ -1668,9 +1607,9 @@ func collectEdits(
 
 				continue
 			}
-			// A comment a caller added. One above the node is laid out by the
-			// descent, which copies the node's indentation under it; one beside
-			// it is anchored here, at the end of the line the node opens on.
+			// A caller added this comment.
+			// The descent writes a comment above the node, and repeats the node's indentation below it.
+			// A comment beside the node is anchored here, at the end of the line the node opens on.
 			if comment.Removed() {
 				continue
 			}
@@ -1686,13 +1625,13 @@ func collectEdits(
 			}
 			at, ok := besideAnchor(node, src)
 			if !ok || beside[at] {
-				// Nothing in the source to hang it on, or the line already
-				// ends on a comment and two cannot share one. It goes above
-				// the node instead, where the descent places it.
+				// The node has no anchor in the source,
+				// or its line already ends with a comment, and a line can hold only one.
+				// The descent writes the comment above the node instead.
 				//
-				// The same holds for two comments added to nodes that close
-				// one line: a property and the block scalar it stands on both
-				// end on the header, and "| # one # two" reads back as one.
+				// The same applies to two comments added to nodes that end one line.
+				// A property and its block scalar both end on the header,
+				// and "| # one # two" reads back as one comment.
 				above[comment] = true
 
 				continue
@@ -1717,16 +1656,15 @@ func collectEdits(
 	return out, above, hoisted, true
 }
 
-// lineOpener returns the innermost node under root that opens the line lit's
-// header stands on -- lit itself, where nothing stands in front of it.
+// lineOpener returns the innermost node under root that opens the line of lit's header.
+// It returns lit itself when nothing comes before lit on that line.
 //
-// No node opens the line of an explicit key's value: "? k" over ": |" has the
-// ":" first, and a token is not a node. The entry does, around it, so where
-// nothing opens the header's line the innermost node holding the header that
-// opens a line of its own is returned instead. Nil means there is neither.
+// No node opens the line of an explicit key's value: "? k" over ": |" starts that line with the ":", a token.
+// lineOpener then returns the innermost node that holds the header and opens a line of its own, here the entry.
+// It returns nil when there is neither.
 //
-// It computes an extent for every node ahead of lit, which costs the subtree
-// each time, and runs only for a comment group set beside a block scalar.
+// It computes the extent of every node before lit, and each one costs a walk of its subtree.
+// It runs only for a comment group set beside a block scalar.
 func lineOpener(root Node, lit Node, src []byte) Node {
 	header := headerToken(lit)
 	if header == nil {
@@ -1759,16 +1697,14 @@ func lineOpener(root Node, lit Node, src []byte) Node {
 	return around
 }
 
-// settleAnchors moves above their node the added comments whose anchor falls
-// inside a token that runs past it.
+// settleAnchors moves an added comment above its node when the comment's anchor falls inside a token.
 //
-// A line ends at its break in the source, and that is not always a place a comment
-// may go: the key of "safe: a#!..." over "     ...more" ends its own text on the
-// first line, but the value's plain scalar carries on over the second, so a
-// comment at the end of the first line cuts the scalar in half. runsThrough
-// checks the token extents: a token whose text opens before the anchor and
-// closes after it runs through it. The extents are gathered only where something was added,
-// which is nearly never.
+// The end of a line is not always a place for a comment.
+// In "safe: a#!..." over "     ...more", the key is on the first line,
+// and the value's plain scalar continues on the second.
+// A comment at the end of the first line would cut the scalar in two.
+// runsThrough detects this from the token extents: the token's text starts before the anchor and ends after it.
+// settleAnchors computes the extents only when a caller added a comment, which is rare.
 func settleAnchors(n Node, src []byte, out []pendingComment, above map[*CommentNode]bool) []pendingComment {
 	var added bool
 	for _, pending := range out {
@@ -1778,10 +1714,10 @@ func settleAnchors(n Node, src []byte, out []pendingComment, above map[*CommentN
 		return out
 	}
 
-	// Token extents and not node extents: a collection's text runs over many
-	// lines by design and every node above the anchor spans it, where the
-	// hazard is one token whose own text carries on past the line -- a plain
-	// scalar written across two lines, a quoted one broken by a "\".
+	// Use token extents and not node extents.
+	// A collection covers many lines, and every node above the anchor spans it.
+	// Only a single token that continues past the line is a problem:
+	// a plain scalar written across two lines, or a quoted one broken by a "\".
 	var spans []extent
 	walkSourceTokens(n, func(tk *token.Token) {
 		spans = append(spans, extent{from: tk.Position.Offset(), to: lastByteOf(src, tk.EndOffset()) + 1})
@@ -1790,7 +1726,7 @@ func settleAnchors(n Node, src []byte, out []pendingComment, above map[*CommentN
 	kept := out[:0]
 	for _, pending := range out {
 		if pending.add && runsThrough(spans, pending.at) {
-			// Written above the node instead, where the descent places it.
+			// The descent writes it above the node instead.
 			above[pending.comment] = true
 
 			continue
@@ -1801,8 +1737,7 @@ func settleAnchors(n Node, src []byte, out []pendingComment, above map[*CommentN
 	return kept
 }
 
-// runsThrough reports whether a token's own text opens before at and carries on
-// past it.
+// runsThrough reports whether one of spans starts before at and ends after it.
 func runsThrough(spans []extent, at int) bool {
 	for _, span := range spans {
 		if span.from < at && span.to > at {
@@ -1813,56 +1748,48 @@ func runsThrough(spans []extent, at int) bool {
 	return false
 }
 
-// besideAnchor returns the offset where a comment put beside n goes: the end of
-// the line n opens on, past the spacing that closes it.
+// besideAnchor returns the offset for a comment beside n: the end of the line n opens on, before its trailing spacing.
 //
-// It is not the offset where the descent stands when it finishes writing n. A
-// node does not always end its own line -- "{a: 1}" closes with a bracket,
-// "a: 1" continues with the value when the comment is on the key, and a block
-// scalar's own line is the "|" header with its content underneath -- so writing
-// the comment there would put "{a: 1 # c}", "a # c: 1" and "a: |" over
-// "  text # c" into the document. The first two do not parse and the last two
-// change the value.
+// The end of n is not the right offset, because a node does not always end its own line.
+// "{a: 1}" ends with a bracket, "a: 1" continues with the value when the comment is on the key,
+// and the content of a block scalar is below its "|" header.
+// Writing the comment there would give "{a: 1 # c}", "a # c: 1", and "a: |" over "  text # c".
+// The first two do not parse and the last one changes the value.
 //
-// It reports false where the line already ends on a comment: two comments on one
-// line come back as one, so the caller writes it above the node instead.
+// It returns false when the line already ends with a comment, since two comments on one line read back as one.
+// The caller then writes the comment above the node.
 func besideAnchor(n Node, src []byte) (int, bool) {
 	span := sourceExtent(n)
 	if !span.found() {
 		return 0, false
 	}
 
-	// The line the node ends on, since a node may run over several: a plain
-	// scalar written across two lines would take the comment onto the first of
-	// them, where the second then continues past it.
+	// Start from the end of the node, which may cover several lines.
+	// On the first line of a plain scalar written across two, the comment would cut the scalar.
 	//
-	// A property is the exception, and so is a block scalar. Both carry a value
-	// whose text is not theirs -- "&a" over a block mapping, "|" over its
-	// content -- and a comment goes after the marker, where the layout
-	// renderer also puts it.
+	// A block scalar is an exception, and so is a property on one:
+	// the "|" or "&a |" header has its content on the lines below.
+	// The comment goes after the header, where the layout renderer also puts it.
 	at := span.to
 	if tk := headerToken(n); tk != nil {
 		at = tk.EndOffset()
 	} else if lineOf(src, span.from) != lineOf(src, lastByteOf(src, span.to)) {
-		// The node runs over more than one line, so there is no line of its own
-		// to close: a plain scalar written across two took the comment onto the
-		// first, where the second then ran on past it, and a property standing
-		// over a block took it to the end of the block.
+		// The node covers more than one line, so it has no single line to end.
+		// In a plain scalar written across two lines, the comment would go on the first and cut the scalar.
+		// On a property of a block collection, the comment would go at the end of the block.
 		return 0, false
 	}
 	at = min(max(at, 0), len(src))
-	// A token's text runs to where the next one starts, so the offset it ends on
-	// stands past the spacing and may stand on the line below. Back off to the
-	// node's last character, and take the line from there.
+	// A token's text runs to the start of the next token, so its end is past the spacing and may be on the next line.
+	// Go back to the node's last character, and use its line.
 	for at > 0 && isSpacing(src[at-1]) {
 		at--
 	}
 
-	// The whole line and not the stretch after the node: a comment anywhere on
-	// it takes the rest of the line with it, so a second one has nowhere to go
-	// whichever side of the node it stands. "# Comment only." is a document
-	// whose body is the comment, and appending to that line gave one comment
-	// reading "# Comment only. # c".
+	// Search the whole line and not only the part after the node.
+	// A comment takes the rest of its line, so a second one does not fit on either side of the node.
+	// "# Comment only." is a document whose body is the comment,
+	// and appending to it would give one comment, "# Comment only. # c".
 	start := at
 	for i := lineStartIn(src, at); i < len(src) && !isBreak(src[i]); i++ {
 		if src[i] == '#' && (i == 0 || isSpacing(src[i-1])) {
@@ -1879,7 +1806,7 @@ func besideAnchor(n Node, src []byte) (int, bool) {
 	return at, true
 }
 
-// lineStartIn is the offset the line holding at opens on.
+// lineStartIn returns the offset where the line that holds at starts.
 func lineStartIn(src []byte, at int) int {
 	for i := min(at, len(src)) - 1; i >= 0; i-- {
 		if isBreak(src[i]) {
@@ -1890,18 +1817,15 @@ func lineStartIn(src []byte, at int) int {
 	return 0
 }
 
-// headerToken is the "|" or ">" a block scalar opens with, looking through the
-// anchor and the tag in front of it, and nil for every other node.
+// headerToken returns the "|" or ">" that opens a block scalar, after any anchor and tag, and nil for every other node.
 //
-// A block scalar's own line is its header; its content stands underneath and is
-// content, not layout. A comment goes after the header, where the layout
-// renderer also puts it. Written after the content, it becomes part of the
-// scalar: "a: |" over "  text" would read back as "text # c".
+// A comment on a block scalar goes after its header, where the layout renderer also puts it.
+// After the content, it would become part of the scalar: "a: |" over "  text" would read back as "text # c".
 //
-// A property standing on a block scalar has no line of its own either: "- &a |"
-// over "  x" with a comment on the anchor comes back as "- &a | # c". Read as a
-// node spanning two lines, the anchor would have nowhere to take the comment, and
-// the rendering would fail where the layout renderer writes it.
+// A property of a block scalar has no line of its own either:
+// "- &a |" over "  x" with a comment on the anchor gives "- &a | # c".
+// If besideAnchor took the anchor for a node of two lines, it would find no place for the comment,
+// and the rendering would fail where the layout renderer succeeds.
 func headerToken(n Node) *token.Token {
 	literal := literalUnder(n)
 	if literal == nil || literal.Start == nil || !literal.Start.FromSource() {
@@ -1911,7 +1835,7 @@ func headerToken(n Node) *token.Token {
 	return literal.Start
 }
 
-// literalUnder returns the block scalar n is, or the one its anchor and tag stand on, and nil otherwise.
+// literalUnder returns n if it is a block scalar, or the block scalar under n's anchor and tag, and nil otherwise.
 func literalUnder(n Node) *LiteralNode {
 	for range maxPropertyDepth {
 		switch v := n.(type) {
@@ -1929,19 +1853,18 @@ func literalUnder(n Node) *LiteralNode {
 	return nil
 }
 
-// pendingComment is one comment the copy has still to deal with: a comment of
-// the document's own that a caller edited, or one a caller added beside a node.
+// pendingComment is a comment the copy has not handled yet.
+// It is a comment of the document that a caller edited, or one a caller added beside a node.
 type pendingComment struct {
 	comment *CommentNode
 	at      int
 	add     bool
 }
 
-// eachNode hands over n and everything under it.
+// eachNode calls fn with n and with every node under it, except the content of a block scalar.
 //
-// It reaches further than walkSourceTokens: a comment hangs on nodes that carry
-// no token of the descent's own -- an anchor's name, a sequence's entry -- and
-// those hold comments all the same.
+// It visits more nodes than walkSourceTokens, which only needs tokens.
+// An anchor's name and a sequence's entry can also hold comments.
 func eachNode(n Node, fn func(Node)) {
 	if n == nil {
 		return
@@ -1975,10 +1898,9 @@ func eachNode(n Node, fn func(Node)) {
 	case *TagNode:
 		eachNode(v.Value, fn)
 	case *LiteralNode:
-		// Not into the content: a block scalar's body is text, and a comment
-		// written among its lines is content too. "text: |" over "  a" over
-		// "  b" with a comment on the content node wrote "# added" inside the
-		// scalar, which read back as part of the value.
+		// Do not visit the content:
+		// a block scalar's body is text, and a comment written among its lines becomes part of the value.
+		// "text: |" over "  a" over "  b" with a comment on the content node would get "# added" inside the scalar.
 	case *DirectiveNode:
 		eachNode(v.Name, fn)
 		for _, value := range v.Values {
@@ -1987,29 +1909,27 @@ func eachNode(n Node, fn func(Node)) {
 	}
 }
 
-// eachCommentGroup hands over the comment groups n carries, and for each whether
-// the slot it sits in is written above the node or at the end of its line.
+// eachCommentGroup calls fn with each comment group of n.
+// head is true when the group's slot is written above the node, and false when it is written at the end of its line.
 //
-// Node.GetComment reaches one slot of seven, which is enough while a comment is
-// only ever copied as the filler in front of the next token. An edit is applied
-// where the comment stands, so every slot has to be reached, or an edit on one
-// of the other six is silently not applied.
+// Node.GetComment reads one slot of seven.
+// That is enough to copy comments as filler before the next token.
+// An edit needs the comment's offset, so eachCommentGroup reads every slot:
+// an edit on one of the other six would otherwise be lost silently.
 func eachCommentGroup(n Node, fn func(group *CommentGroupNode, head bool)) {
 	if group, ok := n.(*CommentGroupNode); ok {
-		// A comment standing where a node would is the node: "# c" over "..."
-		// gives a document whose body is the comment group itself.
+		// A comment can be a node itself: "# c" over "..." gives a document whose body is the comment group.
 		handGroup(fn, group, true)
 
 		return
 	}
 
-	// BaseNode.Comment is the head comment on a block collection and on a mapping
-	// entry, and the comment beside the node everywhere else. HeadComment means
-	// above on every node.
+	// BaseNode.Comment is above a block collection or a mapping entry, and beside every other node.
+	// HeadComment is above every node.
 	own := n.GetComment()
 	if lit, ok := n.(*LiteralNode); ok {
-		// eachNode stops at a block scalar, so a comment set on its content comes
-		// with the block scalar's own and is placed on the header's line.
+		// eachNode does not visit the content of a block scalar.
+		// blockComment returns a comment set there with the block scalar's own, to place on the header's line.
 		own = blockComment(lit)
 	}
 	handGroup(fn, own, headSlot(n))
@@ -2038,9 +1958,8 @@ func eachCommentGroup(n Node, fn func(group *CommentGroupNode, head bool)) {
 	}
 }
 
-// handGroup passes a group on where it holds anything. It is a function and not
-// a closure inside eachCommentGroup so that walking a document costs no
-// allocation per node.
+// handGroup calls fn with group, unless the group is empty.
+// It is a function and not a closure inside eachCommentGroup, so that walking a document costs no allocation per node.
 func handGroup(fn func(*CommentGroupNode, bool), group *CommentGroupNode, head bool) {
 	if group == nil || len(group.Comments) == 0 {
 		return
@@ -2048,17 +1967,15 @@ func handGroup(fn func(*CommentGroupNode, bool), group *CommentGroupNode, head b
 	fn(group, head)
 }
 
-// placedComment is one comment of a node, and whether the slot it sits in is
-// written above the node or at the end of its line. A comment the document
-// wrote goes where the document put it; a comment a caller added has only its
-// slot.
+// placedComment is one comment of a node.
+// head is true when its slot is written above the node, and false when it is written at the end of its line.
+// A comment of the document keeps its place in the source, and only an added comment is placed by its slot.
 type placedComment struct {
 	comment *CommentNode
 	head    bool
 }
 
-// commentsOn hands over every comment of n, the ones the document wrote in the
-// order it wrote them and the rest after.
+// commentsOn returns every comment of n: first those of the document, in source order, then the added ones.
 func commentsOn(n Node) []placedComment {
 	if n == nil {
 		return nil
@@ -2076,8 +1993,8 @@ func commentsOn(n Node) []placedComment {
 	return out
 }
 
-// headSlot reports whether BaseNode.Comment sits above n: above it for a block
-// collection or a mapping entry, beside it for everything else.
+// headSlot reports whether BaseNode.Comment goes above n.
+// It is above a block collection or a mapping entry, and beside every other node.
 func headSlot(n Node) bool {
 	switch node := n.(type) {
 	case *MappingValueNode:
@@ -2091,9 +2008,8 @@ func headSlot(n Node) bool {
 	}
 }
 
-// sortByOffset puts the comments the document wrote in the order it wrote them,
-// which is the order the copy reaches them in. A comment a caller added has no
-// offset and goes last, in the order the slots were read.
+// sortByOffset sorts the comments of the document in source order, which is the order the copy reaches them.
+// An added comment has no offset and goes last, in the order of the slots.
 func sortByOffset(out []placedComment) {
 	if len(out) < 2 {
 		return
@@ -2103,7 +2019,7 @@ func sortByOffset(out []placedComment) {
 	})
 }
 
-// unplacedOffset sorts a comment the source did not write after every comment it did: no document reaches 1 TiB.
+// unplacedOffset sorts an added comment after every comment of the document: no document reaches 1 TiB.
 const unplacedOffset = int64(1) << 40
 
 func offsetOf(c *CommentNode) int64 {
@@ -2115,38 +2031,34 @@ func offsetOf(c *CommentNode) int64 {
 	return int64(tk.Position.Offset())
 }
 
-// writeInPlaceOf writes a node the caller put where the document held another,
-// and takes the text that other node stood on out of the copy.
+// writeInPlaceOf writes the node n of a key, a value or a body, which the caller may have assigned over another node.
+// It then leaves the text of the replaced node out of the copy.
 //
-// The tree does not record what was there: assigning to MappingValueNode.Value
-// leaves nothing of the node it replaced, and the extent around it shrinks with
-// it. So writeInPlaceOf sets verbatimWriter.dropping, and the copy drops what it
-// meets next instead of stopping at a bound -- see [verbatimWriter.take].
+// The tree does not record the replaced node: assigning to MappingValueNode.Value removes it, and its extent is lost.
+// So writeInPlaceOf sets verbatimWriter.dropping, and the copy drops the text it meets next.
+// See [verbatimWriter.take].
 //
-// The spacing in front of the old node is written first, since it belongs to
-// the document and not to what stood after it: "a:" keeps its space when the
-// value beside it changes.
+// It writes the spacing before the old node first, because that spacing belongs to the document:
+// "a:" keeps its space when its value changes.
 //
-// underKey is true when the node hangs under a mapping key, where a collection
-// written as a block goes on the lines below instead of beside it.
+// underKey is true when n is the value of a mapping key.
+// A block collection then goes on the lines below the key, and not beside it.
 func (r *Renderer) writeInPlaceOf(vw *verbatimWriter, n Node, underKey bool) {
 	if n == nil || vw.err != nil {
 		return
 	}
 	if span := sourceExtent(n); span.found() {
-		// A node standing wholly behind the copy is one the tree holds in a
-		// second place, or moved there: its bytes were written where the
-		// document put them, and there is nothing to write here.
+		// If the copy has passed the whole node, the tree moved it or holds it twice,
+		// and its bytes are already written.
 		vw.refuseMoved(n, span)
 		r.write(vw, n)
 
 		return
 	}
 
-	// A null the document did not write stands for nothing and is written as
-	// nothing: "!!null : a" holds a tag, a ":" and no scalar at all, and the
-	// parser fills the value slot with a node carrying no token of its own.
-	// Rendering it would put a "null" into a document that never held one.
+	// Write nothing for a null that the document did not write.
+	// "!!null : a" holds a tag, a ":" and no scalar, and the parser fills the value slot with a null that has no token.
+	// Rendering it would add a "null" that the document never held.
 	if _, isNull := n.(*NullNode); isNull {
 		return
 	}
@@ -2156,9 +2068,8 @@ func (r *Renderer) writeInPlaceOf(vw *verbatimWriter, n Node, underKey bool) {
 		return
 	}
 
-	// A collection written as a block does not fit beside the key it belongs to.
-	// It goes on the lines below, indented from the line the copy is on rather
-	// than from the tree's depth, so it lines up with the document around it.
+	// A block collection does not fit beside its key, so write it on the lines below.
+	// Indent it from the cursor's line and not from the tree's depth, so that it lines up with the document around it.
 	if underKey && r.startsBlock(n) {
 		brk := vw.breakNear(vw.cursor)
 		vw.raw(brk + withBreak(indentBlockWith(text, vw.lineIndent()+r.blockStep(n)), brk))
@@ -2168,9 +2079,9 @@ func (r *Renderer) writeInPlaceOf(vw *verbatimWriter, n Node, underKey bool) {
 		return
 	}
 
-	// The spacing after the ":" is the document's, so it is copied where it is
-	// there. A value the document wrote on the line below has none, and a scalar
-	// put in its place needs one: "a:" and "a:x" are not the same entry.
+	// Copy the document's spacing after the ":" if there is any.
+	// There is none when the document wrote the value on the line below, and a scalar put there needs a space:
+	// "a:x" is not the same entry as "a: x".
 	if spacing := vw.spacingAfter(vw.cursor); spacing > vw.cursor {
 		vw.upTo(spacing)
 	} else if underKey {
@@ -2181,9 +2092,8 @@ func (r *Renderer) writeInPlaceOf(vw *verbatimWriter, n Node, underKey bool) {
 	vw.wroteWhole(n, text)
 }
 
-// blockStep returns the indentation one level of nesting adds in front of a
-// block that hangs under a mapping key. A block sequence takes none unless
-// indentSequence is set: "key:" then "- item" in the key's own column.
+// blockStep returns the indentation that a block collection adds under a mapping key.
+// A block sequence adds none unless indentSequence is set: "- item" goes in the column of "key:".
 func (r *Renderer) blockStep(n Node) string {
 	if sequence, isSequence := n.(*SequenceNode); isSequence && !sequence.IsFlowStyle && !r.indentSequence {
 		return ""
@@ -2192,15 +2102,15 @@ func (r *Renderer) blockStep(n Node) string {
 	return strings.Repeat(" ", r.indent)
 }
 
-// indentLinesAfterFirst indents every line of text but the first to the column
-// lead ends at. The first line goes out after lead, which the copy has written.
+// indentLinesAfterFirst indents every line of text except the first, to the width of lead.
+// The copy has already written lead before the first line.
 //
-// An inserted entry is rendered at depth 0, so a collection under it starts its
-// second line at column 0: "- a: 1" over "b: 2" put in after "  - " came out as
-// "  - a: 1" over "b: 2", and b read back as a key of the root.
+// The renderer writes an inserted entry at depth 0, so the second line of a collection starts at column 0.
+// Inserting "- a: 1" over "b: 2" after "  - " without this would give "  - a: 1" over "b: 2",
+// and b would read back as a key of the root.
 //
-// The lines after the first take spaces only: lead holds a "-" in a sequence,
-// and may hold a tab after it, which YAML does not take as indentation.
+// It indents with spaces only.
+// In a sequence, lead holds a "-" and may hold a tab after it, which YAML does not accept as indentation.
 func indentLinesAfterFirst(text, lead string) string {
 	first, rest, multiLine := strings.Cut(text, "\n")
 	if !multiLine || lead == "" {
@@ -2210,9 +2120,8 @@ func indentLinesAfterFirst(text, lead string) string {
 	return first + "\n" + indentBlockWith(rest, asSpaces(lead))
 }
 
-// indentBlockWith puts indent in front of every line of text that holds
-// anything. It takes the indentation as text and not as a count, since the
-// document may be written with tabs or with a width of its own.
+// indentBlockWith adds indent before every line of text that is not empty.
+// indent is text and not a count, since the document may use tabs or its own width.
 func indentBlockWith(text, indent string) string {
 	if indent == "" {
 		return text
@@ -2228,12 +2137,11 @@ func indentBlockWith(text, indent string) string {
 	return strings.Join(lines, "\n")
 }
 
-// writeNameOf writes the name an anchor or an alias is written with, and hands
-// it over with the property as its node, not the scalar node holding the text.
+// writeNameOf writes the name of an anchor or an alias.
+// It passes the anchor or the alias as the node, and not the scalar node that holds the name.
 //
-// "&name" is one thing to a reader and two nodes to the tree: the marker and a
-// string. Handing the string over as a string would have a colorizer draw the
-// "&" as a property and the name after it as a value.
+// The tree holds "&name" as two nodes, the marker and a string.
+// Passing the string node would make a colorizer draw the "&" as a property and the name as a value.
 func (r *Renderer) writeNameOf(vw *verbatimWriter, name Node, owner Node) {
 	if name == nil {
 		return
@@ -2248,13 +2156,16 @@ func (r *Renderer) writeNameOf(vw *verbatimWriter, name Node, owner Node) {
 
 // writeComma writes a flow collection's ',' as a token, unless the document holds text of a removed node before it.
 //
-// A ',' stands on the line of the value before it. Where a caller removed that value, the copy up to the ',' reads
-// the removed value's line as the line of the token it writes, and keeps it: "[" over "a," over "b," over "c]" with
-// "b" removed wrote "b" back. The ',' is then left to the copy up to the next token, which drops that line whole.
+// A ',' is on the line of the value before it.
+// If a caller removed that value,
+// the copy up to the ',' would take the removed value's line for the line of the token to write, and keep it:
+// "[" over "a," over "b," over "c]" with "b" removed would write "b" back.
+// So writeComma leaves the ',' to the copy up to the next token, which drops the whole line.
 //
-// A replaced node's text is not a removed one's. While the copy drops it, the ',' after it is written, and
-// writeTokenOf drops the text in front: in "[a: 1, b: 2]" with the 1 replaced, the ',' was left to a copy that was
-// dropping, and "[a: X b: 2]" no longer parsed.
+// This does not apply to the text of a replaced node.
+// While the copy is dropping that text, writeComma writes the ',', and writeTokenOf drops the text before it.
+// Leaving the ',' to the copy would drop it too:
+// "[a: 1, b: 2]" with the 1 replaced would give "[a: X b: 2]", which does not parse.
 func (r *Renderer) writeComma(vw *verbatimWriter, tk *token.Token, n Node) {
 	if tk == nil || !tk.FromSource() {
 		return
@@ -2265,15 +2176,14 @@ func (r *Renderer) writeComma(vw *verbatimWriter, tk *token.Token, n Node) {
 	r.writeTokenOf(vw, tk, n)
 }
 
-// writeTokenOf writes a token and hands it over with n as its node.
+// writeTokenOf writes a token and passes n as its node.
 func (r *Renderer) writeTokenOf(vw *verbatimWriter, tk *token.Token, n Node) {
 	if tk == nil || !tk.FromSource() {
 		return
 	}
 	vw.settleGap(tk.Position.Offset())
-	// With no transform the two halves go to the same writer, so one copy up to
-	// the token's end serves for both -- unless a replaced node is being dropped:
-	// then the lead goes and the token stays.
+	// Without a transform, the space and the token go to the same writer, so one copy up to the token's end is enough.
+	// When the text of a replaced node is being dropped, upToToken drops the text before the token and keeps the token.
 	if vw.fn == nil && !vw.dropping {
 		vw.upTo(vw.tokenEnd(tk))
 
@@ -2282,18 +2192,14 @@ func (r *Renderer) writeTokenOf(vw *verbatimWriter, tk *token.Token, n Node) {
 	vw.upToToken(tk, n)
 }
 
-// writeEntry puts out one entry of a collection, whether the document holds it
-// or a caller put it there.
+// writeEntry writes entry i of a collection, which comes from the document or from a caller.
 //
-// An entry the source does not reach is laid out by depth and placed by the
-// document: the copy is first taken up to where the next entry the source does
-// reach begins, which writes that entry's line break, its indentation and any
-// comment standing above it. The inserted entry is then written where that
-// entry would have started, and a break and the same indentation put the
-// document's own entry back on a line of its own.
+// For an inserted entry, it copies the source up to the start of the next entry of the document.
+// That writes the line break, the indentation and any comment above that next entry.
+// It then writes the inserted entry there, followed by a break and the same indentation,
+// so that the document's entry starts on a line of its own.
 //
-// Inserted after the last entry the source reaches there is nothing to take the
-// indentation from ahead of it, so it comes from the entry before.
+// After the last entry of the document there is no next entry, so the indentation comes from the entry before.
 func (r *Renderer) writeEntry(vw *verbatimWriter, entry Node, coll collection, i int) {
 	if span := sourceExtent(entry); span.found() {
 		vw.refuseMoved(entry, span)
@@ -2319,18 +2225,18 @@ func (r *Renderer) writeEntry(vw *verbatimWriter, entry Node, coll collection, i
 	if next, found := nextFromSource(coll.siblings, i); found {
 		indent := vw.indentAt(next.from)
 		if !coll.seq {
-			// As after the last entry: the entry that follows takes the line's width, and its "-" stays on the
-			// line the new entry took. Repeated, "- a: 1" with an entry put in front became two sequence entries,
+			// Keep only the width, as after the last entry.
+			// The next entry takes that indentation, and its "-" stays on the line of the new entry.
+			// Repeating the "-" would turn "- a: 1" with an entry inserted before it into two sequence entries,
 			// "- x: 9" over "- a: 1".
 			indent = asIndent(indent)
 		}
 
-		// The copy stops on the following entry, which has written the break and
-		// the indentation in front of it, so the new entry lands where that one
-		// would have and puts it back on a line of its own. Only the lines before
-		// that entry's own are read for a removed node: the text in front of it
-		// on its line is its indentation, and a sequence entry's "-", which the
-		// tree holds and writes later.
+		// The copy stops at the next entry, after writing the break and the indentation before it.
+		// The new entry goes there, and the next one moves to a line of its own.
+		// Look for a removed node only on the lines before that entry:
+		// the text before it on its own line is its indentation and a sequence entry's "-",
+		// which the tree holds and writes later.
 		brk := vw.breakNear(next.from)
 		vw.settleGap(lineStartIn(vw.src, next.from))
 		vw.upTo(next.from)
@@ -2341,10 +2247,11 @@ func (r *Renderer) writeEntry(vw *verbatimWriter, entry Node, coll collection, i
 		return
 	}
 
-	// Nothing after it stands in the document. The copy has stopped at the last
-	// token of the entry before, so the rest of that entry's line -- a comment
-	// beside it, the break that ends it -- is still waiting and would otherwise
-	// go out after the inserted entry. Take it first, then open a line.
+	// No later entry is in the document.
+	// The copy has stopped at the last token of the previous entry, before the rest of its line:
+	// a comment beside it, and the break.
+	// Write those first, or they would come after the inserted entry.
+	// Then start a new line.
 	previous, found := lastFromSource(coll.siblings, i)
 	if !found {
 		return
@@ -2352,18 +2259,18 @@ func (r *Renderer) writeEntry(vw *verbatimWriter, entry Node, coll collection, i
 	brk := vw.breakNear(previous.from)
 	vw.upTo(vw.restOfLine())
 	if endsOnBlockScalar(lastNodeFromSource(coll.siblings, i)) {
-		// The lines of blanks after a block scalar are the scalar's: content under "|+", and a line of spaces
-		// deeper than the indentation under any header. Put in front of them, the entry took them from it:
-		// "k: |+" over " a" over two empty lines read "a\n" back where it held "a\n\n\n".
+		// The blank lines after a block scalar belong to it:
+		// they are content under "|+", and so is a line of spaces deeper than the indentation under any header.
+		// Inserting the entry before them would take them from the scalar:
+		// "k: |+" over " a" over two empty lines would read "a\n" and not "a\n\n\n".
 		vw.upTo(vw.blankLinesFrom(vw.cursor))
 	}
 	if !vw.atLineStart {
 		vw.raw(brk)
 	}
-	// The text in front of the entry before is the indentation to repeat --
-	// but only its width where it holds an indicator. A block sequence needs its
-	// "-" back; a mapping written as "- a: 1" would gain a second element from
-	// it.
+	// Repeat the text before the previous entry as the indentation.
+	// Outside a sequence, repeat only its width:
+	// a block sequence needs its "-" again, but a mapping written as "- a: 1" would gain a second element from it.
 	lead := vw.indentAt(previous.from)
 	if !coll.seq {
 		lead = asIndent(lead)
@@ -2372,23 +2279,24 @@ func (r *Renderer) writeEntry(vw *verbatimWriter, entry Node, coll collection, i
 	vw.raw(withBreak(indentLinesAfterFirst(text, lead), brk))
 	vw.wroteWhole(entry, text)
 	if vw.cursor < len(vw.src) || endsOnABreak(vw.src) {
-		// A document that ends without a line break keeps ending without one: the entry takes the last line, and
-		// the break goes in front of it, where the line before needs one.
+		// A document that ends without a line break keeps ending without one.
+		// The entry is then the last line, and the break goes before it if the previous line needs one.
 		vw.raw(brk)
 	}
 }
 
-// writeSequenceElement places an element inserted into a block sequence by the "-" of the elements the document
-// holds, and returns false where it finds none.
+// writeSequenceElement writes an element inserted into a block sequence, next to the "-" of an element of the document.
+// It returns false when there is none.
 //
-// The value of an element is no guide: it may stand on the line below its "-" ("-" over "  name: x"), or be empty
-// ("-" alone, "- # c"), and the text in front of it holds the "-" itself, with a tab after it in "-\t1", or another
-// indicator, as in ": - b". So the element gets a "- " of its own, at the column of the "-" beside it, and the lines
-// after its first are indented two past that column.
+// It does not use the position of a neighbor's value.
+// That value may be on the line below its "-", as in "-" over "  name: x", or be empty, as in "-" alone or "- # c".
+// The text before it holds the "-", and may also hold a tab, as in "-\t1", or another indicator, as in ": - b".
+// So writeSequenceElement writes a new "- " at the column of the neighbor's "-",
+// and indents the lines after the first by two more columns.
 func (r *Renderer) writeSequenceElement(vw *verbatimWriter, entry Node, text string, coll collection, i int) bool {
 	if dash, found := nextDash(coll, i); found {
-		// The copy stops on the next "-", having written what stands in front of it on its line, so the element
-		// goes in there and the "-" goes back on a line of its own, at the same column.
+		// The copy stops at the next "-", after writing the text before it on its line.
+		// The element goes there, and the "-" moves to a line of its own at the same column.
 		lead := vw.indentAt(dash)
 		brk := vw.breakNear(dash)
 		vw.settleGap(lineStartIn(vw.src, dash))
@@ -2404,8 +2312,8 @@ func (r *Renderer) writeSequenceElement(vw *verbatimWriter, entry Node, text str
 	if !found {
 		return false
 	}
-	// As after the last entry of a mapping: the rest of the previous element's line goes out first, and the blank
-	// lines a block scalar keeps.
+	// As after the last entry of a mapping, first write the rest of the previous element's line,
+	// and the blank lines a block scalar keeps.
 	brk := vw.breakNear(dash)
 	vw.upTo(vw.restOfLine())
 	if endsOnBlockScalar(previous) {
@@ -2425,7 +2333,7 @@ func (r *Renderer) writeSequenceElement(vw *verbatimWriter, entry Node, text str
 	return true
 }
 
-// nextDash is the offset of the "-" of the first element after i the document holds.
+// nextDash returns the offset of the "-" of the first element after i that the document holds.
 func nextDash(coll collection, i int) (int, bool) {
 	for j := i + 1; coll.siblings(j) != nil; j++ {
 		if dash, found := coll.dash(j); found {
@@ -2436,7 +2344,7 @@ func nextDash(coll collection, i int) (int, bool) {
 	return 0, false
 }
 
-// lastDash is the nearest element before i the document holds, and the offset of its "-".
+// lastDash returns the nearest element before i that the document holds, and the offset of its "-".
 func lastDash(coll collection, i int) (Node, int, bool) {
 	for j := i - 1; j >= 0; j-- {
 		if dash, found := coll.dash(j); found {
@@ -2447,15 +2355,15 @@ func lastDash(coll collection, i int) (Node, int, bool) {
 	return nil, 0, false
 }
 
-// asSpaces is a run of spaces as wide as lead. YAML indents with spaces only, and lead may hold a "-", a ":" or a
-// tab after one.
+// asSpaces returns a run of spaces as wide as lead.
+// YAML indents with spaces only, and lead may hold a "-", a ":" or a tab after one.
 func asSpaces(lead string) string {
 	return strings.Repeat(" ", utf8.RuneCountInString(lead))
 }
 
-// breakNear is the line break the document uses near at: the one ending the line before at, or failing that the
-// first one after it, or "\n" in a document of one line. A document written with "\r\n" or "\r" gets its own
-// breaks back around a node a caller put in, where a "\n" mixed one break into another.
+// breakNear returns the line break the document uses near at:
+// the one that ends the line before at, or else the first one after it, or "\n" in a document of one line.
+// An inserted node in a document written with "\r\n" or "\r" then gets the document's own breaks.
 func (vw *verbatimWriter) breakNear(at int) string {
 	at = min(max(at, 0), len(vw.src))
 	for i := at - 1; i >= 0; i-- {
@@ -2472,7 +2380,7 @@ func (vw *verbatimWriter) breakNear(at int) string {
 	return "\n"
 }
 
-// breakAt is the line break that ends at src[i], a break character: "\r\n", "\r" or "\n".
+// breakAt returns the line break that holds src[i], a break character: "\r\n", "\r" or "\n".
 func breakAt(src []byte, i int) string {
 	switch {
 	case src[i] == '\n' && i > 0 && src[i-1] == '\r':
@@ -2491,7 +2399,7 @@ func endsOnABreak(src []byte) bool {
 	return len(src) > 0 && isBreak(src[len(src)-1])
 }
 
-// withBreak writes the "\n" breaks of text, laid out by the renderer, as brk.
+// withBreak replaces the "\n" breaks of text, which the renderer laid out, with brk.
 func withBreak(text, brk string) string {
 	if brk == "\n" {
 		return text
@@ -2532,32 +2440,26 @@ var ErrVerbatimLayout = errors.New("a verbatim copy cannot apply a layout")
 // taken from another parse. Put a [Clone] of such a node in the tree.
 var ErrNotInSource = errors.New("the tree holds a token past the end of the source it is rendered from")
 
-// collection describes the collection an inserted entry was put into: how to
-// reach its siblings, and whether a line break or a comma separates them.
+// collection describes the collection that holds an inserted entry:
+// how to reach its siblings, and whether a comma or a line break separates them.
 type collection struct {
 	siblings func(int) Node
 	flow     bool
-	// seq is true when the entries are elements of a block sequence, where the
-	// text in front of an element is the "-" the next one has to repeat.
+	// seq is true for a block sequence, where an inserted element needs a "-" of its own.
 	seq bool
-	// dash returns the offset of the "-" element j was written with, and false
-	// for an element the document does not hold. It is nil outside a block
-	// sequence.
+	// dash returns the offset of the "-" of element j, and false for an element the document does not hold.
+	// It is nil outside a block sequence.
 	dash func(j int) (int, bool)
 }
 
-// writeFlowEntry puts an inserted entry inside "{...}" or "[...]", where
-// entries are separated by ", " and a line break would change the document.
+// writeFlowEntry writes an inserted entry inside "{...}" or "[...]", and separates it from the others with ", ".
 //
-// Before an entry the document holds, the text goes in with a separator after
-// it. After the last one -- and in a collection the caller filled from empty --
-// it goes in where the copy stands, which is in front of the closing bracket
-// the collection writes once its entries are done.
+// Before an entry of the document, it writes the text and then the separator.
+// After the last one, or in a collection that was empty, it writes at the cursor,
+// which is before the closing bracket that the collection writes after its entries.
 func (r *Renderer) writeFlowEntry(vw *verbatimWriter, text string, coll collection, i int) {
-	// A break would close the collection at the point it appears, so a node that
-	// cannot be written on one line -- a scalar the document wrote over several,
-	// which keeps its block header wherever it is put -- returns ErrInsert
-	// instead of breaking the document.
+	// Return ErrInsert for a node that cannot be written on one line, because a break would corrupt the collection.
+	// One such node is a scalar that the document wrote over several lines, which keeps its block header.
 	if strings.ContainsAny(text, "\n\r") {
 		vw.err = fmt.Errorf("%w: %q cannot go inside a flow collection, it spans lines",
 			ErrInsert, strings.SplitN(text, "\n", 2)[0])
@@ -2582,14 +2484,12 @@ func (r *Renderer) writeFlowEntry(vw *verbatimWriter, text string, coll collecti
 	vw.raw(text)
 }
 
-// nextFlowFromSource returns the extent of the first entry after i that the
-// document holds, starting past the comma in front of it.
+// nextFlowFromSource returns the extent of the first entry after i that the document holds,
+// without the comma before it.
 //
-// A flow entry carries the separator that precedes it: MappingValueNode.CollectEntry
-// is the "," between it and the entry before, so its extent opens on a comma
-// that already separates two other entries. Inserting there puts the new entry
-// in front of that comma and leaves it stranded. The entry itself starts at its
-// key.
+// A flow mapping entry holds the comma before it in MappingValueNode.CollectEntry, so its extent starts at that comma.
+// An entry inserted there would go before a comma that already separates two other entries.
+// So the extent returned starts at the key.
 func nextFlowFromSource(siblings func(int) Node, i int) (extent, bool) {
 	for j := i + 1; ; j++ {
 		sibling := siblings(j)
@@ -2613,8 +2513,7 @@ func nextFlowFromSource(siblings func(int) Node, i int) (extent, bool) {
 	}
 }
 
-// nextFromSource is the extent of the first sibling after i that the document
-// holds.
+// nextFromSource returns the extent of the first sibling after i that the document holds.
 func nextFromSource(siblings func(int) Node, i int) (extent, bool) {
 	for j := i + 1; ; j++ {
 		next := siblings(j)
@@ -2627,8 +2526,7 @@ func nextFromSource(siblings func(int) Node, i int) (extent, bool) {
 	}
 }
 
-// lastFromSource is the extent of the nearest sibling before i that the document
-// holds.
+// lastFromSource returns the extent of the nearest sibling before i that the document holds.
 func lastFromSource(siblings func(int) Node, i int) (extent, bool) {
 	for j := i - 1; j >= 0; j-- {
 		if span := sourceExtent(siblings(j)); span.found() {
@@ -2639,7 +2537,7 @@ func lastFromSource(siblings func(int) Node, i int) (extent, bool) {
 	return noExtent, false
 }
 
-// lastNodeFromSource is the nearest sibling before i that the document holds, or nil.
+// lastNodeFromSource returns the nearest sibling before i that the document holds, or nil.
 func lastNodeFromSource(siblings func(int) Node, i int) Node {
 	for j := i - 1; j >= 0; j-- {
 		if n := siblings(j); sourceExtent(n).found() {
@@ -2650,8 +2548,8 @@ func lastNodeFromSource(siblings func(int) Node, i int) Node {
 	return nil
 }
 
-// endsOnBlockScalar reports whether the last node n writes, under its entries, anchors and tags, is a "|" or ">"
-// scalar.
+// endsOnBlockScalar reports whether the last node that n writes is a "|" or ">" scalar.
+// It looks through block collections, anchors and tags.
 func endsOnBlockScalar(n Node) bool {
 	for range maxUnwrapDepth {
 		switch v := n.(type) {
@@ -2681,7 +2579,7 @@ func endsOnBlockScalar(n Node) bool {
 	return false
 }
 
-// blankLinesFrom is the offset past the lines from at that hold nothing but spaces and tabs.
+// blankLinesFrom returns the offset past the blank lines at the offset at, which hold only spaces and tabs.
 func (vw *verbatimWriter) blankLinesFrom(at int) int {
 	end := at
 	for i := at; i < len(vw.src); i++ {
@@ -2836,8 +2734,7 @@ func (r *Renderer) VerbatimFile(w io.Writer, f *File) error {
 		}
 		r.write(vw, doc)
 	}
-	// A document ending in a line break closes the stream rather than opening a
-	// token on it, so the last stretch has no token to be written with.
+	// The scanner opens no token on the line break that ends a document, so no token writes this last stretch.
 	vw.settleGap(len(r.src))
 	vw.upTo(len(r.src))
 	vw.flushEdits()

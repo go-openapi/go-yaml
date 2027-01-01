@@ -22,9 +22,10 @@ type MapNode interface {
 
 // entriesOf returns the entries of n, in order, for a loop inside this package.
 //
-// Called through the [MapNode] interface, an iterator cannot be inlined, so the loop body moves to the heap with every
-// variable it captures: three allocations for each call of [LookupIn]. A [MappingNode] hands over its Values, and
-// only a merge sequence builds a slice. astutils.EntriesOf does the same for the codec.
+// Go cannot inline an iterator called through the [MapNode] interface,
+// so the loop body moves to the heap with every variable it captures: three allocations for each call of [LookupIn].
+// entriesOf returns the Values of a [MappingNode] as they are, and builds a slice only for the other types.
+// astutils.EntriesOf does the same for the codec.
 func entriesOf(n MapNode) []*MappingValueNode {
 	switch n := n.(type) {
 	case *MappingNode:
@@ -126,7 +127,7 @@ type MappingNode struct {
 	// every other entry is its [MappingValueNode.CollectEntry].
 	TrailingComma *token.Token
 	FootComment   *CommentGroupNode
-	// StartComment is the comment on the line of the '{', as in "{ # why\n a: 1 }".
+	// StartComment is the comment on the line of the '{', as in "{ # why\n  a: 1 }".
 	// Comment holds the one after the '}', so a flow mapping written with both keeps both.
 	//
 	// It is always nil on a block mapping.
@@ -246,7 +247,7 @@ type MappingValueNode struct {
 	// LineComment is the comment written on the entry's own ':' line, where
 	// that line carries nothing else: "? k" over ": # c".
 	//
-	// In the short form, "a: # c" over " v", the comment is on the key's line and the value node holds it.
+	// In the short form, "a: # c" over "  v", the comment is on the key's line and the value node holds it.
 	// In the long form, the ':' has a line of its own.
 	// A comment there cannot go on the value,
 	// where it would become a head comment and collide with one written under the ':'.
@@ -280,7 +281,7 @@ func (n *MappingValueNode) SetIsFlowStyle(isFlow bool) {
 	setFlowStyle(n.Value, isFlow)
 }
 
-// setFlowStyle sets the flow style of the collection n is, or of the one under its anchor and tag.
+// setFlowStyle sets the flow style of the collection n, or of the collection under n's anchor and tag.
 func setFlowStyle(n Node, isFlow bool) {
 	switch node := n.(type) {
 	case *MappingNode:

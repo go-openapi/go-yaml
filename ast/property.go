@@ -185,11 +185,9 @@ func (n *TagNode) String() string {
 // IsMergeKey returns true for "!!merge", and otherwise whether the tagged node is a merge key.
 func (n *TagNode) IsMergeKey() bool {
 	if name, known := token.ReservedTagOf(n.URI); known && name == token.MergeTag {
-		// The tag names the type, and a written tag is not tied to a spec
-		// version: "!!merge << : *a" folds under the core schema, where a bare
-		// "<<" is an ordinary key. Reading through to the value would ask the
-		// wrong question there, since the parser builds a string for the "<<"
-		// it did not resolve.
+		// A written tag sets the type under any spec version:
+		// "!!merge << : *a" merges under the core schema, where a bare "<<" is an ordinary key.
+		// Do not test the value here, since the parser builds a string for a "<<" it did not resolve.
 		return true
 	}
 	if n.Value == nil {

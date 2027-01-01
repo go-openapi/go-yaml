@@ -5,26 +5,25 @@
 
 package probe
 
-// Enabled says whether this build counts anything. It is a constant, so a block
-// guarded by it is compiled out where it is false.
+// Enabled reports whether this build counts anything.
+// It is a constant, so the compiler removes a block guarded by it when it is false.
 const Enabled = false
 
 // Count adds n to the counter named name.
 func Count(_ string, _ int64) {}
 
-// Check records one test of the invariant named name and whether it held. detail
-// is called only where it did not, and only for the first few, so that a failure
-// says what it saw without a passing run paying to describe itself.
+// Check records one test of the invariant named name, and whether it held.
+// It calls detail only for the first few failures, so a test that passes does not pay for the description.
 func Check(_ string, _ bool, _ func() string) {}
 
 // Max records the largest value seen for name.
 func Max(_ string, _ int64) {}
 
-// Counts returns what [Count] recorded, by name.
+// Counts returns the values that [Count] and [Max] recorded, by name.
 func Counts() map[string]int64 { return nil }
 
-// Checks returns what [Check] recorded, by name.
+// Checks returns the results that [Check] recorded, by name.
 func Checks() map[string]Invariant { return nil }
 
-// Reset drops everything recorded so far.
+// Reset clears everything recorded so far.
 func Reset() {}

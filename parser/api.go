@@ -40,17 +40,18 @@ type Parser struct {
 	// Reset keeps it, and begin recycles its chunks for the next parse.
 	tokens *tokenarena.TokenArena[group.TapeToken]
 	// src is the document being read.
-	// parseLiteral takes from it the text a block scalar was written as.
+	// parseLiteral reads the source text of a block scalar from it.
 	src string
 	// lineComments maps a token to the comment closing its line. It is nil unless [WithComments] was passed.
 	lineComments map[*group.TapeToken]*token.Token
-	// opts holds the settings the [Option] arguments to [New] or [Parser.Reset] wrote, and nothing changes it after.
+	// opts holds the settings written by the [Option] arguments to [New] or [Parser.ResetWithOptions].
+	// It does not change during a parse.
 	// A document's own %YAML and %TAG declarations go to yamlVersion and tagHandles.
 	opts options
 
-	// yamlVersion is the version the current document's "%YAML" line names, and empty where it names none.
+	// yamlVersion is the version in the current document's "%YAML" line, and is empty when it has none.
 	yamlVersion YAMLVersion
-	// tagHandles maps each handle a "%TAG" directive declares to the prefix it expands to.
+	// tagHandles maps each handle declared by a "%TAG" directive to its prefix.
 	tagHandles map[string]string
 
 	// keys records the keys of the mapping being read and notes a repeated key on it.
@@ -81,17 +82,19 @@ type Parser struct {
 	// readTo moves the arena's tail with it, because every deeper run holds tokens at or behind its position.
 	body *tokenRef
 
-	// arena allocates the nodes of the current parse. Reset keeps it, and newContext hands its cells out again.
+	// arena allocates the nodes of the current parse.
+	// Reset keeps it, and newContext reuses its cells.
 	arena *ast.Arena
 
 	// pathSlab provides path trie nodes in blocks, so a document of N keys costs N/pathSlabSize allocations.
-	// It is the unused rest of the slab in hand. pathSlabs holds every slab allocated since New,
+	// It is the unused rest of the current slab.
+	// pathSlabs holds every slab allocated since New,
 	// and pathSlabsUsed counts those the current parse has taken, so a parse after Reset refills them.
 	pathSlab      []ast.PathNode
 	pathSlabs     [][]ast.PathNode
 	pathSlabsUsed int
 	// refs holds one token reference per depth of the descent.
-	// They are held by pointer, so growing the slice does not move the references already handed out.
+	// They are held by pointer, so growing the slice does not move the references already in use.
 	refs []*tokenRef
 }
 
@@ -118,9 +121,11 @@ func (p *Parser) Reset() {
 // ResetWithOptions reuses the memory of the previous parse: the next parse refills its tokens, nodes and path steps.
 // Do not use the [ast.File] that an earlier [Parser.Parse] or [Parser.Walk] returned once p has been reset.
 func (p *Parser) ResetWithOptions(opts ...Option) {
-	// The key ledger, the descent and anchor stacks, the token references and the scanner are the parse's own
-	// scratch space: they keep their room, emptied. The token arena, the node arena, the reader and the path slabs
-	// keep their memory, which begin and newContext recycle for the next parse. Every other field starts from zero.
+	// The key ledger, the descent and anchor stacks,
+	// the token references and the scanner are emptied and keep their capacity.
+	// The token arena, the node arena, the reader and the path slabs keep their memory,
+	// which begin and newContext recycle for the next parse.
+	// Every other field starts from zero.
 	p.keys.Reset()
 	p.descent.reset()
 	p.anchors.reset()
@@ -128,7 +133,8 @@ func (p *Parser) ResetWithOptions(opts ...Option) {
 	for _, ref := range p.refs {
 		var room []*group.TapeToken
 		if ref.pull != nil {
-			// The run was drawn from a stream, so the slice belongs to ref. Otherwise it may belong to a group.
+			// The run was read from a stream, so the slice belongs to ref.
+			// Otherwise it may belong to a group.
 			room = ref.tokens[:0]
 			clear(room[:cap(room)])
 		}

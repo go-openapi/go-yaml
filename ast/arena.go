@@ -11,32 +11,29 @@ const (
 	maxNodeBlock = 512
 )
 
-// block hands out values of one type from an allocation at a time.
+// block allocates values of one type in chunks, and returns them one at a time.
 //
-// The chunks are kept rather than let go of, so that [block.rewind] can hand
-// the same cells out again. free is the rest of the chunk in hand, taken a cell
-// at a time as it was before there were chunks to keep.
+// It keeps its chunks, so that [block.rewind] can make their cells available again.
+// free is the unused part of the current chunk.
 type block[T any] struct {
 	free   []T
 	chunks [][]T
-	// at is which chunk free points into.
+	// at is the index of the chunk free points into.
 	at int
-	// rewound records that the block has handed cells back at least once, so a cell may
-	// hold what a node left in it. A parse that gathers a tree never rewinds
-	// and never pays for the clearing.
+	// rewound records that [block.rewind] ran at least once,
+	// so a cell may hold the data of an earlier node and next must clear it.
+	// A parse that builds a tree never rewinds and never pays for the clearing.
 	rewound bool
-	// nodes, blocks and cells count what has been handed out and what was
-	// allocated to hand it out. They cost an increment each per node, and
-	// Arena.Stats reports them for a build with -tags yamlprobe; deriving the
-	// same figures from a heap profile means reading a generic instantiation
-	// off a stack and believing a sample.
+	// nodes counts the values returned, blocks the allocations, and cells the values those allocations can hold.
+	// They cost an increment each per node, and Arena.Stats reports them for a build with -tags yamlprobe.
+	// A heap profile only samples these figures, and names the block by its generic instantiation.
 	nodes  int
 	blocks int
 	cells  int
 }
 
-// next returns the next unused value, moving to the next chunk when the one in
-// hand runs out and taking a new allocation of size where there is none.
+// next returns the next unused value.
+// When the current chunk is full, it moves to the next one, or allocates a chunk of size values if there is none.
 func (b *block[T]) next(size int) *T {
 	if len(b.free) == 0 {
 		b.advance(size)
@@ -46,8 +43,8 @@ func (b *block[T]) next(size int) *T {
 	b.free = b.free[1:]
 	b.nodes++
 	if b.rewound {
-		// After a rewind the cell holds whatever the node that stood there
-		// left, and a constructor sets only the fields its node has.
+		// After a rewind the cell holds the data of an earlier node,
+		// and a constructor sets only the fields its node has.
 		var zero T
 		*v = zero
 	}
@@ -55,7 +52,7 @@ func (b *block[T]) next(size int) *T {
 	return v
 }
 
-// advance moves to the next chunk, allocating one where the block has none left.
+// advance moves to the next chunk, and allocates one if the block has none left.
 func (b *block[T]) advance(size int) {
 	if b.at+1 < len(b.chunks) {
 		b.at++
@@ -71,10 +68,10 @@ func (b *block[T]) advance(size int) {
 	b.cells += size
 }
 
-// blockMark records a block's position: the chunk in hand and the cells used from it.
+// blockMark records a block's position: the index of the current chunk and the number of cells used in it.
 type blockMark struct{ at, used int32 }
 
-// mark records where the block stands, for a later rewind.
+// mark returns the block's position, for a later rewind.
 func (b *block[T]) mark() blockMark {
 	if len(b.chunks) == 0 {
 		return blockMark{}
@@ -83,12 +80,11 @@ func (b *block[T]) mark() blockMark {
 	return blockMark{at: int32(b.at), used: int32(len(b.chunks[b.at]) - len(b.free))}
 }
 
-// rewind hands the cells above m out again.
+// rewind makes the cells taken since m available again.
 //
-// Everything allocated since m was taken is dead, and the chunks holding it
-// stay so the next allocations write over them. Nothing else is touched: a
-// caller still pointing into that range reads whatever is written there next,
-// which is why only a walk rewinds and only past what it has handed over.
+// It keeps the chunks that hold them, and the next allocations overwrite their cells.
+// A pointer into that range then reads another node.
+// So only a walk rewinds, and only past the nodes it has finished with.
 func (b *block[T]) rewind(m blockMark) {
 	if len(b.chunks) == 0 {
 		return
@@ -99,8 +95,7 @@ func (b *block[T]) rewind(m blockMark) {
 	b.rewound = true
 }
 
-// slab hands out runs of T from blocks, for a run whose length is already
-// known.
+// slab allocates runs of T from blocks, for a run whose length is already known.
 type slab[T any] struct {
 	free []T
 
@@ -112,8 +107,7 @@ type slab[T any] struct {
 // take returns a copy of src that no later take will write over, and nil for an
 // empty run.
 //
-// The capacity is held to the length, so appending to what it returns takes a
-// new allocation rather than writing over the run handed out next.
+// The copy's capacity equals its length, so appending to it allocates and does not overwrite the next run.
 func (s *slab[T]) take(src []T, size int) []T {
 	if len(src) == 0 {
 		return nil
@@ -159,11 +153,10 @@ type Arena struct {
 	mappingRuns slab[*MappingValueNode]
 
 	size int
-	// marks holds the positions taken by [Arena.Push], innermost last. A walk
-	// pushes one as it starts an entry and pops it once the entry has gone
-	// over. They are kept here instead of handed back and forth: the mark is nine
-	// block positions, and a parse gathering a tree would copy them for every
-	// entry of every mapping to record something it never rewinds to.
+	// marks holds the positions taken by [Arena.Push], innermost last.
+	// A walk pushes one as it starts an entry, and pops it once it has finished with the entry.
+	// The arena keeps the marks because a [Mark] is nine block positions:
+	// a parse that builds a tree never rewinds, and would copy one for every entry of every mapping for nothing.
 	marks []Mark
 }
 
@@ -256,8 +249,8 @@ func (a *Arena) Reset() {
 // ResetWithSize makes every cell available again from the start of each block,
 // and sizes the blocks allocated from now on for a document of n tokens, as [NewArena] does.
 //
-// Every node the arena handed out before the reset is invalid afterwards: the next node takes its cell.
-// The mapping runs are not recycled, and the next run takes the rest of the block in hand.
+// Every node the arena returned before the reset is invalid afterwards: the next node takes its cell.
+// The mapping runs are not recycled, and the next run takes the rest of the current block.
 func (a *Arena) ResetWithSize(n int) {
 	a.Rewind(Mark{})
 	a.marks = a.marks[:0]
@@ -382,7 +375,7 @@ func (a *Arena) blockSize() int {
 	return a.size
 }
 
-// raise moves m forward to to, in every block where to stands further on.
+// raise moves m forward to the position of to, in every block where to is further along.
 func (m *Mark) raise(to Mark) {
 	m.strings = laterMark(m.strings, to.strings)
 	m.integers = laterMark(m.integers, to.integers)
@@ -395,7 +388,7 @@ func (m *Mark) raise(to Mark) {
 	m.sequenceEntry = laterMark(m.sequenceEntry, to.sequenceEntry)
 }
 
-// laterMark is whichever of the two stands further into the block.
+// laterMark returns the mark that is further into the block.
 func laterMark(a, b blockMark) blockMark {
 	if b.at > a.at || (b.at == a.at && b.used > a.used) {
 		return b

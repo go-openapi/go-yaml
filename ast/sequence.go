@@ -39,7 +39,7 @@ type SequenceNode struct {
 	// TrailingComma is the ',' after the last value of a flow sequence, as in "[a, ]", or nil.
 	TrailingComma *token.Token
 	FootComment   *CommentGroupNode
-	// StartComment is the comment on the line of the '[', as in "[ # why\n a ]".
+	// StartComment is the comment on the line of the '[', as in "[ # why\n  a ]".
 	// Comment holds the one after the ']', so a flow sequence written with both keeps both.
 	//
 	// It is always nil on a block sequence, where a comment after the first '-' belongs to that entry.
@@ -119,12 +119,11 @@ func (n *SequenceNode) Remove(idx int) error {
 	return nil
 }
 
-// insertBeside opens count nil cells at idx in a slice held index-parallel with
-// [SequenceNode.Values], so that an insert does not move the entries and head
-// comments of the values standing after it.
+// insertBeside inserts count nil cells at idx in a slice parallel to [SequenceNode.Values],
+// so that each later value keeps its own entry and head comment.
 //
-// A slice the parse left empty stays empty: a sequence written without comments
-// has no ValueHeadComments, and one built by [Seq] has no Entries either.
+// It leaves an empty slice empty:
+// a sequence written without comments has no ValueHeadComments, and one built by [Seq] has no Entries either.
 func insertBeside[T any](beside []T, idx, count int) []T {
 	if len(beside) == 0 {
 		return beside
@@ -133,9 +132,8 @@ func insertBeside[T any](beside []T, idx, count int) []T {
 	return slices.Insert(beside, min(idx, len(beside)), make([]T, count)...)
 }
 
-// removeBeside closes the cell at idx in a slice held index-parallel with
-// [SequenceNode.Values], so that a removal does not move the entries and head
-// comments of the values standing after it.
+// removeBeside removes the cell at idx from a slice parallel to [SequenceNode.Values],
+// so that each later value keeps its own entry and head comment.
 func removeBeside[T any](beside []T, idx int) []T {
 	if idx >= len(beside) {
 		return beside

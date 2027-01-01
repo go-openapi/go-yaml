@@ -11,10 +11,10 @@ import (
 	_ "github.com/goplus/ixgo/cmd/qexp"
 )
 
-// qexp skips generic functions: codec.CustomUnmarshaler, CustomMarshaler,
-// RegisterCustomMarshaler, RegisterCustomUnmarshaler, token.MeasureOrigin and
-// token.TrailingBreaksIn are not reachable from a snippet. Its -src mode would
-// export them, and fails on two ixgo bugs.
+// qexp skips generic functions,
+// so a snippet cannot call codec.CustomUnmarshaler, CustomMarshaler, RegisterCustomMarshaler,
+// RegisterCustomUnmarshaler, token.MeasureOrigin or token.TrailingBreaksIn.
+// Its -src mode would export them, but fails on two ixgo bugs.
 //
 // qexp writes its files executable; the find resets them to 644.
 //

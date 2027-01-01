@@ -1,23 +1,21 @@
 // SPDX-FileCopyrightText: Copyright 2025 go-swagger maintainers
 // SPDX-License-Identifier: Apache-2.0
 
-// Command gen rewrites a JSON benchmark document as block-style YAML and
-// stores it beside the others.
+// Command gen rewrites JSON benchmark documents as block-style YAML, and stores them with the other workloads.
 //
-// It is how ../testdata was produced. See ../SOURCE.md for where the JSON came
-// from and what the two adjustments below change:
+// It produced ../testdata.
+// See ../SOURCE.md for the origin of the JSON and for the two adjustments below:
 //
 //	go run ./gen -json ../../../../../core/json/testdata/workloads -out ../testdata
 //
-// Leave -json out to rebuild only commented_swagger and citm_catalog_flow,
-// which are written over the stored azure_swagger and citm_catalog and need no
-// checkout of go-openapi/core:
+// Without -json, it does not rewrite the JSON documents and needs no checkout of go-openapi/core.
+// It rebuilds commented_swagger and citm_catalog_flow from the stored azure_swagger and citm_catalog,
+// and the stress documents:
 //
 //	go run ./gen -out testdata
 //
-// The output is byte-deterministic: gzip level 9, no modification time, and the
-// operating system byte set to 255, so rerunning this on another machine
-// produces the same file.
+// The output is the same on every machine:
+// gzip level 9, no modification time, and the operating system byte set to 255.
 package main
 
 import (
@@ -38,7 +36,7 @@ import (
 	"github.com/go-openapi/go-yaml/codec"
 )
 
-// sources are the JSON documents to rewrite, by the subdirectory each sits in.
+// sources maps each JSON document to rewrite to its subdirectory.
 var sources = map[string]string{
 	"canada_geometry": "standard",
 	"citm_catalog":    "standard",
@@ -62,8 +60,7 @@ func main() {
 		}
 	}
 
-	// The commented and flow-style workloads are written over stored ones, so
-	// they are rebuilt whether or not the JSON corpus was rewritten just now.
+	// The commented and flow-style workloads are made from stored ones, so rebuild them in every case.
 	if err := annotate(*outDir); err != nil {
 		fmt.Fprintf(os.Stderr, "gen: %s: %v\n", commentedName, err)
 		os.Exit(1)
@@ -80,7 +77,7 @@ func main() {
 	}
 }
 
-// rewrite reads one gzipped JSON document and writes the YAML beside it.
+// rewrite reads the gzipped JSON document from, and writes it to the file to as gzipped YAML.
 func rewrite(from, to string) error {
 	raw, err := readGzip(from)
 	if err != nil {
@@ -105,9 +102,8 @@ func rewrite(from, to string) error {
 	return writeGzip(to, out)
 }
 
-// ordered decodes a JSON document into codec.MapSlice, so a mapping keeps the
-// order its object had. yaml.Marshal of a map would sort the keys and the
-// documents would stop resembling what they were.
+// ordered decodes a JSON document with codec.MapSlice for the objects, which keeps the order of their keys.
+// yaml.Marshal sorts the keys of a map, and the documents would no longer resemble their source.
 func ordered(dec *json.Decoder) (any, error) {
 	tk, err := dec.Token()
 	if err != nil {
@@ -157,36 +153,32 @@ func ordered(dec *json.Decoder) (any, error) {
 	case json.Number:
 		return rawNumber(t), nil
 	case string:
-		// YAML normalizes a line break inside a scalar, so a string holding
-		// CRLF cannot survive being written and read back. Normalize here and
-		// keep the corpus a document that reads back as itself.
+		// YAML normalizes line breaks inside a scalar, so a string holding CRLF does not survive a round trip.
+		// Normalize them here, so that each document reads back as itself.
 		return yamlString(strings.ReplaceAll(strings.ReplaceAll(t, "\r\n", "\n"), "\r", "\n")), nil
 	default:
 		return t, nil
 	}
 }
 
-// rawNumber writes a JSON number back as the plain scalar it was written as, so
-// the corpus keeps the digits the source had rather than a float64's idea of
-// them.
+// rawNumber is a JSON number written as a plain scalar with the digits of the source, not those of a float64.
 type rawNumber string
 
 //nolint:unparam // the error result is the BytesMarshaler signature
 func (n rawNumber) MarshalYAML() ([]byte, error) { return []byte(n), nil }
 
-// yamlString returns s, or a forced double-quoted spelling of it when the
-// emitter would write a plain scalar that reads back as something else.
+// yamlString returns s, or s in double quotes
+// when the plain scalar that yaml.Marshal writes reads back as another value.
 //
-// "088253" is the case here: written plain it resolves to the integer 88253.
+// This happens for "088253", which reads as the integer 88253 when written plain.
 func yamlString(s string) any {
 	out, err := yaml.Marshal(s)
 	if err != nil {
 		return quoted(s)
 	}
 
-	// Read back with go.yaml.in/yaml/v3 rather than with this library: the
-	// question is whether the scalar is a string to any reader, and our own
-	// resolver is one of the two that disagree about "088253".
+	// Read back with go.yaml.in/yaml/v3 and not with this library,
+	// because the scalar must be a string for every reader, and the two resolvers disagree about "088253".
 	var back any
 	if err := v3.Unmarshal(out, &back); err != nil {
 		return quoted(s)
@@ -198,7 +190,7 @@ func yamlString(s string) any {
 	return quoted(s)
 }
 
-// quoted is a YAML double-quoted scalar holding s.
+// quoted is a string that marshals as a YAML double-quoted scalar.
 type quoted string
 
 //nolint:unparam // the error result is the BytesMarshaler signature
@@ -242,8 +234,8 @@ func readGzip(name string) ([]byte, error) {
 	return io.ReadAll(gz)
 }
 
-// writeGzip stores data with no modification time and no operating system
-// byte, so the file does not record the machine that produced it.
+// writeGzip writes data to name, compressed.
+// It sets no modification time and no operating system, so the file does not depend on the machine that wrote it.
 func writeGzip(name string, data []byte) error {
 	var buf bytes.Buffer
 

@@ -48,7 +48,7 @@ type normalizer struct {
 	quote         Quote
 	canonical     bool
 
-	// keepNext records that a tag CanonicalScalars kept was released before its scalar, which stays as written.
+	// keepNext records that releaseTag kept a tag before the walk reached its scalar, so the scalar stays as written.
 	keepNext bool
 
 	// trimLead records that a tag dropped at the start of a line leaves its column to the next piece, whose leading
@@ -58,7 +58,7 @@ type normalizer struct {
 	// afterBlockHeader records that the last piece was a block scalar's "|" or ">" header.
 	afterBlockHeader bool
 
-	// tag is a tag CanonicalScalars holds until the next piece shows what it stands on.
+	// tag is the tag CanonicalScalars holds until the next piece shows which node it applies to.
 	tag *heldTag
 
 	// flowDepth counts the flow collections open at the piece being written.
@@ -143,7 +143,7 @@ func (n *normalizer) Piece(w io.Writer, p Piece) error {
 	return n.writeText(w, p.Text)
 }
 
-// Flush writes what the last piece left held: a scalar waiting on its form, and the blanks it ended with.
+// Flush writes the text still held after the last piece: a tag, a scalar waiting for its form, and the trailing blanks.
 func (n *normalizer) Flush(w io.Writer) error {
 	if n.tag != nil {
 		if _, _, err := n.releaseTag(w, Piece{}); err != nil {
@@ -185,9 +185,10 @@ func (n *normalizer) track(p Piece) {
 
 // dropComment leaves out a comment.
 //
-// On a line of its own, the comment goes with its line: the indentation before it, which the last piece's blanks or
-// the comment's lead hold, and its line break. The line breaks before it stay. After a value, it goes with the spaces
-// before it, and its line break stays.
+// It removes the whole line of a comment that is alone on it:
+// the line break, and the indentation, which is in the last piece's blanks or in the comment's lead.
+// The line breaks before that line stay.
+// For a comment after a value, it removes the spaces before the comment and keeps its line break.
 func (n *normalizer) dropComment(w io.Writer, p Piece) error {
 	body, rest := commentLine(p.Text)
 	ownLine := n.atLineStart || bytes.ContainsAny(p.Lead, "\r\n") || bytes.ContainsAny(n.filler, "\r\n")

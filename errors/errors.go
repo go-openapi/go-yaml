@@ -399,7 +399,7 @@ func (e *Error) message() string {
 	}
 }
 
-// sourced is an error that can be told the text it was found in.
+// sourced is implemented by an error that can record the source text it was found in.
 type sourced interface {
 	setSource(src Source)
 }

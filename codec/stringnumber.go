@@ -28,9 +28,10 @@ func stringOptionError(sf *structfields.Info, fieldType reflect.Type) error {
 // decodeStringNumber decodes node into fieldValue, a number or a pointer to one, from a string that holds a JSON
 // number.
 //
-// A plain 12 resolves to an integer and is rejected, as encoding/json/v2 rejects the JSON number 12. So is any text
-// outside the JSON number grammar, such as "0x1", "+1" or " 12", and a fraction or an exponent for an integer
-// field. The caller decodes a null as usual.
+// It rejects a plain 12, which resolves to an integer, as encoding/json/v2 rejects the JSON number 12.
+// It also rejects any text outside the JSON number grammar, such as "0x1", "+1" or " 12",
+// and a fraction or an exponent for an integer field.
+// The caller decodes a null as usual.
 func (d *Decoder) decodeStringNumber(fieldValue reflect.Value, node ast.Node) error {
 	base := fieldValue.Type()
 	for base.Kind() == reflect.Pointer {
@@ -67,8 +68,8 @@ func (d *Decoder) decodeStringNumber(fieldValue reflect.Value, node ast.Node) er
 	return nil
 }
 
-// setStringNumber parses s into v, a number, and returns a [strconv.NumError] when s is no JSON number or
-// does not fit.
+// setStringNumber parses s into v, a number.
+// It returns a [strconv.NumError] when s is not a JSON number, or does not fit.
 func setStringNumber(v reflect.Value, s string) error {
 	switch v.Kind() {
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
@@ -108,8 +109,8 @@ func isJSONInteger(s string) bool {
 	return isJSONNumber(s) && !strings.ContainsAny(s, ".eE")
 }
 
-// encodeStringNumber encodes v, a number or a pointer to one, as a string holding the number. The number is spelled
-// as encoding/json spells it, so encoding/json/v2 reads it back.
+// encodeStringNumber encodes v, a number or a pointer to one, as a string holding the number.
+// It formats the number as encoding/json does, so encoding/json/v2 reads it back.
 //
 // A nil pointer encodes as null whatever it points to, as in encoding/json/v2. Any other value of a type that holds
 // no number returns the error of the option.

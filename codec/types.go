@@ -141,8 +141,8 @@ type MapSlice struct {
 // while [MapSlice.Set] replaces the value on purpose.
 func NewMapSlice(items ...MapItem) (MapSlice, error) {
 	if len(items) == 0 {
-		// Return the zero value, so that an empty MapSlice built here compares
-		// equal to the one built by a decode for an empty mapping.
+		// Return the zero value,
+		// so that an empty MapSlice built here equals the one a decode builds for an empty mapping.
 		return MapSlice{}, nil
 	}
 	m := orderedBuilder{items: make([]MapItem, 0, len(items))}
@@ -184,8 +184,8 @@ func (s MapSlice) Get(key any) (any, bool) {
 // Where the map already holds the key, the entry keeps its position and takes the new value. Otherwise the entry goes
 // at the end. Set returns an error for a key Go cannot hash.
 //
-// Set scans the entries, so filling a map of n entries with it takes n²/2 comparisons. Use [NewMapSlice] to build a
-// large one.
+// Set scans the entries, so filling a map of n entries with it takes about n*n/2 comparisons.
+// Use [NewMapSlice] to build a large one.
 func (s *MapSlice) Set(key, value any) error {
 	if !codecutils.HashableKey(key) {
 		return codecutils.UnusableKey(key)
@@ -309,7 +309,8 @@ func (s *MapSlice) UnmarshalJSON(b []byte) error {
 
 // index returns the position of key, or -1.
 //
-// It scans the entries: a MapSlice carries no lookup table, which every Set and Delete would have to keep.
+// It scans the entries.
+// A MapSlice has no lookup table, because every Set and Delete would have to maintain it.
 // A decode builds its mappings with an orderedBuilder, which has one.
 func (s MapSlice) index(key any) int {
 	for i := range s.items {

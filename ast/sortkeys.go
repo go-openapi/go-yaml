@@ -38,9 +38,10 @@ func SortKeys(n Node) {
 
 // anchorsFirst moves an anchored node above the aliases that name it, where sorting put an alias first.
 //
-// It walks n in the order the renderer writes it. At an alias whose anchored node it has not passed yet, the two
-// change places: the node with its "&x" goes where the alias stood, and the alias where the node stood. The walk goes
-// on into the node at its new place, so the anchors and aliases inside it, at any depth, are handled the same way.
+// It walks n in the order the renderer writes it.
+// When it meets an alias before its anchored node, it swaps the two:
+// the node goes to the alias's place with its "&x", and the alias to the node's.
+// The walk then enters the node at its new place, so it handles the anchors and aliases inside it, at any depth.
 // "b: {k: &x 1}" over "a: *x" sorts to "a: &x 1" over "b: {k: *x}".
 //
 // The aliases keep their targets, so the anchors are renamed where two of them share a name and the new order would
@@ -60,14 +61,14 @@ func anchorsFirst(n Node) {
 	moves.rebind(n)
 }
 
-// anchorMoves holds what anchorsFirst knows of the anchored nodes under the root.
+// anchorMoves records the anchored nodes under the root, for anchorsFirst.
 type anchorMoves struct {
-	// unit maps every node of an anchored property chain to the chain's outer node, the one that fills a slot:
-	// [AliasNode.Target] names the anchor's value or the tag around it.
+	// unit maps every node of an anchored property chain to the chain's outer node, which fills a slot of the tree.
+	// It holds the whole chain because [AliasNode.Target] points to the anchor's value, or to the tag around it.
 	unit map[Node]Node
 	// anchor maps a chain's outer node to its anchor.
 	anchor map[Node]*AnchorNode
-	// place sets the slot a chain's outer node stands in.
+	// place maps a chain's outer node to the function that sets the slot it is in.
 	place map[Node]func(Node)
 	// passed holds the chains the walk has gone through.
 	passed map[Node]bool
@@ -217,7 +218,7 @@ func chainEnd(n Node) Node {
 	}
 }
 
-// propertyValue returns the node a tag or an anchor stands on, or nil for any other node.
+// propertyValue returns the value of a tag or an anchor, or nil for any other node.
 func propertyValue(n Node) Node {
 	switch node := n.(type) {
 	case *AnchorNode:
@@ -272,7 +273,8 @@ func eachSlot(n Node, fn func(Node, func(Node))) {
 	}
 }
 
-// asKey returns n as a key: itself where it can stand before a ":" on its line, or under an explicit "?" key.
+// asKey returns n as a key:
+// n itself when it can be written before a ":" on its line, or else n under an explicit "?" key.
 func asKey(n Node) MapKeyNode {
 	if key, ok := n.(MapKeyNode); ok && fitsAnImplicitKey(n) {
 		return key

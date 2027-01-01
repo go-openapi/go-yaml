@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	// readSize is the room a read is given, in bytes.
+	// readSize is the free space Reader adds to its buffer for a read, in bytes.
 	readSize = 16 << 10
 	// maxEmptyReads is the number of reads in a row that may return nothing, as in bufio.
 	maxEmptyReads = 100
@@ -56,7 +56,8 @@ type Reader struct {
 	r       io.Reader
 	maxSize int
 
-	// buf holds what was read and not yet returned, from start on. at is the start of the line to look at next.
+	// buf holds, from start on, the bytes read and not yet returned.
+	// at is the start of the next line to read.
 	buf       []byte
 	start, at int
 	// line numbers the line at start, and lines counts the line breaks from start to at.
@@ -64,8 +65,9 @@ type Reader struct {
 	read        int
 	// open is set once the document has a "---" or content, so that a "---" ends it.
 	open bool
-	// prefix is the start of the lines that belong to the next document, when prefixed is set: a byte order mark opens
-	// a document, so the blank and comment lines from it down to a "---" stand above that document.
+	// prefix is the start of the lines that belong to the next document, when prefixed is set.
+	// A byte order mark opens a document,
+	// so the blank and comment lines from it down to a "---" belong to that document.
 	// prefixLines counts the line breaks from start to prefix.
 	prefix, prefixLines int
 	prefixed            bool
@@ -86,7 +88,7 @@ func (s *Reader) Reset(r io.Reader, maxSize int) {
 	*s = Reader{r: r, maxSize: maxSize, buf: s.buf[:0], line: 1}
 }
 
-// Detach leaves the text of the last document to its holder: the next call to Next does not write over it.
+// Detach gives the text of the last document to the caller: the next call to Next does not write over it.
 func (s *Reader) Detach() {
 	s.buf = append(make([]byte, 0, len(s.buf)-s.start+readSize), s.buf[s.start:]...)
 	s.at -= s.start
@@ -185,8 +187,8 @@ func (s *Reader) More() (int, error) {
 	}
 }
 
-// opens reports whether a line belongs to a document's content or is its "---". A blank line, a comment or a
-// directive stands above it.
+// opens reports whether a line is a document's "---" or part of its content.
+// It returns false for a blank line, a comment or a directive.
 func opens(line []byte) bool {
 	return hasContent(line) && line[0] != '%'
 }
@@ -259,7 +261,7 @@ func (s *Reader) nextLine() (line []byte, whole bool, err error) {
 			return rest[:end], true, nil
 		}
 		if s.maxSize > 0 && len(rest)+s.at-s.start > s.maxSize && (len(text) > markerLen || len(rest) > s.maxSize+markerLen) {
-			// The line is no "---", so all of it belongs to this document.
+			// The line is not a "---", so all of it belongs to this document.
 			return nil, false, s.tooLarge()
 		}
 		if s.err != nil {
@@ -269,7 +271,7 @@ func (s *Reader) nextLine() (line []byte, whole bool, err error) {
 
 			return rest, false, nil
 		}
-		// A "\r" at the end was not settled, so look at it again.
+		// A "\r" at the end may be half of a "\r\n", so look at it again.
 		from = max(len(rest)-1, 0)
 		s.fill()
 	}

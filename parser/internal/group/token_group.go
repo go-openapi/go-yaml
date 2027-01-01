@@ -72,25 +72,25 @@ type groupTokenRenderContext struct {
 }
 */
 
-// TokenGroup is a run of tokens the parser reads as one.
+// TokenGroup joins consecutive tokens that the parser reads as one.
 //
-// Nearly every group holds exactly two members -- a key and its ':', a key
-// group and its value, an anchor and what it names -- so the two are held in
-// the group itself. Only a document, an explicit key and a directive hold more,
-// and those keep a slice: 446 of the 256,848 groups the corpus builds, 0.17%.
-// Holding the common pair inline saves the run of pointers a slice would need.
+// Nearly every group holds exactly two members: a key and its ':', a key group and its value, an anchor and its node.
+// The group stores those two in a and b.
+// Longer groups, such as an explicit key, a directive, or a flow collection used as a key, use a slice:
+// 446 of the 256,848 groups the corpus builds, or 0.17%.
+// Storing the pair inline saves the pointers a slice would need.
 type TokenGroup struct {
 	a, b *TapeToken
-	// more holds the members where there are more than two, and a and b are
-	// then unused. It is a pointer to a slice rather than a slice so that the
-	// group stays 32 bytes.
+	// more holds the members when there are more than two, and a and b are then unused.
+	// It is a pointer to a slice, and not a slice, to keep the group at 32 bytes.
 	more *[]*TapeToken
 	Type TokenGroupType
 	n    uint8
 }
 
-// NewTokenGroup returns a group of typ over tks, on the heap. The Grouper hands
-// its own out from blocks; this is for the few the parser builds itself.
+// NewTokenGroup allocates a group of typ over tks on the heap.
+// The parser calls it for the few groups it builds itself.
+// The Grouper allocates its own groups from blocks.
 func NewTokenGroup(typ TokenGroupType, tks []*TapeToken) *TokenGroup {
 	g := new(TokenGroup)
 	g.set(typ, tks)
@@ -98,7 +98,7 @@ func NewTokenGroup(typ TokenGroupType, tks []*TapeToken) *TokenGroup {
 	return g
 }
 
-// Len returns how many members g holds.
+// Len returns the number of members of g.
 func (g *TokenGroup) Len() int {
 	g.checkLive("TokenGroup.Len")
 	if g.more != nil {
@@ -121,8 +121,8 @@ func (g *TokenGroup) At(i int) *TapeToken {
 	return g.b
 }
 
-// Members returns the members as a slice, writing the inline pair into pair
-// where there is one. The caller owns pair, so nothing is allocated for it.
+// Members returns the members as a slice.
+// It copies an inline pair into pair, which the caller provides, so it allocates nothing.
 func (g *TokenGroup) Members(pair *[2]*TapeToken) []*TapeToken {
 	if g.more != nil {
 		return *g.more
@@ -193,7 +193,7 @@ func (g *TokenGroup) TokenType() token.Type {
 	return g.At(0).Type()
 }
 
-// set fills g with the members tks, keeping two of them in the group itself.
+// set stores the members tks in g, inline when there are at most two.
 func (g *TokenGroup) set(typ TokenGroupType, tks []*TapeToken) {
 	g.Type = typ
 	switch len(tks) {
@@ -209,35 +209,32 @@ func (g *TokenGroup) set(typ TokenGroupType, tks []*TapeToken) {
 	}
 }
 
-// Grouper runs the passes that turn a flat token stream into grouped tokens.
+// Grouper turns a flat token stream into grouped tokens.
 //
-// It hands out the [TapeToken], [TokenGroup] and []*TapeToken that grouping needs from
-// blocks rather than one allocation each. A stream of N tokens groups into
-// roughly N wrappers, groups and slices, and those three were the largest
-// allocation sites of a parse by count.
+// It allocates each [TapeToken] and [TokenGroup] from blocks.
+// A stream of N tokens needs about N wrappers, groups and slices.
+// With one allocation each, those are the largest allocation sites of a parse by count.
 type Grouper struct {
-	// The state a pass holds between two tokens lives here rather than in the
-	// pass's own closure, so that a pass may be run over one run of tokens,
-	// stopped, and run again over the next with what it was holding still in
-	// hand. A group straddling the join is then grouped as one.
+	// The fields below keep the state of each stage between two tokens,
+	// so that a stage can stop at the end of one run of tokens and continue on the next one.
+	// A group that straddles the two runs is then grouped as one.
 	//
-	// Ending says the run in hand is the last, so a pass hands over whatever it
-	// still holds. Between two runs it is false and a pass keeps hold.
+	// Ending is true for the last run, when each stage must pass on the tokens it still holds.
+	// Between two runs it is false, and the stages keep them.
 	Ending bool
 
-	// ⚠️ Only a pass that runs once may keep its state here.
-	// groupMapKeysByValue and groupExplicitKeys re-enter themselves --
-	// groupExplicitKeyBody groups an explicit key's body with a nested run of
-	// the same passes on this Grouper -- so a nested run would write over what
-	// the outer one was holding. Their state stays in their own closures until
-	// there is a stack for it, one frame per depth of nesting.
+	// Only a stage that runs once may keep its state here.
+	// groupMapKeysByValue and groupExplicitKeysIn also run nested:
+	// groupExplicitKeyBody calls them on this Grouper to group the body of an explicit key.
+	// A nested run must not write over the state of the run around it.
+	// It uses a state of its own, or saves and restores the field, as groupExplicitKeysIn does with explicit.
 
 	LineComment *TapeToken // the token whose line a comment may close
 
 	blockHeader *TapeToken     // a "|" or ">", waiting for its content
 	blockType   TokenGroupType // which of the two it is
 
-	// prop is where the properties before a node stand: see propState.
+	// prop is the state of the properties read before a node: see propState.
 	prop propState
 
 	anchor *TapeToken // a "&", waiting for its name
@@ -246,62 +243,59 @@ type Grouper struct {
 
 	tag *TapeToken // a tag, waiting to see what it tags
 
-	// fedLast and fedBefore are the types of the last token Feed read and of the one before it, and propAfterKey
-	// records, as properties begin, whether the token fed before them was an explicit key's "?". taggedScalar reads
-	// it for "? !!merge <<". Feed keeps them because a "?" takes the short way past stageProperties.
+	// fedLast and fedBefore are the types of the last token Feed read and of the one before it.
+	// propAfterKey records, when properties begin, whether the token fed before them was an explicit key's "?".
+	// taggedScalar reads it for "? !!merge <<".
+	// Feed tracks the types because a "?" may bypass stageProperties.
 	fedLast, fedBefore token.Type
 	propAfterKey       bool
 
-	// propFlowDepth counts the flow collections open around the token Feed
-	// reads, so joins can let a property reach a node on a later line.
+	// propFlowDepth counts the flow collections open around the token Feed reads.
+	// Inside one, joins lets a property apply to a node on a later line.
 	propFlowDepth int
 
-	// explicit is what groupExplicitKeys holds while it reads the body naming
-	// a '?' key, and keys what groupMapKeysByValue holds while it waits to see
-	// whether a ':' follows.
+	// explicit is the state of stageExplicitKeys while it reads the body of a '?' key.
+	// keys holds the tokens stageMapKeysByValue keeps until it sees whether a ':' follows.
 	explicit explicitKey
 	keys     keyWindow
 
 	keyed *TapeToken // a map key, waiting to see whether its value follows
 
-	// directive is what groupDirectives holds while it reads a '%' line.
+	// directive is the state of stageDirectives while it reads a '%' line.
 	directive directiveState
 
-	// HeldHigh is the most tokens a pass has held at once, which is how far
-	// ahead of the descent the grouping has to keep the tape.
+	// HeldHigh is the largest number of tokens the key window has held at once.
+	// The tape must keep that many tokens ahead of the descent.
 	HeldHigh int
 
-	// leaves holds the tokens the Grouper mints of its own -- the leaf keyBefore
-	// displaces, and the token a group stands in -- and groups the groups. Both
-	// go back once nothing reads the tokens they stand for.
+	// leaves allocates the tokens the Grouper creates: the key that keyBefore copies, and the token that holds a group.
+	// groups allocates the groups.
+	// Release reclaims both once nothing reads the tokens they refer to.
 	leaves arena.Run[TapeToken]
 	groups arena.Run[TokenGroup]
-	// grouped is what the stages hand out, reused from one run to the next.
-	// One buffer suffices now that a token walks the stages rather than each
-	// stage walking the run: nothing reads what an earlier stage wrote.
+	// grouped is the buffer out returns when nested is 0, reused from one run to the next.
 	grouped []*TapeToken
-	// nested counts the passes running inside another pass.
+	// nested is the depth of nested grouping, and is 0 outside an explicit key's body.
 	nested int
-	// Err is the first refusal a pass reported. A pass that fails stops
-	// yielding, so the passes below it read a stream that ends early;
-	// createGroupedTokens reads Err rather than what they made of it.
+	// Err is the first error a stage reported.
+	// A stage that fails stops passing tokens on, so the later stages read a stream that ends early.
+	// Check Err before using their output.
 	Err error
-	// LineComments holds the comment written at the end of a token's line,
-	// against the token it belongs to. It stays nil where the parse was not asked
-	// for comments, and then no token has one.
+	// LineComments maps a token to the comment written at the end of its line.
+	// It stays nil when the parse drops comments.
 	LineComments map[*TapeToken]*token.Token
-	// block is how many of each one allocation covers.
+	// block is the number of cells in one allocation.
 	block int
-	// sweptAt is what the tape had released when this last swept.
+	// sweptAt is the tape's released count at the last call to Release.
 	sweptAt int
 }
 
 // NewGrouper returns a Grouper for a stream of n tokens.
 //
-// Grouping turns roughly one token in four into a group, so that is where the
-// block size starts. It is capped both ways: a long document allocates more
-// blocks rather than one huge one, and a short document does not pay for a
-// block it will use a tenth of.
+// Grouping turns about one token in four into a group,
+// so the block size is n/4, clamped between arena.MinGroupBlock and arena.MaxGroupBlock.
+// A long document then allocates several blocks instead of one huge block,
+// and a short document does not allocate a block it uses a tenth of.
 func NewGrouper(n int) Grouper {
 	block := min(max(n/4, arena.MinGroupBlock), arena.MaxGroupBlock)
 
@@ -314,7 +308,7 @@ func NewGrouper(n int) Grouper {
 
 // Reset empties the Grouper for another stream, and keeps its cells, its output buffer and its LineComments map.
 //
-// Every token and group the Grouper handed out before Reset is invalid afterwards.
+// Every token and group the Grouper returned before Reset is invalid afterwards.
 func (g *Grouper) Reset() {
 	g.leaves.ResetWithPoison(poisonLeaves)
 	g.groups.ResetWithPoison(poisonGroups)
@@ -334,36 +328,33 @@ func (g *Grouper) Reset() {
 	}
 }
 
-// Release hands back every cell nothing reads any more. dead answers whether
-// the tokens a cell stands for are finished with.
+// Release reclaims every cell that nothing reads any more.
+// dead reports whether the parse has finished with the token at index seq.
 //
-// Only a walk calls it: a parse gathering a tree holds every node it builds,
-// and a key node built through keyBefore points into a leaf.
+// Only a walk may call it.
+// A parse that builds a tree keeps every node, and a key node built through keyBefore points into a leaf.
 func (g *Grouper) Release(released int, dead func(seq int) bool) {
 	if released == g.sweptAt {
-		// The tape has let go of nothing since the last sweep, so nothing the
-		// Grouper holds can have died either. A document the grouping cannot
-		// let go of -- one flow collection spanning it, which is what a JSON
-		// document is -- would otherwise be asked on every node and answer no.
+		// The tape has released nothing since the last sweep, so no cell here can have died either.
+		// This saves a useless sweep on every node of a document that the grouping holds whole,
+		// such as a JSON document, which is one flow collection.
 		return
 	}
 	g.sweptAt = released
 
-	// poisonLeaves and poisonGroups are declared in both builds. probe.go
-	// carries //go:build !yamlprobe and defines them empty, so a normal build
-	// passes a func with no body and Run.Release calls it once per sweep.
+	// poisonLeaves and poisonGroups exist in both builds.
+	// probe.go, built with !yamlprobe, defines them empty, so a normal build calls a func with no body once per chunk.
 	// probe_on.go stamps each released cell, and checkLive reads that stamp.
 	g.leaves.Release(dead, poisonLeaves)
 	g.groups.Release(dead, poisonGroups)
 }
 
-// setLineComment records that comment closes the line tk stands on.
+// setLineComment records comment as the one that ends the line of tk.
 func (g *Grouper) setLineComment(tk *TapeToken, comment *token.Token) {
 	if probe.Enabled {
 		probe.Count("comment.staged", 1)
 		if _, already := g.LineComments[tk]; already {
-			// The same token staged twice: the second write drops the first,
-			// so a count of calls is not a count of comments held.
+			// The second write for a token drops the first, so the count of calls is not the count of comments held.
 			probe.Count("comment.staged.overwrote", 1)
 		}
 	}
@@ -373,27 +364,19 @@ func (g *Grouper) setLineComment(tk *TapeToken, comment *token.Token) {
 	g.LineComments[tk] = comment
 }
 
-// fail records a refusal. The first stands: a pass that stops yielding leaves
-// the ones below it reading a stream that ends early, and what they make of
-// that says less than what went wrong here.
+// fail records err, unless an earlier error is recorded.
+// The first error describes the fault.
+// After it the later stages read a stream that ends early, and their errors only describe that.
 func (g *Grouper) fail(err error) {
 	if g.Err == nil {
 		g.Err = err
 	}
 }
 
-// out returns an empty slice with room for n tokens, taken from whichever
-// buffer the caller is not reading.
+// out returns an empty output buffer with room for n tokens.
 //
-// The result of the last pass is kept, and the groups createDocumentTokens
-// builds address the buffer it read. Nothing may write either buffer after
-// that, so a pass added to createGroupedTokens goes before that one.
-// out returns the buffer the next pass writes into.
-//
-// out returns the buffer the stages hand into, sized for a run of n tokens.
-//
-// The nested grouping of an explicit key's body takes one of its own: the
-// Grouper's is in hand, being filled by the run around it.
+// A nested run, over an explicit key's body, gets a new buffer on each call,
+// because each of its passes reads the output of the pass before it.
 func (g *Grouper) out(n int) []*TapeToken {
 	if g.nested > 0 {
 		return make([]*TapeToken, 0, n)
@@ -406,7 +389,7 @@ func (g *Grouper) out(n int) []*TapeToken {
 	return g.grouped[:0]
 }
 
-// token returns a cell for a token standing at seq in the stream.
+// token allocates a cell for the token at index seq of the stream.
 func (g *Grouper) token(seq int) *TapeToken {
 	tk := g.leaves.Take(seq)
 	reviveLeaf(tk)
@@ -414,8 +397,7 @@ func (g *Grouper) token(seq int) *TapeToken {
 	return tk
 }
 
-// newGroup1 and newGroup2 return a group over one and two tokens, taken from
-// the block and filled without a list.
+// newGroup1 and newGroup2 allocate a group over one and two tokens, without building a slice.
 func (g *Grouper) newGroup1(typ TokenGroupType, a *TapeToken) *TokenGroup {
 	grp := g.nextGroup(a.Seq())
 	grp.Type, grp.a, grp.b, grp.more, grp.n = typ, a, nil, nil, 1
@@ -430,7 +412,7 @@ func (g *Grouper) newGroup2(typ TokenGroupType, a, b *TapeToken) *TokenGroup {
 	return grp
 }
 
-// nextGroup returns a cell for a group Ending at seq in the stream.
+// nextGroup allocates a cell for a group that begins at index seq of the stream.
 func (g *Grouper) nextGroup(seq int) *TokenGroup {
 	grp := g.groups.Take(seq)
 	reviveGroup(grp)
@@ -438,7 +420,7 @@ func (g *Grouper) nextGroup(seq int) *TokenGroup {
 	return grp
 }
 
-// newGroup returns a group of typ over tks.
+// newGroup allocates a group of typ over tks.
 func (g *Grouper) newGroup(typ TokenGroupType, tks []*TapeToken) *TokenGroup {
 	grp := g.nextGroup(firstSeq(tks))
 	grp.set(typ, tks)
@@ -446,14 +428,12 @@ func (g *Grouper) newGroup(typ TokenGroupType, tks []*TapeToken) *TokenGroup {
 	return grp
 }
 
-// group returns a token holding a group of typ over tks.
-// firstSeq is where a run of tokens begins in the stream.
+// firstSeq returns the index in the stream of the first token of tks.
 //
-// A cell stands for the beginning of its construct and not the end: holdRun
-// keeps the chunk a construct began in while the descent reads everything under
-// it, because parseMapEntry reads its key's group again once the value below it
-// is parsed. Keyed on the end, a group goes back while that read is still to
-// come -- 598 of them over the corpus, which is what the probe reported.
+// A cell is keyed on the beginning of its construct, not on its end.
+// parseMapEntry reads its key's group again once the value below it is parsed,
+// and holdRun keeps the chunk where the construct began until then.
+// Keyed on the end, a group is released before that read: the probe reports 598 such reads over the corpus.
 func firstSeq(tks []*TapeToken) int {
 	if len(tks) == 0 {
 		return 0
@@ -469,8 +449,8 @@ func (g *Grouper) group(typ TokenGroupType, tks []*TapeToken) *TapeToken {
 	return tk
 }
 
-// group1 and group2 are group over one and two tokens, which is most of them.
-// Both members are held in the group itself, so neither builds a list.
+// group1 and group2 return a token holding a group over one and two tokens, which covers most groups.
+// The group stores its members inline, so neither builds a slice.
 func (g *Grouper) group1(typ TokenGroupType, a *TapeToken) *TapeToken {
 	tk := g.token(a.Seq())
 	tk.Group = g.newGroup1(typ, a)
@@ -485,20 +465,17 @@ func (g *Grouper) group2(typ TokenGroupType, a, b *TapeToken) *TapeToken {
 	return tk
 }
 
-// createGroupedTokens reads the tokens of a stream into the groups the parser
-// walks. Each pass takes the tokens the one before it left and groups a little
-// more of them.
-
-// taggedScalar returns the group joining tag with next, or nil where the tag
-// stands on its own. It reports false where the document is refused.
+// taggedScalar returns the group joining tag with next, or nil when the tag does not apply to next.
+// It returns false when the document is invalid.
 //
-// A tag reaches past its own line only inside a flow collection (see joins),
-// and never takes an anchor name: the anchor is what holds the tag, and
-// groupAnchorsWithScalarTags joins those.
+// A tag applies to a node on a later line only inside a flow collection (see joins).
+// It never joins an anchor name: the anchor holds the tag, and anchorNamesTagged joins those.
 //
-// explicitKey says the tag stands right after an explicit key's "?". There a plain "<<" under "!!merge" is the merge
-// key, though the scanner typed it a string: it types "<<" a merge key only where a ':' follows on its line, and in
-// block "? !!merge <<" puts the ':' on the next one. Elsewhere "!!merge" over such a "<<" is refused as before.
+// explicitKey is true when the tag comes right after an explicit key's "?".
+// A plain "<<" under "!!merge" is then the merge key, though the scanner typed it a string:
+// the scanner types "<<" a merge key only where a ':' follows on its line,
+// and a block "? !!merge <<" puts the ':' on the next line.
+// Elsewhere, "!!merge" over such a "<<" is an error.
 func (g *Grouper) taggedScalar(tag, next *TapeToken, explicitKey bool) (*TapeToken, bool) {
 	if !g.joins(tag, next) || next.GroupType() == TokenGroupAnchorName {
 		return nil, true
@@ -506,15 +483,16 @@ func (g *Grouper) taggedScalar(tag, next *TapeToken, explicitKey bool) (*TapeTok
 
 	value := tag.RawToken().Value
 	if next.Type() == token.MergeKeyType && token.ReservedTagKeyword(value) != token.MergeTag {
-		// Only "!!merge" names the merge key. Under any other tag, "<<" is the string it spells: "!!str <<" is the
-		// way to write a key named "<<" where the merge key is in force. The scanner typed it MergeKeyType because
-		// a ':' follows it.
+		// Only "!!merge" makes "<<" the merge key.
+		// Under any other tag it is a plain string:
+		// write "!!str <<" for a key named "<<" where the merge key is in force.
+		// The scanner typed it MergeKeyType because a ':' follows it.
 		next.RawToken().Type = token.StringType
 	}
 	if !strings.HasPrefix(value, "!!") {
-		// A tag the document defines. It tags a scalar, and neither a flow
-		// indicator nor a ':' is one: in "! : x" the tag stands on the empty
-		// key, and the ':' is that key's.
+		// This tag is not a "!!" one, and applies to a scalar.
+		// Neither a flow indicator nor a ':' is a scalar:
+		// in "! : x" the tag is on the empty key, and the ':' belongs to that key.
 		if isFlowType(next) || next.Type() == token.MappingValueType {
 			return nil, true
 		}
@@ -542,14 +520,18 @@ func (g *Grouper) taggedScalar(tag, next *TapeToken, explicitKey bool) (*TapeTok
 
 		return g.group2(TokenGroupScalarTag, tag, next), true
 	default:
-		// A reserved tag that resolves to a collection, or one we do not read. Before a scalar on its line it tags
-		// the scalar, as any tag does: "!!se q: 1" tags the key q, as yaml.v3 and YAML 1.2 read it. Left on its own,
-		// it went to the mapping the key opens. Before anything else it stands on its own, and the parser reads
-		// what it tags: an alias, which go-yaml reads under "!!omap *a", and a block scalar, which a key cannot be.
+		// This is a reserved tag for a collection, or one this library does not read.
+		// Before a scalar on its line it tags the scalar, as any tag does:
+		// "!!se q: 1" tags the key q, as yaml.v3 and YAML 1.2 read it.
+		// Passed on alone, it would apply to the mapping that the key opens.
 		//
-		// An anchor between the tag and the scalar names the scalar, so the tag tags it too: "!!seq &a k: 1" tags the
-		// key k, as "!!seq k: 1" does. The anchor group was read as no inline scalar, so the tag went to the mapping,
-		// and an entry inserted in front of the key was written between the tag and the anchor.
+		// Before any other node it is passed on alone, and the parser reads the node it tags:
+		// an alias, as in "!!omap *a", or a block scalar, which cannot be a key.
+		//
+		// An anchor between the tag and the scalar names the scalar, so the tag applies to it too:
+		// "!!seq &a k: 1" tags the key k, as "!!seq k: 1" does.
+		// If the tag went to the mapping instead,
+		// an entry inserted in front of the key would be written between the tag and the anchor.
 		named := next
 		if next.GroupType() == TokenGroupAnchor {
 			named = next.Group.Last()
@@ -562,46 +544,45 @@ func (g *Grouper) taggedScalar(tag, next *TapeToken, explicitKey bool) (*TapeTok
 	}
 }
 
-// directiveState is what groupDirectives holds while it reads a '%' line: the
-// '%' itself, the group it makes with its name, and what follows on that line.
+// directiveState is the state of stageDirectives while it reads a '%' line:
+// the '%' itself, the group it forms with its name, and the values that follow on that line.
 type directiveState struct {
 	head     *TapeToken // a '%', while its name and values are read
 	name     *TapeToken // the '%' joined with its name
 	values   []*TapeToken
 	comments []*TapeToken
-	// opened is set from a "---" to the next "...", where no directive may stand.
+	// opened is true from a "---" to the next "...", where a directive is not allowed.
 	opened bool
 }
 
-// explicitKey is what groupExplicitKeys holds between two tokens: the '?' and
-// the body read so far, with the depths that say where the body ends.
+// explicitKey is the state of stageExplicitKeys between two tokens:
+// the '?', the body read so far, and the depths used to find the end of the body.
 type explicitKey struct {
 	flowDepth int
 	key       *TapeToken // a '?', while the body naming its key is read
 	keyColumn int
-	// comments holds the comment lines read since the last body token. A
-	// comment is not a node, so it does not belong in the key's body; it is
-	// flushed back into the body when more of the body follows it, and handed
-	// on after the key where the key ends first. See stageExplicitKeys.
+	// comments holds the comment lines read since the last body token.
+	// A comment is not a node, so it does not belong in the key's body.
+	// If more of the body follows, the comments go back into it.
+	// If the key ends first, they are passed on after the key.
+	// See stageExplicitKeys.
 	comments  []*TapeToken
 	keyInFlow bool
 	bodyDepth int
 	body      []*TapeToken
 }
 
-// opensZeroIndentedSeq reports whether the body of an explicit key is a block
-// sequence written at the '?'s own column, or is still empty and could become
-// one.
+// opensZeroIndentedSeq reports whether a '-' at the '?'s own column continues the body of an explicit key.
+// This holds when the body is a block sequence written at that column, or is still empty and could become one.
 //
-// Only the entries of that one sequence continue such a body. A '-' back at the
-// '?'s column after the key has content of another shape belongs to the
-// collection around the entry, not to the key.
+// After content of any other shape,
+// a '-' at the '?'s column belongs to the collection around the entry, not to the key.
 //
-// The sequence's anchor and tag stand in front of it, on the '?'s line or on a
-// line of their own: s-l+block-collection opens with the node's properties. So
-// a body holding properties only is still empty here. Without that, "?" over
-// " !!seq" over "- a" ended the key at the '-', and the parser refused the
-// sequence as "a line at the column of a mapping must open an entry: a key and its ':'".
+// The sequence's anchor and tag come before it, on the '?'s line or on a line of their own:
+// s-l+block-collection opens with the node's properties.
+// A body that holds only properties therefore counts as empty.
+// Without this, "?" over " !!seq" over "- a" ends the key at the '-',
+// and the parser rejects the sequence with "a line at the column of a mapping must open an entry: a key and its ':'".
 func opensZeroIndentedSeq(body []*TapeToken, keyColumn int) bool {
 	for len(body) > 0 && isProperty(body[0]) {
 		body = body[1:]
@@ -613,32 +594,25 @@ func opensZeroIndentedSeq(body []*TapeToken, keyColumn int) bool {
 	return body[0].Type() == token.SequenceEntryType && body[0].Column() == keyColumn
 }
 
-// endsExplicitKeyBody reports whether tk stands past the body of the explicit
-// key introduced by a '?' at keyColumn, and counts the flow collections opened
-// inside that body.
+// endsExplicitKeyBody reports whether tk comes after the body of the explicit key whose '?' is at keyColumn.
+// It counts in depth the flow collections opened inside that body.
 //
-// In block context the body is everything indented deeper than the '?' itself,
-// and nothing else bounds it -- in particular a ':' on the same line does not.
-// "? []: x" has the mapping {[]: x} for its key and no value at all, which is
-// what the test suite records for it.
+// In block context the body holds every token indented deeper than the '?', and a ':' on the same line does not end it.
+// "? []: x" has the mapping {[]: x} for its key and no value, as the test suite records.
 //
-// A block sequence is the exception, and 8.2.2 is why: an explicit key's body
-// is s-l+block-indented(n, block-out), which admits seq-space -- a block
-// sequence written at its parent's own column rather than deeper. So a '-'
-// standing exactly at the '?' opens the key's content where anything else
-// there would end it. Only where the body is still empty: once the key has
-// content, a '-' back at the '?'s column belongs to the collection around the
-// entry.
+// A block sequence is the exception.
+// Section 8.2.2 defines an explicit key's body as s-l+block-indented(n, block-out), which admits seq-space:
+// a block sequence written at its parent's own column.
+// So a '-' at the '?'s column opens the key's content, where any other token would end it.
+// This applies only while the body is empty or already such a sequence: see opensZeroIndentedSeq.
 //
-// Without it "?" over "- a" over "- b" over ":" over "- c" ended the body at
-// the first '-', so the '?' named the empty node, the parser wrote a ':' the
-// source never held, and the document came back as two entries keyed null --
-// which the decode then refused as a repeated key. It is the test suite's
-// zero-indented-sequences-in-explicit-mapping-keys.
+// Without the exception, "?" over "- a" over "- b" over ":" over "- c" ends the body at the first '-'.
+// The '?' then names the empty node, and the document reads as two entries keyed null,
+// which the decoder rejects as a repeated key.
+// The test suite covers it in zero-indented-sequences-in-explicit-mapping-keys.
 //
-// A flow collection is not indentation-sensitive, so there the body runs to the
-// punctuation that ends it: its ':', a ',', or the bracket closing the
-// collection it sits in.
+// Inside a flow collection indentation does not count.
+// The body ends at its ':', at a ',', or at the bracket closing the collection around it.
 func endsExplicitKeyBody(tk *TapeToken, keyColumn int, inFlow bool, body []*TapeToken, depth *int) bool {
 	if !inFlow {
 		if opensZeroIndentedSeq(body, keyColumn) &&
@@ -668,61 +642,56 @@ func endsExplicitKeyBody(tk *TapeToken, keyColumn int, inFlow bool, body []*Tape
 	return false
 }
 
-// keyWindow holds the tokens a map key could still be made from. Everything
-// before it has been handed on.
+// keyWindow holds the tokens that may still become a map key.
+// Every token before them has been passed on.
 //
-// The window is one token wide most of the time -- the scalar in front of a
-// ':' -- and widens to hold a flow collection while one is open, because
-// "[a, b]: v" keys on the whole collection.
+// The window usually holds one token, the scalar in front of a ':'.
+// It grows while a flow collection is open, because the key of "[a, b]: v" is the whole collection.
 type keyWindow struct {
 	held []*TapeToken
-	// openers holds the index in held of each flow collection still open,
-	// outermost first, and seq says which of them are sequences. A pair written
-	// directly inside a sequence is an implicit key and has to fit on one line
-	// with its ':'; inside a mapping the same pair may span lines.
+	// openers holds the index of each flow collection still open,
+	// outermost first, counted from the start of the document.
+	// seq records which of them are sequences.
+	// A pair written directly inside a sequence is an implicit key, and must fit on one line with its ':'.
+	// Inside a mapping the same pair may span lines.
 	openers []int
 	seq     []bool
-	// canKey says, for each open collection, whether it could still close and
-	// stand as a mapping key. One that cannot pins nothing, so the window
-	// reaches past it and hands its tokens on as they settle.
+	// canKey records, for each open collection, whether it can still become a mapping key.
+	// The window passes on the tokens of a collection that cannot.
 	canKey []bool
-	// exempt says the collection is a key whatever follows it, so the rules
-	// that bound an implicit key do not reach it.
+	// exempt records which open collections are keys whatever follows them,
+	// so the limits on an implicit key do not apply to them.
 	//
-	// Two things exempt one. A '?' names the key separately, so no lookahead
-	// tells a key from a value. And an entry of a flow mapping is a key whether
-	// a ':' follows or not -- "{a, b}" holds two of them, with null values --
-	// so there is nothing to decide there either. The reference parser reads
-	// "{[a," over " b]: v}" and "{[a," over " b]}", and refuses both inside a
-	// flow sequence.
+	// There are two cases.
+	// A '?' announces the key, so no lookahead is needed to tell it from a value.
+	// An entry of a flow mapping is a key with or without a ':': "{a, b}" holds two keys with null values.
+	// The reference parser accepts "{[a," over " b]: v}" and "{[a," over " b]}",
+	// and rejects both inside a flow sequence.
 	exempt []bool
-	// letGo records why the window released a collection a ':' may still arrive
-	// to claim as a key. The tokens are gone by then, so keyBefore names the
-	// rule that let them go instead of reporting a key it cannot find.
+	// letGo records why the window released a collection that a later ':' may claim as its key.
+	// The tokens are gone by then, so keyBefore uses letGo to report the rule that was broken.
 	letGo letGoReason
-	// base is how many tokens the window has handed on. openers count from the
-	// start of the document, so releasing costs nothing per open collection: a
-	// document of 25,000 nested brackets would otherwise re-index all of them
-	// on every token and move 650 million elements.
+	// base is the number of tokens the window has passed on.
+	// The indices in openers count from the start of the document, so a release does not have to update them.
+	// Updating them on every token would move 650 million elements for a document of 25,000 nested brackets.
 	base int
-	// dropped is how far held has re-sliced past the front of its allocation
-	// since it was last copied back to it.
+	// dropped is the number of elements left unused in front of held since it was last copied back to the front.
 	dropped int
 
-	// valueNext says the next token begins the value of an entry whose key is
-	// settled, and valueLine is the line its ':' stands on. A collection
-	// opening there is that value and can never be a key.
+	// valueNext is true when the next token begins the value of an entry whose key is known,
+	// and valueLine is the line of its ':'.
+	// A collection opening on that line is the value, and can never be a key.
 	valueNext bool
 	valueLine int
 }
 
-// insideAFlowMapping reports whether the collection now opening stands directly
-// inside a flow mapping, where every entry is a key.
+// insideAFlowMapping reports whether a collection opening now is directly inside a flow mapping,
+// where every entry is a key.
 func (w *keyWindow) insideAFlowMapping() bool {
 	return len(w.seq) > 0 && !w.seq[len(w.seq)-1]
 }
 
-// open records a flow collection the window has entered.
+// open records that the flow collection tk opens, and holds tk.
 func (w *keyWindow) open(tk *TapeToken) {
 	w.spanALine(tk)
 
@@ -739,40 +708,36 @@ func (w *keyWindow) open(tk *TapeToken) {
 	w.held = append(w.held, tk)
 }
 
-// letGoReason says why the key window released a flow collection.
+// letGoReason is the reason why the key window released a flow collection.
 type letGoReason uint8
 
 const (
-	// heldOn: no collection has been released for a reason a ':' could contradict.
+	// heldOn: no collection has been released under a rule that a later ':' could break.
 	heldOn letGoReason = iota
-	// spanningLines: the collection crossed a line break, and an implicit key
-	// holds one line.
+	// spanningLines: the collection spans several lines, and an implicit key must fit on one.
 	spanningLines
 	// pastTheBound: the collection ran past implicitKeyLimit.
 	pastTheBound
 )
 
-// implicitKeyLimit is how far a ':' may stand from the start of the key it
-// belongs to, in characters.
+// implicitKeyLimit is the largest distance, in characters, from the start of a key to its ':'.
 //
-// 7.4.2: "the ':' indicator must appear at most 1024 Unicode characters beyond
-// the start of the key", so that a parser reading forward needs no more than
-// that much lookahead to tell a key from a value. Column counts characters and
-// an implicit key holds one line, so the distance is a subtraction.
+// Section 7.4.2 sets it: "the ':' indicator must appear at most 1024 Unicode characters beyond the start of the key".
+// A parser then needs no more lookahead than that to tell a key from a value.
+// Column counts characters and an implicit key fits on one line, so the distance is a difference of two columns.
 //
-// It bounds a collection only. A scalar of any length is one token, so the
-// window holds one pointer for it and there is no lookahead to limit -- bounding
-// it would refuse documents that cost nothing to read.
+// The limit applies to collections only.
+// A scalar of any length is one token, so the window holds one pointer for it and needs no limit.
+// Applying it to scalars would reject documents that cost nothing to read.
 const implicitKeyLimit = 1024
 
-// spanALine records that tk stands on a later line than a collection still open
-// started on, so that collection can no longer be an implicit key.
+// spanALine marks each open collection that can no longer be an implicit key once tk is read:
+// one that started on an earlier line, or more than implicitKeyLimit characters before tk.
 //
-// 7.4.2 restricts an implicit key to a single line, and keyBefore already
-// refuses one that spans lines -- but it refuses at the ':', long after the
-// window could have let the tokens go. A '?' announces the key separately and
-// is exempt: "? [a," over "  b]" over ": v" is a key, however many lines it
-// takes.
+// Section 7.4.2 restricts an implicit key to a single line.
+// keyBefore also rejects a key that spans lines, but only at the ':':
+// marking it here lets the window release the tokens much earlier.
+// A '?' announces the key, so its key is exempt: "? [a," over "  b]" over ": v" is a key, whatever its number of lines.
 func (w *keyWindow) spanALine(tk *TapeToken) {
 	line, column := tk.Line(), tk.Column()
 	for i, at := range w.openers {
@@ -786,14 +751,14 @@ func (w *keyWindow) spanALine(tk *TapeToken) {
 			continue
 		}
 		if column-open.Column() > implicitKeyLimit {
-			// Past the lookahead 7.4.2 allows. The collection is let go as a
-			// value, and a ':' arriving to claim it is refused by keyBefore.
+			// This is past the lookahead section 7.4.2 allows.
+			// The collection is released as a value, and keyBefore rejects a later ':' that claims it.
 			w.canKey[i], w.letGo = false, pastTheBound
 		}
 	}
 }
 
-// close records the collection that just ended.
+// close records that tk closes the innermost open collection, and holds tk.
 func (w *keyWindow) close(tk *TapeToken) {
 	w.spanALine(tk)
 	if len(w.openers) > 0 {
@@ -806,42 +771,40 @@ func (w *keyWindow) close(tk *TapeToken) {
 	w.held = append(w.held, tk)
 }
 
-// hold keeps a token the window may still need for a key.
+// hold adds to the window a token that may become a key, or part of one.
 func (w *keyWindow) hold(tk *TapeToken) {
 	w.spanALine(tk)
 	if tk.Type() != token.CommentType {
-		// A comment may sit between a ':' and its value without parting them,
-		// as it may between a key and its ':'.
+		// A comment may stand between a ':' and its value,
+		// as between a key and its ':', so it does not clear valueNext.
 		w.valueNext = false
 	}
 	w.held = append(w.held, tk)
 }
 
-// keyed records that a ':' has taken its key, so the value begins next.
+// keyed records that the ':' tk has its key, so the value comes next.
 func (w *keyWindow) keyed(tk *TapeToken) {
 	w.valueNext, w.valueLine, w.letGo = true, tk.Line(), heldOn
 }
 
-// opensAValue reports whether tk stands where the value of an entry begins:
-// straight after a ':' that already has its key, on that ':'s own line.
+// opensAValue reports whether tk begins the value of an entry: it follows a ':' that has its key, on the same line.
 //
-// The line has to match. A ':' followed by a break decides nothing -- "k:" over
-// "  [a, b]: v" is a nested block mapping whose key is the sequence, which both
-// this parser and the reference parser read.
+// After a line break, the token may still open a key:
+// "k:" over "  [a, b]: v" is a nested block mapping whose key is the sequence,
+// and the reference parser reads it that way too.
 func (w *keyWindow) opensAValue(tk *TapeToken) bool {
 	return w.valueNext && tk.Line() == w.valueLine
 }
 
-// keepFrom is where the window has to start for a ':' arriving next to find its
-// key. Everything before it can be handed on.
+// keepFrom returns the index of the first token the window must keep, in case a ':' comes next.
+// Every token before it can be passed on.
 func (w *keyWindow) keepFrom() int {
-	// The outermost collection that could still close and stand as a key pins
-	// the whole window, because every token inside it would belong to that key.
-	// A collection that opened in value position cannot be a key, so the window
-	// reaches past it to whatever is still undecided within.
+	// The outermost collection that can still become a key keeps everything from its opener on,
+	// because every token inside it would belong to that key.
+	// A collection that opened as a value cannot be a key, so the loop skips it and looks at the ones inside it.
 	for i, at := range w.openers {
 		if w.canKey[i] {
-			// An opener with another before it stands inside a flow collection.
+			// An opener preceded by another one is inside a flow collection.
 			return withKeyProperties(w.held, at-w.base, i > 0)
 		}
 	}
@@ -859,33 +822,28 @@ func (w *keyWindow) keepFrom() int {
 		return withKeyProperties(w.held, start, len(w.openers) > 0)
 	}
 	if isProperty(w.held[last]) {
-		// A ':' arriving next makes the empty node a key, and every property in front of it is that key's.
+		// If a ':' comes next, the key is the empty node, and every property in front of the ':' belongs to it.
 		return withKeyProperties(w.held, last, len(w.openers) > 0)
 	}
 
 	return last
 }
 
-// compactFloor is how much of held's allocation may sit unused in front of the
-// live window before it is copied back to the front.
+// compactFloor is the window size up to which shiftOut always copies held to the front of its allocation.
 //
-// Handing tokens on re-slices held forward, which costs nothing, and the room
-// left behind is reused only by copying. Copying on every release would move
-// the whole window once per token -- 1,024 elements a token on a document of
-// nested brackets, where the window holds the lookahead 7.4.2 allows. Waiting
-// until the room left behind has grown past the live window, and past this
-// floor, spreads it to about one element a token and wastes at most this many
-// pointers on a document that holds almost nothing.
+// Re-slicing held forward is free, but only a copy reuses the room left in front.
+// Copying on every release would move the whole window once per token:
+// 1,024 elements a token on a document of nested brackets, where the window holds the lookahead section 7.4.2 allows.
+// Above this floor, shiftOut copies only when the unused room is larger than the live window.
+// That costs about one element a token.
 const compactFloor = 256
 
-// shiftOut records the prefix handed on and moves the window past it.
+// shiftOut removes the first keep tokens from the window, once they are passed on.
 //
-// A small window is copied to the front of the room it already has, which costs
-// nothing when the window empties -- a block document hands on every token and
-// keeps two. A large one re-slices forward instead and is copied back only once
-// the room left behind has grown past it, because copying a window of the
-// lookahead 7.4.2 allows would move about a thousand elements a token on a
-// document of nested brackets.
+// It copies a small window to the front of its allocation, which costs nothing when the window empties:
+// a block document passes on every token and keeps two.
+// It re-slices a large one forward, and copies it back only once the unused room in front is larger than the window.
+// See compactFloor.
 func (w *keyWindow) shiftOut(keep int) {
 	w.base += keep
 
@@ -896,10 +854,9 @@ func (w *keyWindow) shiftOut(keep int) {
 			return
 		}
 		if probe.Enabled {
-			// The elements a copy moves. Summed over a parse it is the work the
-			// early return in releasable and this threshold exist to avoid, and
-			// it is a count, so it reads the same on any machine.
-			// TestWindowShiftStaysLinear holds it to a document's length.
+			// This counts the elements a copy moves.
+			// The early return in releasable and the threshold here keep that count low.
+			// It does not depend on the machine, and TestWindowShiftStaysLinear bounds it by the document's length.
 			probe.Count("grouper.keyWindow.shifted", int64(live))
 		}
 		w.held = append(make([]*TapeToken, 0, 2*live), w.held...)
@@ -915,22 +872,20 @@ func (w *keyWindow) shiftOut(keep int) {
 	w.dropped = 0
 }
 
-// releasable is the prefix the window may hand on, and 0 where it must hold
-// everything.
+// releasable returns the number of tokens the window can pass on, and 0 when it must keep them all.
 func (w *keyWindow) releasable() int {
 	keep := w.keepFrom()
 	if keep == 0 {
-		// Nothing may be handed on: a flow collection is open and may yet close
-		// and stand as a key. Copying the window onto itself is what that used
-		// to cost, once per token, which made a document of nothing but "["
-		// quadratic in its own length.
+		// An open flow collection may still become a key, so nothing can be passed on.
+		// The caller must not copy the window onto itself here:
+		// once per token, that makes a document of nothing but "[" quadratic in its length.
 		return 0
 	}
 
 	return keep
 }
 
-// release hands on what the window no longer has to keep, appending it to out.
+// release appends to out the tokens the window no longer needs, and removes them from the window.
 func (w *keyWindow) release(out []*TapeToken) []*TapeToken {
 	keep := w.releasable()
 	if keep == 0 {
@@ -942,8 +897,8 @@ func (w *keyWindow) release(out []*TapeToken) []*TapeToken {
 	return out
 }
 
-// lastContentIndex is where the last token of the window that is not a comment
-// stands. A comment may sit between a key and its ':' without parting them.
+// lastContentIndex returns the index of the last token of held that is not a comment, or -1.
+// A comment may stand between a key and its ':'.
 func lastContentIndex(held []*TapeToken) int {
 	for i, h := range slices.Backward(held) {
 		if h.Type() != token.CommentType {
@@ -956,17 +911,13 @@ func lastContentIndex(held []*TapeToken) int {
 
 // groupMapKeysByValue joins a key with the ':' that follows it.
 //
-// The key is held rather than handed on and rewritten where it stands, which is
-// what the pass did while it read a slice: in a stream the token would be gone
-// by the time its ':' arrived.
+// It holds the key until the next tokens show whether a ':' follows, because a key already passed on cannot be grouped.
 func (g *Grouper) groupMapKeysByValue(in []*TapeToken) []*TapeToken {
 	out := g.out(len(in))
 
-	// The outer run keeps its window on the Grouper, so it survives the end of
-	// one run of tokens and is still holding when the next begins. A nested run
-	// -- groupExplicitKeyBody grouping one explicit key's body -- reads that
-	// body from end to end and takes a window of its own, or it would write
-	// over what the run around it holds.
+	// An outer run keeps its window on the Grouper, so the window survives from one run of tokens to the next.
+	// A nested run, which groupExplicitKeyBody starts on the whole body of an explicit key, uses its own window,
+	// or it would write over the outer one.
 	w := &g.keys
 	if g.nested > 0 {
 		w = new(keyWindow)
@@ -993,9 +944,9 @@ func (g *Grouper) groupMapKeysByValue(in []*TapeToken) []*TapeToken {
 		out = w.release(out)
 	}
 
-	// The window holds what a ':' arriving next would need. Between two runs
-	// that ':' may still be coming, so the outer window empties only at the
-	// end; a nested run always ends with its body.
+	// The window holds the tokens that a later ':' may need.
+	// Between two runs that ':' may still come, so an outer window empties only at the end of the stream.
+	// A nested run always ends with its body.
 	if !g.Ending && g.nested == 0 {
 		return out
 	}
@@ -1007,16 +958,15 @@ func (g *Grouper) groupMapKeysByValue(in []*TapeToken) []*TapeToken {
 	return out
 }
 
-// keyBefore reads the key the ':' belongs to out of the window, and puts the
-// group it makes back there. It reports false where the document is refused.
+// keyBefore groups the ':' tk with its key, taken from the window, and puts the group back in the window.
+// It returns false when the document is invalid.
 func (g *Grouper) keyBefore(w *keyWindow, tk *TapeToken) bool {
 	inFlow := len(w.openers) > 0
 	last := lastContentIndex(w.held)
 
 	if w.hasNoKey(last, tk, inFlow) {
-		// The key is absent: ": value", "- :", "{ : }", "{a: 1, : 2}". YAML 1.2
-		// allows it, and an absent key is the null node -- so there is nothing
-		// to reject here, only a node to supply.
+		// The key is absent: ": value", "- :", "{ : }", "{a: 1, : 2}".
+		// YAML 1.2 allows it and reads the absent key as the null node, so supply that node.
 		w.held = append(w.held, g.group2(TokenGroupMapKey, g.implicitNullKeyToken(tk), tk))
 
 		return true
@@ -1024,9 +974,7 @@ func (g *Grouper) keyBefore(w *keyWindow, tk *TapeToken) bool {
 
 	key := w.held[last]
 	if closesFlowCollection(key) {
-		// The key is the flow collection that just closed, so it has to be
-		// taken whole: "[a, b]: v" keys on the sequence, not on the ']' that
-		// ends it.
+		// The key is the whole flow collection that just closed: in "[a, b]: v" it is the sequence, not the ']'.
 		start := flowCollectionStart(w.held[:last+1])
 		if start < 0 {
 			g.fail(w.noKeyError(key, tk))
@@ -1035,18 +983,16 @@ func (g *Grouper) keyBefore(w *keyWindow, tk *TapeToken) bool {
 		}
 		start = withKeyProperties(w.held, start, inFlow)
 		if !w.insideAFlowMapping() && w.held[start].Line() != key.Line() {
-			// An implicit key has to be a single-line node, so a collection
-			// spanning lines cannot be one. An entry of a flow mapping is a key
-			// whatever follows it, so it needs no lookahead and carries no such
-			// restriction: the reference parser reads "{[a," over " b]: v}".
+			// An implicit key must fit on one line, so a collection spanning lines cannot be one.
+			// An entry of a flow mapping is always a key, needs no lookahead, and is not limited to one line:
+			// the reference parser reads "{[a," over " b]: v}".
 			g.fail(yamlerrors.NewSyntax("an implicit key must stand on one line", tk.RawToken()))
 
 			return false
 		}
 		if inFlow && w.seq[len(w.seq)-1] && key.Line() != tk.Line() {
-			// Directly inside a sequence the ':' is part of that one line too.
-			// Inside a mapping it is separation like any other, and may follow
-			// on the next line.
+			// Directly inside a sequence, the ':' must be on that line too.
+			// Inside a mapping it may follow on the next line.
 			g.fail(yamlerrors.NewSyntax("an implicit key must stand on one line", tk.RawToken()))
 
 			return false
@@ -1059,10 +1005,11 @@ func (g *Grouper) keyBefore(w *keyWindow, tk *TapeToken) bool {
 	}
 
 	if isProperty(key) {
-		// The key is the empty node, and key is the last of its properties. The properties stage hands an anchor and
-		// a tag over apart when no scalar follows them, so the ones in front of key are taken here: "&a !t : 1" and
-		// "!t &a : 1" put both on the key, as they do on "&a !t k: 1". Left behind, the first went to the mapping
-		// at the top of a document, and below another entry, as in "a: 1" over "&a !t : 2", it was refused.
+		// The key is the empty node, and key is the last of its properties.
+		// When no scalar follows an anchor and a tag, stageProperties passes them on separately,
+		// so take the earlier ones here: "&a !t : 1" and "!t &a : 1" put both on the key, as "&a !t k: 1" does.
+		// Otherwise the first property would apply to the mapping at the top of a document,
+		// and would be rejected below another entry, as in "a: 1" over "&a !t : 2".
 		if start := withKeyProperties(w.held, last, inFlow); start < last {
 			keyTokens := append(append([]*TapeToken{}, w.held[start:]...), tk)
 			w.held = append(w.held[:start], g.group(TokenGroupMapKey, keyTokens))
@@ -1071,9 +1018,8 @@ func (g *Grouper) keyBefore(w *keyWindow, tk *TapeToken) bool {
 		}
 	}
 
-	// The key stays where it stands in the window and becomes the group, so
-	// that the comments written between it and its ':' keep their place after
-	// it.
+	// The key's token becomes the group, in the same place in the window.
+	// Comments written between the key and its ':' then stay after it.
 	held := g.token(key.Seq())
 	held.raw, held.Group, held.seq = key.raw, key.Group, key.seq
 	key.Group = g.newGroup2(TokenGroupMapKey, held, tk)
@@ -1081,9 +1027,11 @@ func (g *Grouper) keyBefore(w *keyWindow, tk *TapeToken) bool {
 	return true
 }
 
-// noKeyError refuses the ':' colon, whose key would be the flow collection closer ends, for the reason whyNoKey gives.
+// noKeyError returns the error for a ':' whose key would be the flow collection that closer ends.
+// whyNoKey gives the message.
 //
-// Where nothing was let go the closer stands alone, and the error points at it. Otherwise it points at the ':'.
+// The error points at closer when the window released nothing, because closer has no opener.
+// Otherwise it points at the ':'.
 func (w *keyWindow) noKeyError(closer, colon *TapeToken) error {
 	at := colon
 	if w.letGo == heldOn {
@@ -1093,13 +1041,13 @@ func (w *keyWindow) noKeyError(closer, colon *TapeToken) error {
 	return yamlerrors.NewSyntax(w.whyNoKey(closer), at.RawToken())
 }
 
-// whyNoKey names the rule that took the key this ':' is reaching back for, and closer is the ']' or '}' that ends it.
+// whyNoKey returns the message for a ':' whose key the window no longer holds.
+// closer is the ']' or '}' that ends that key.
 //
-// The window hands a collection on once it cannot be an implicit key, so the
-// tokens are gone by the time a ':' claims them. Reporting only that the key
-// cannot be found would name the symptom.
+// The window passes a collection on once it cannot be an implicit key,
+// so the message names the rule that ruled it out, and not only that the key is missing.
 //
-// Where the window let nothing go, no collection opened before the closer: "]: 1" holds a ']' with no '['.
+// When the window released nothing, no collection opened before closer: "]: 1" holds a ']' with no '['.
 func (w *keyWindow) whyNoKey(closer *TapeToken) string {
 	switch w.letGo {
 	case spanningLines:
@@ -1119,12 +1067,13 @@ func (w *keyWindow) whyNoKey(closer *TapeToken) string {
 
 // hasNoKey reports whether the ':' has no key in front of it.
 //
-// Three ways that happens. There is nothing before it at all; what is before it
-// is punctuation that cannot be a key; or -- in block context only -- the
-// candidate sits on an earlier line, and an implicit key must share its line
-// with its ':'. A flow collection is not line-sensitive, so the last rule does
-// not apply inside one, and an explicit "?" key is exempt everywhere: naming
-// the key separately is precisely what "?" is for.
+// There are three cases.
+// No token comes before the ':'.
+// The token before it is punctuation that cannot be a key.
+// Or, in block context only, the candidate is on an earlier line, and an implicit key must share its line with its ':'.
+//
+// The last rule does not apply inside a flow collection,
+// where lines do not count, nor to an explicit "?" key, which is checked by column.
 func (w *keyWindow) hasNoKey(last int, tk *TapeToken, inFlow bool) bool {
 	if last < 0 {
 		return true
@@ -1135,47 +1084,40 @@ func (w *keyWindow) hasNoKey(last int, tk *TapeToken, inFlow bool) bool {
 		return true
 	}
 	if inFlow {
-		// Inside a flow collection a ':' is separation like any other and may
-		// stand on a line of its own, so whatever precedes it is its key.
+		// Inside a flow collection a ':' may stand on a line of its own, so the token before it is its key.
 		return false
 	}
 	if candidate.Type() != token.MappingKeyType {
-		// A candidate other than a "?" is an implicit key and has to end on the ':'s own line,
-		// whether the grouping has already made something of it or not. Taking any
-		// group as the key skipped this test: "a:" over ": 2" read the first
-		// entry's own key group as the second entry's key and reported "unexpected
-		// scalar value", and "k: &a1 x" over ": 1" took the anchor group the same
-		// way and reported "a mapping value cannot open a mapping on the line of its key", both
-		// naming the line above the empty key.
+		// A candidate other than a "?" is an implicit key and must end on the ':'s own line,
+		// even when it is already a group.
+		// Without the test on groups, "a:" over ": 2" takes the first entry's key group as the second entry's key,
+		// and "k: &a1 x" over ": 1" takes the anchor group.
+		// Both then fail with an error that names the line above the empty key.
 		return keyEndLine(candidate) != tk.Line()
 	}
 	if candidate.Group != nil && candidate.Group.Last().Type() == token.MappingValueType {
-		// The "?" key has its ':' already, and nothing stands between that ':' and this one, so this ':' has no key:
-		// "? a" over ":" over ": v" is {a: null, null: v}, and "? a" over ": : v" is {a: {null: v}}. Taken as the
-		// explicit key again, the key was wrapped a second time and its first ':' read as a value.
+		// The "?" key already has its ':', and nothing separates that ':' from this one, so this ':' has no key:
+		// "? a" over ":" over ": v" is {a: null, null: v}, and "? a" over ": : v" is {a: {null: v}}.
+		// Otherwise the key would be wrapped a second time, and its first ':' read as a value.
 		return true
 	}
 
-	// An explicit key writes its "?" and its ':' on two lines by design --
-	// 8.1 -- so the line rule above does not apply to it. The column does:
-	// 8.2.2 stands the ':' at the '?'s own indent, and taking it wherever
-	// it stood accepted a ':' written to the left of its own '?'.
-	// " ? a" over ": b" read as {a: b}, which every oracle refuses.
+	// Section 8.1 puts an explicit key's "?" and its ':' on two lines, so the line rule above does not apply.
+	// Section 8.2.2 requires the ':' at the '?'s own column.
+	// Without this check, " ? a" over ": b" reads as {a: b}, which every other parser we compare with rejects.
 	return tk.Column() != candidate.Column()
 }
 
 // groupMapKeyValues joins a map key with the value written on its line.
 //
-// One token is held, the key, until the token after it says whether that is its
-// value. A key whose value is on a later line keeps its own group, and the
-// parser reads the value from the stream: "a:\n  b" is a key and a mapping, not
-// a pair.
+// It holds the key until the next token shows whether that is its value.
+// A key whose value is on a later line keeps its own group, and the parser reads the value from the stream:
+// "a:\n  b" is a key and a mapping, not a pair.
 func (g *Grouper) groupMapKeyValues(in []*TapeToken) []*TapeToken {
 	out := g.out(len(in))
 	{
-		// As in groupMapKeysByValue: the outer run keeps what it holds on the
-		// Grouper so it survives the end of a run, and a nested one takes its
-		// own.
+		// As in groupMapKeysByValue, an outer run keeps its held key on the Grouper
+		// so that it survives the end of a run, and a nested run uses its own.
 		held := &g.keyed
 		if g.nested > 0 {
 			held = new(*TapeToken)
@@ -1210,12 +1152,11 @@ func (g *Grouper) groupMapKeyValues(in []*TapeToken) []*TapeToken {
 	return out
 }
 
-// keyedValue returns the group joining key with value, or nil where value is
-// not the key's.
+// keyedValue returns the group joining key with value, or nil when value is not the key's value.
 //
-// A value has to stand on the key's line. An anchor name is not a value but
-// what holds one, and a tag that has not been joined to a scalar is the same,
-// so both leave the key on its own.
+// A value must be on the key's line.
+// An anchor name holds a value and is not one, and neither is a tag not yet joined to a scalar.
+// Both leave the key on its own.
 func (g *Grouper) keyedValue(key, value *TapeToken) *TapeToken {
 	if key.Line() != value.Line() || value.GroupType() == TokenGroupAnchorName {
 		return nil
@@ -1230,8 +1171,9 @@ func (g *Grouper) keyedValue(key, value *TapeToken) *TapeToken {
 	return g.group2(TokenGroupMapKeyValue, key, value)
 }
 
-// typeMergeKey types a plain "<<" the merge key, where tk is one or an anchor joined to one: "? !!merge <<" and
-// "? !!merge &a <<". A quoted "<<" is a string under any tag and is left alone.
+// typeMergeKey sets the type of a plain "<<" to the merge key.
+// tk is the "<<" or an anchor joined to it, as in "? !!merge <<" and "? !!merge &a <<".
+// A quoted "<<" is a string under any tag, and is left alone.
 func typeMergeKey(tk *TapeToken) {
 	if tk.GroupType() == TokenGroupAnchor && tk.Group.Len() == 2 {
 		tk = tk.Group.At(1)
@@ -1241,7 +1183,7 @@ func typeMergeKey(tk *TapeToken) {
 	}
 }
 
-// IsPlainMergeSpelling reports whether tk is a plain "<<" the scanner typed a string, standing alone.
+// IsPlainMergeSpelling reports whether tk is an ungrouped plain "<<" that the scanner typed as a string.
 func IsPlainMergeSpelling(tk *TapeToken) bool {
 	return tk.Group == nil && tk.Type() == token.StringType && tk.RawToken().Value == "<<"
 }
@@ -1251,7 +1193,7 @@ func anchoredMergeKey(tk *TapeToken) bool {
 	return tk.GroupType() == TokenGroupAnchor && tk.Group.Len() == 2 && tk.Group.At(1).Type() == token.MergeKeyType
 }
 
-// isInlineScalar reports whether tk is a scalar written on its line, plain or quoted: one an implicit key can be.
+// isInlineScalar reports whether tk is a plain or quoted scalar, which can be an implicit key.
 func isInlineScalar(tk *TapeToken) bool {
 	switch tk.Type() {
 	case token.AnchorType, token.AliasType, token.LiteralType, token.FoldedType, token.ImplicitNullType:
@@ -1288,23 +1230,19 @@ func isScalarType(tk *TapeToken) bool {
 		typ == token.DoubleQuoteType
 }
 
-// groupExplicitKeyBody applies to an explicit key's body the grouping passes it
-// would otherwise miss.
+// groupExplicitKeyBody groups the explicit keys, the mapping keys and the values inside an explicit key's body.
 //
-// Absorbing the body into the key's own group hides it from the passes that run
-// after this one, and a key is a document in miniature: "? []: x" has a mapping
-// for its key, whose own ':' has to be paired here or it is silently dropped.
-// The passes before this one -- literals, anchors, tags -- have already run over
-// these tokens, so only the mapping ones are needed.
+// The body is held inside the key's own group, so the stages after stageExplicitKeys never see it.
+// "? []: x" has a mapping for its key, and the ':' of that mapping would be dropped if it were not paired here.
+// The stages before stageExplicitKeys (block scalars, anchors, tags) have already read these tokens,
+// so only the mapping ones must run.
 func (g *Grouper) groupExplicitKeyBody(body []*TapeToken) ([]*TapeToken, error) {
-	// Called from inside groupExplicitKeys, which is reading one of the
-	// Grouper's two buffers and filling the other.
+	// While nested is not 0, out allocates a new buffer on each call.
+	// Each pass below needs its own, because it reads the output of the pass before it.
 	g.nested++
 	defer func() { g.nested-- }()
 
-	// A '?' inside the body names a key of its own and nothing else groups it:
-	// stageExplicitKeys was holding the '?' this body belongs to when these
-	// tokens went by.
+	// A '?' inside the body is not grouped yet: stageExplicitKeys was holding the outer '?' when it read these tokens.
 	nested := g.groupExplicitKeysIn(body)
 	if g.Err != nil {
 		return nil, g.Err

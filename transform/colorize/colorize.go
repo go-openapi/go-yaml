@@ -120,11 +120,11 @@ func New(t Theme) ast.TransformFunc {
 	}
 }
 
-// styleOf picks a style for a stretch, from the node the renderer is writing
-// and the token it was cut from.
+// styleOf returns the style for a stretch of text, from the node the renderer is writing and the token of that text.
 //
-// The node gives the type the parse resolved, which the characters alone do not: a quoted "1" is a String where a
-// plain 1 is an Integer. Where no node stands, the token gives what the document wrote: a "-", a "---", a ",".
+// The node gives the type the parse resolved, which the characters alone do not:
+// a quoted "1" is a String and a plain 1 is an Integer.
+// Without a node, the token tells what the document wrote: a "-", a "---", a ",".
 func (t Theme) styleOf(s ast.Written) Style {
 	switch node := s.Node.(type) {
 	case *ast.CommentNode:
@@ -143,8 +143,8 @@ func (t Theme) styleOf(s ast.Written) Style {
 		_ = node
 	}
 
-	// A structural token carries the node it closes rather than a value: the
-	// ":" of an entry, the "-" of a sequence, a document's own markers.
+	// A structural token carries the node it belongs to, and is not a value:
+	// the ":" of an entry, the "-" of a sequence, a document's own markers.
 	if style, structural := t.structural(s.Token); structural {
 		return style
 	}
@@ -155,7 +155,7 @@ func (t Theme) styleOf(s ast.Written) Style {
 	return t.value(s.Node)
 }
 
-// byToken draws a stretch no node stands on.
+// byToken returns the style for a stretch of text that has no node.
 func (t Theme) byToken(tk *token.Token) Style {
 	if style, structural := t.structural(tk); structural {
 		return style
@@ -164,8 +164,8 @@ func (t Theme) byToken(tk *token.Token) Style {
 	return Style{}
 }
 
-// structural reports the style of a token the document's shape is written with,
-// and false for one carrying a value.
+// structural returns the style of a token that writes the document's structure,
+// and false for a token that holds a value.
 func (t Theme) structural(tk *token.Token) (Style, bool) {
 	if tk == nil {
 		return Style{}, false
@@ -185,7 +185,7 @@ func (t Theme) structural(tk *token.Token) (Style, bool) {
 	}
 }
 
-// value draws a scalar by what the parse resolved it to.
+// value returns the style of a scalar, from the type the parse resolved it to.
 func (t Theme) value(n ast.Node) Style {
 	switch n.(type) {
 	case *ast.StringNode, *ast.LiteralNode:

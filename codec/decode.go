@@ -38,35 +38,35 @@ import (
 
 // Decoder reads the documents of a YAML stream into Go values, one document for each call to [Decoder.Decode].
 type Decoder struct {
-	// source holds the document being decoded. An error found in it uses source to print the lines around itself.
+	// source holds the document being decoded.
+	// An error uses it to print the lines around its position.
 	source yamlerrors.Source
-	// entryKey holds the key token of the mapping entry that writes the node being decoded. It is nil for a
-	// sequence element. Decoding is depth first. Each step saves entryKey and puts it back, so the field behaves
-	// as a stack.
+	// entryKey holds the key token of the mapping entry whose value is being decoded.
+	// It is nil for a sequence element.
+	// Decoding is depth first: each step saves entryKey and restores it, so the field behaves as a stack.
 	//
 	// missingFieldToken reads entryKey to place a validation error about a field missing from the document,
-	// because the node holds nothing to point at.
-	// A sequence element has no entry here. The parser keeps the "- " entry node only under WithComments,
-	// and the error must not move with that option. missingFieldToken then points at the element's first key.
-	// The walk passes no ':' token over, so the error points at the key and not at the ':'.
+	// which has no node to point at.
+	// For a sequence element, it points at the element's first key.
+	// The parser keeps the "- " entry node only under WithComments,
+	// and the position of the error must not depend on that option.
+	// The walk does not pass the ':' token, so the error points at the key and not at the ':'.
 	entryKey         *token.Token
 	reader           io.Reader
 	referenceReaders []io.Reader
 	anchorNodeMap    map[string]ast.Node
 	anchorNodeMaps   []map[string]ast.Node
-	// referenceAnchorNodeMap holds the anchors published by ReferenceFiles and
-	// ReferenceDirs. Every document of the input starts from these.
-	// The options exist to share an anchor across files.
-	// An anchor is not shared across the documents of one stream.
+	// referenceAnchorNodeMap holds the anchors of ReferenceFiles and ReferenceDirs.
+	// Every document of the input can use them.
+	// The documents of one stream do not share their own anchors.
 	referenceAnchorNodeMap map[string]ast.Node
 	anchorValueMap         map[string]reflect.Value
-	// openAnchors counts, by anchor name, the anchored nodes being decoded right
-	// now. An alias to one of them stands inside its own anchor, and a Go
-	// value has no way to hold that. openAnchors is a count instead of a set,
-	// because a document may define the same anchor again inside the node it names.
+	// openAnchors counts, by anchor name, the anchored nodes being decoded.
+	// An alias to one of them is inside its own anchor, and a Go value cannot hold that cycle.
+	// openAnchors is a count and not a set,
+	// because a document may define the same anchor again inside the anchored node.
 	openAnchors map[string]int
-	// merging is set while the decoder reads the mapping brought in by a "<<".
-	// It stays set for everything decoded beneath that mapping.
+	// merging is set while the decoder reads the mapping a "<<" merges, and everything under it.
 	merging              bool
 	customUnmarshalerMap map[reflect.Type]func(any, []byte) error
 	commentMaps          []CommentMap
@@ -88,40 +88,40 @@ type Decoder struct {
 	useJSONTags          bool
 	useInferredNames     bool
 
-	// stream walks the source into Go values, one document for each Decode,
-	// without building a tree. The decoder keeps src, so a later Decode that needs
-	// something the walk cannot serve can still build the tree. See canWalk.
-	// walkedFirst records that Unmarshal filled its destination by the walk.
+	// stream walks the source into Go values, one document for each Decode, without building a tree.
+	// The decoder keeps src, so that a later Decode can still build the tree when the walk cannot read its document.
+	// See canWalk.
+	// walkedFirst records that Unmarshal filled its destination with the walk.
 	// firstOnly marks a Decoder made by Unmarshal, which reads one document.
 	stream      *walkStream
 	walkedFirst bool
 	firstOnly   bool
-	// streamErr holds the error that stopped the stream: reading the source,
-	// resolving its references, or parsing it into a tree. Decode returns it
-	// from then on, as encoding/json.Decoder does. The walk does the same for a
-	// parse error it found itself. Before streamErr was kept, the next Decode read the
-	// drained reader as an empty source and returned io.EOF.
-	// A Decode loop takes io.EOF for the clean end of the stream.
+	// streamErr holds the error that stopped the stream:
+	// reading the source, resolving its references, or parsing it into a tree.
+	// Every later Decode returns it, as encoding/json.Decoder does, and as the walk does for a parse error.
+	// Without it, the next Decode would read the drained reader as an empty source and return io.EOF,
+	// which a Decode loop takes for the end of a valid stream.
 	streamErr error
 	// pendingErr holds the parse error of the document after the last one in the tree.
 	// The parse keeps the documents before a broken one, so those decode.
 	// The Decode that reaches the broken document returns pendingErr and makes it the streamErr.
 	// Unmarshal reads one document and returns pendingErr after that document.
 	pendingErr error
-	// strs holds the text of every string returned by a decode. The text is copied out of
-	// the document, so the values outlive it.
+	// strs holds the text of every decoded string, copied out of the document so that the values outlive it.
 	strs codecutils.Arena
-	// built counts the values this decode has read again for an alias, and budget
-	// bounds them. merged counts the entries read by "<<" keys, and mergeBudget bounds
-	// them. meter measures both. See limits.Values and limits.Merges.
-	// expanding holds the outermost alias being read through, and expanded the last
-	// one. The over-budget error names one of them.
+	// built counts the values this decode has read again for an alias, and budget is their limit.
+	// merged counts the entries read by "<<" keys, and mergeBudget is their limit.
+	// meter measures both.
+	// See limits.Values and limits.Merges.
+	// expanding holds the outermost alias being read through, and expanded the last one.
+	// The over-budget error names one of them.
 	built       int
 	budget      int
 	merged      int
 	mergeBudget int
 	meter       *astutils.AliasMeter
-	// text counts the bytes copied for an alias. A decoder made by typedBuilder counts in the builder's.
+	// text counts the bytes copied for an alias.
+	// A decoder made by typedBuilder shares the builder's count.
 	text        *aliasText
 	expanding   *ast.AliasNode
 	expanded    *ast.AliasNode
@@ -129,18 +129,20 @@ type Decoder struct {
 	parsedFile  *ast.File
 	streamIndex int
 	decodeDepth int
-	// docSchema records the resolution schema the document being decoded was read under.
+	// docSchema holds the resolution schema of the document being decoded.
 	// See unmarshalableDocument.
 	docSchema token.Schema
 
-	// walkParser is the parser the stream walks with. ResetWithReader keeps it for the next stream, unless failed
-	// records that a Decode returned an error: the error points at a token in the parser's arena, which the next
-	// stream would overwrite.
+	// walkParser is the parser of the stream's walk.
+	// ResetWithReader keeps it for the next stream, unless failed records that a Decode returned an error:
+	// the error points at a token in the parser's arena, which the next stream would overwrite.
 	walkParser *parser.Parser
 	failed     bool
 
-	// pieces reads the stream one document at a time. It is nil for a stream held in memory. See decodePiece.
-	// spare holds the one of the stream before a reset, for its buffer.
+	// pieces reads the stream one document at a time.
+	// It is nil for a stream held in memory.
+	// See decodePiece.
+	// spare holds the pieceReader of the stream before a reset, to reuse its buffer.
 	pieces, spare *pieceReader
 	// maxDocumentSize bounds a document read by pieces, in bytes. See MaxDocumentSize.
 	maxDocumentSize int
@@ -176,7 +178,8 @@ func (d *Decoder) ResetWithReader(r io.Reader, opts ...DecodeOption) {
 	if d.failed {
 		walkParser = nil
 	}
-	// The arena's chunk holds the text of strings already returned, and its free tail is reused as it stands.
+	// Keep the arena's chunk: it holds the text of strings already returned,
+	// and the next stream can use its free space.
 	strs := d.strs
 
 	pieces := d.pieces
@@ -189,12 +192,11 @@ func (d *Decoder) ResetWithReader(r io.Reader, opts ...DecodeOption) {
 }
 
 const (
-	// maxDecodeDepth bounds the nested calls made by the tree decoder.
-	// The parser rejects a document nested past its own 10,000
-	// levels with ErrExceededMaxDepth. A level costs the decoder up to
-	// three calls for a struct behind a pointer, so this guard does not fire on
-	// a document read by the parser. It guards a tree built by hand and passed
-	// to NodeToValue, which no parse has bounded.
+	// maxDecodeDepth bounds the nested calls of the tree decoder.
+	// It guards a tree built by hand and passed to NodeToValue.
+	// It is never reached for a parsed document:
+	// the parser rejects one nested past 10,000 levels with ErrExceededMaxDepth,
+	// and a level costs the decoder at most three calls, for a struct behind a pointer.
 	maxDecodeDepth = 50000
 )
 
@@ -246,8 +248,8 @@ func (d *Decoder) DecodeFromNode(node ast.Node, v any) error {
 			}
 		}
 	}
-	// A node has no source of its own, and decodeInit budgeted the source of the reader.
-	// Each call budgets its node and starts its count afresh.
+	// A node has no source of its own, and decodeInit set the budgets for the reader's source.
+	// Set them for this node, and restart the counts.
 	d.resetBudgets(astutils.CountNodes(node))
 	d.text.tree = node
 	if err := d.countMerges(node); err != nil {
@@ -338,8 +340,7 @@ func (d *Decoder) stepOut() {
 	d.decodeDepth--
 }
 
-// enterAnchor records that the node anchored as name is being decoded, and
-// returns the call that undoes it.
+// enterAnchor records that the node anchored as name is being decoded, and returns the function that undoes it.
 func (d *Decoder) enterAnchor(name string) (leave func()) {
 	d.openAnchors[name]++
 
@@ -350,8 +351,8 @@ func (d *Decoder) enterAnchor(name string) (leave func()) {
 	}
 }
 
-// enterMerge sets merging for the mapping brought in by a "<<". It returns the
-// call that restores the previous value.
+// enterMerge sets merging for the mapping a "<<" merges.
+// It returns the function that restores the previous value.
 func (d *Decoder) enterMerge() (leave func()) {
 	was := d.merging
 	d.merging = true
@@ -363,7 +364,7 @@ func (d *Decoder) isExceededMaxDepth() bool {
 	return d.decodeDepth > maxDecodeDepth
 }
 
-// resetBudgets sets the budgets for a source of size n, in bytes or in nodes, and starts the counts afresh.
+// resetBudgets sets the budgets for a source of size n, in bytes or in nodes, and restarts the counts at 0.
 func (d *Decoder) resetBudgets(n int) {
 	d.built, d.budget = 0, limits.Values(n)
 	d.merged, d.mergeBudget = 0, limits.Merges(n)
@@ -414,18 +415,17 @@ func (d *Decoder) countAlias(alias *ast.AliasNode, target ast.Node) {
 	d.built = limits.Add(d.built, d.aliasMeter().TargetValues(target))
 }
 
-// isOverBudget reports whether the decode has built more for the aliases than the document can account for.
+// isOverBudget reports whether the decode has built more values for the aliases than budget allows.
 func (d *Decoder) isOverBudget() bool {
 	return d.budget > 0 && d.built > d.budget
 }
 
-// refuseOverBudget returns the error that stops a decode past its budget.
+// refuseOverBudget returns the error for a decode past its budget.
 //
-// The error names an alias, as the walk does. The current node when the count
-// runs out sits somewhere in an anchored tree, which may belong to another
-// document. The named alias is the outermost one being read through, or else the
-// last one read: getMapNode and getArrayNode follow an alias without setting
-// expanding.
+// The error names an alias, as the walk does, and not the current node,
+// which may be in an anchored tree of another document.
+// It names the outermost alias being read through, or else the last one read:
+// getMapNode and getArrayNode follow an alias without setting expanding.
 func (d *Decoder) refuseOverBudget(at ast.Node) error {
 	switch {
 	case d.expanding != nil:
@@ -459,17 +459,17 @@ func (d *Decoder) mapKeyNodeToString(node ast.MapKeyNode) (string, error) {
 	return d.strs.Clone(name), nil
 }
 
-// mapKeyNodeToValue returns the key that addresses a [MapSlice] entry.
+// mapKeyNodeToValue returns the key of a [MapSlice] entry.
 //
-// A MapItem.Key is an interface{}, so it holds the value the key resolves to, as a
-// map[any]any key does: "1:" gives an integer, "1.0:" a float, "null:" nil.
-// Keying by text put `"1.0": a` and `1.0: b` in one MapSlice under
-// one key, while 3.2.1.1 makes a string and a float two keys.
-// A merge then let one override the other. That was defect 69.
+// It returns the resolved value of the key, as for a map[any]any:
+// an integer for "1:", a float for "1.0:", nil for "null:".
+// Do not return the key's text.
+// YAML 1.2.2 section 3.2.1.1 makes a string and a float two keys.
+// By text, `"1.0": a` and `1.0: b` would be one key, and a merge would let one override the other.
 //
-// [UseStringKeys] selects the text instead, for every scalar. A
-// collection goes to astutils.MapKeyString either way, which rejects it. A MapSlice key
-// must be comparable, and Go hashes no slice or map.
+// [UseStringKeys] selects the text instead, for every scalar.
+// In both cases, astutils.MapKeyString rejects a collection:
+// a MapSlice key must be comparable, and Go cannot compare a slice or a map.
 func (d *Decoder) mapKeyNodeToValue(node ast.MapKeyNode) (any, error) {
 	key, err := d.nodeToValue(node)
 	if err != nil {
@@ -489,13 +489,12 @@ func (d *Decoder) mapKeyNodeToValue(node ast.MapKeyNode) (any, error) {
 
 // setToMapValue fills m from node.
 //
-// merged marks entries that come from a "<<" instead of from the mapping
-// holding it. The own keys of a mapping win over the merged ones, on whichever
-// side of the "<<" they were written. An earlier "<<" wins over a later one.
-// So setToMapValue writes a merged key only where no key stands already.
-// keyToNodeMap applies the same rule for a struct. Before, this path did not:
-// "x: 9" over "<<: *a" took the merged x, and "<<: [*a, *b]" took the value of b
-// where the merge spec gives it to a.
+// merged marks entries that come from a "<<" and not from the mapping itself.
+// A mapping's own keys take precedence over the merged ones, on either side of the "<<",
+// and an earlier "<<" over a later one.
+// So setToMapValue writes a merged key only when m does not hold it yet.
+// keyToNodeMap applies the same rule for a struct.
+// Without it, "x: 9" over "<<: *a" would take the merged x, and "<<: [*a, *b]" the value of b.
 func (d *Decoder) setToMapValue(node ast.Node, m *codecutils.KeyedMap, merged bool) error {
 	d.stepIn()
 	defer d.stepOut()
@@ -531,7 +530,7 @@ func (d *Decoder) setToMapValue(node ast.Node, m *codecutils.KeyedMap, merged bo
 		v, err := d.nodeToValue(n.Value)
 		if err != nil {
 			if errors.Is(err, yamlerrors.ErrDuplicateKey) {
-				// The value stands as decoded up to its own repeat.
+				// Keep the value as decoded up to its own repeat.
 				m.Put(key, v)
 			}
 
@@ -551,11 +550,9 @@ func (d *Decoder) setToMapValue(node ast.Node, m *codecutils.KeyedMap, merged bo
 
 // setToOrderedMapValue fills m from node, reading merged as [Decoder.setToMapValue] does.
 //
-// A MapSlice keeps the order of the document, which a map cannot. So setToOrderedMapValue
-// overwrites a key already present in place instead of appending it again.
-// "<<: *a" over "x: 9" gives one entry holding 9, at the place where the merge brought x
-// in. Appending gave a MapSlice with x twice. No reader of a MapSlice expects that,
-// and json.Marshal writes it as a repeated member.
+// It replaces the value of a key already present in place, and does not append the key again.
+// "x: 9" after "<<: *a" gives one entry holding 9, at the position of the x that the merge brought in.
+// Appending would give a MapSlice with x twice, which json.Marshal writes as a repeated member.
 func (d *Decoder) setToOrderedMapValue(node ast.Node, m *orderedBuilder, merged bool) error {
 	d.stepIn()
 	defer d.stepOut()
@@ -590,7 +587,7 @@ func (d *Decoder) setToOrderedMapValue(node ast.Node, m *orderedBuilder, merged 
 		value, err := d.nodeToValue(n.Value)
 		if err != nil {
 			if errors.Is(err, yamlerrors.ErrDuplicateKey) {
-				// The value stands as decoded up to its own repeat.
+				// Keep the value as decoded up to its own repeat.
 				_ = m.set(key, value)
 			}
 
@@ -633,7 +630,7 @@ func commentPositionOf(place astutils.CommentPlace) CommentPosition {
 func (d *Decoder) addCommentToMap(path string, comment *Comment) {
 	for _, c := range d.toCommentMap[path] {
 		if c.Position == comment.Position {
-			// The same comment is already added.
+			// The comment is already in the map.
 			return
 		}
 	}
@@ -671,26 +668,25 @@ func (d *Decoder) nodeToValue(node ast.Node) (any, error) {
 	case *ast.NanNode:
 		return n.GetValue(), nil
 	case *ast.TagNode:
-		// ast.TagNode.Resolve decides what the tag makes of the node, not
-		// this switch. The converter in codec/tojson.go calls Resolve too.
-		// Before it did, the two disagreed about "!!timestamp
-		// not-a-date" and about "!!binary" on an empty node.
+		// ast.TagNode.Resolve decides how the tag applies to the node.
+		// The converter in codec/tojson.go calls it too,
+		// so that both agree about "!!timestamp not-a-date" and about "!!binary" on an empty node.
 		res := n.Resolve()
 
 		switch res.Verdict {
 		case ast.TagUnresolved:
-			// A local tag such as "!Ref", a foreign one, or a name YAML's type
-			// repository does not define. 6.9.1 leaves it to the application, so
-			// the decoder reads the node by its kind.
+			// A local tag such as "!Ref", a foreign one, or a name YAML's type repository does not define.
+			// YAML 1.2.2 section 6.9.1 leaves it to the application, so read the node by its kind.
 			v, err := d.nodeToValue(n.Value)
 			if err != nil || !res.Empty {
 				return v, err
 			}
 
-			// The empty node under such a tag is a scalar with no characters (7.2), and
-			// only the core schema resolves an untagged empty node to null: "k: !a" is
-			// the empty string, as "k: !a ''" is. Read as null, the scalar style alone
-			// gave two values to one node, which 3.3.2 forbids.
+			// The empty node under such a tag is a scalar with no characters (section 7.2).
+			// Only the core schema resolves an untagged empty node to null,
+			// so "k: !a" is the empty string, like "k: !a ''".
+			// Reading it as null would give one node two values depending on its scalar style,
+			// which section 3.3.2 forbids.
 			v = d.strs.Value("")
 			if anchor, anchored := n.Value.(*ast.AnchorNode); anchored {
 				d.anchorValueMap[anchor.Name.GetToken().Value] = reflect.ValueOf(v)
@@ -702,8 +698,7 @@ func (d *Decoder) nodeToValue(node ast.Node) (any, error) {
 				fmt.Sprintf("%s does not support this kind of node", res.Tag), n.GetToken())
 		case ast.TagValueMismatch:
 			if res.Lax {
-				// parser.WithLaxTags: the source text of the scalar
-				// replaces the value the tag could not make of it.
+				// Under parser.WithLaxTags, the source text of the scalar replaces a value the tag cannot read.
 				return d.strs.Value(res.Text), nil
 			}
 
@@ -718,12 +713,9 @@ func (d *Decoder) nodeToValue(node ast.Node) (any, error) {
 			return nil, err
 		}
 
-		// The tag and the anchor under it belong to one node, in whichever order
-		// the document wrote them (6.9), so the anchor names the tagged
-		// value. This case records it instead of the AnchorNode case below.
-		// That case runs first and only sees the node under the tag.
-		// Before, "a: !!int &a1 \"5\"" read 5 at a and "5" at "b: *a1": one node read
-		// as a number in place and as a string through an alias to it.
+		// A tag and an anchor belong to one node, in either order (section 6.9), so the anchor names the tagged value.
+		// Record it here: the AnchorNode case below runs first, and records the node under the tag, without its tag.
+		// For "a: !!int &a1 \"5\"", an alias "b: *a1" would then read the string "5" where a reads 5.
 		if anchor, anchored := n.Value.(*ast.AnchorNode); anchored && v != nil {
 			d.anchorValueMap[anchor.Name.GetToken().Value] = reflect.ValueOf(v)
 		}
@@ -732,7 +724,7 @@ func (d *Decoder) nodeToValue(node ast.Node) (any, error) {
 	case *ast.AnchorNode:
 		anchorName := n.Name.GetToken().Value
 
-		// An alias may be processed recursively, so the result of the alias is set to nil in advance.
+		// The node may hold an alias to this anchor, so set the anchor's node to nil first.
 		d.anchorNodeMap[anchorName] = nil
 		leave := d.enterAnchor(anchorName)
 		anchorValue, err := d.nodeToValue(n.Value)
@@ -747,12 +739,10 @@ func (d *Decoder) nodeToValue(node ast.Node) (any, error) {
 	case *ast.AliasNode:
 		text := n.Value.String()
 		if d.openAnchors[text] > 0 {
-			// The alias stands inside the node named by its own anchor, directly
-			// or through another anchor. The parser reads that document, and
-			// the tree it builds holds a cycle, because the YAML representation is a
-			// graph. A Go value is built by walking and has nowhere to
-			// put a cycle. Returning nil instead gave a mapping with a null in
-			// it and no error at all.
+			// The alias is inside its own anchored node, directly or through another anchor.
+			// The parser accepts that document, and its tree holds a cycle, because the YAML representation is a graph.
+			// A decoded Go value cannot hold one.
+			// Returning nil would give a mapping with a null in it and no error.
 			return nil, yamlerrors.NewRecursiveAlias(text, n.Value.GetToken())
 		}
 		if v, exists := d.anchorValueMap[text]; exists && d.shareAliases {
@@ -764,14 +754,9 @@ func (d *Decoder) nodeToValue(node ast.Node) (any, error) {
 			return v.Interface(), nil
 		}
 		if target, _ := d.aliasTarget(n); target != nil {
-			// Read the node again instead of returning its earlier value.
-			// Before, two aliases of one anchor named one Go value. Writing
-			// through either changed the other, and a caller who never wrote a
-			// document twice had two names for one map. Sharing
-			// even depended on whether the destination declared a
-			// field for the anchor itself. With one, anchorValueMap held the
-			// value and every alias got it. Without one, nothing recorded it,
-			// and each alias decoded the node afresh.
+			// Decode the node again, and do not return its earlier value.
+			// Two aliases of one anchor must give two Go values:
+			// a caller who writes through one must not change the other.
 			//
 			// limits.Values bounds what this costs.
 			d.countAlias(n, target)
@@ -783,8 +768,8 @@ func (d *Decoder) nodeToValue(node ast.Node) (any, error) {
 			return d.nodeToValue(target)
 		}
 		if v, exists := d.anchorValueMap[text]; exists {
-			// No node to read: the anchor was published by ReferenceFiles.
-			// It carries a value, not a tree of this document.
+			// There is no node to read:
+			// the anchor comes from ReferenceFiles, and has a value but no tree in this document.
 			if !v.IsValid() {
 				return nil, nil
 			}
@@ -825,9 +810,9 @@ func (d *Decoder) nodeToValue(node ast.Node) (any, error) {
 		}
 		return map[string]any{key: v}, nil
 	case *ast.MappingNode:
-		// Under UseStringKeys an any keys its entries by name.
-		// A repeat stops the document after this mapping, as on the walk: the entries are decoded first,
-		// the last value of the key wins, and the mapping is returned beside the error.
+		// Under UseStringKeys, an any keys its entries by name.
+		// A repeat stops the document after this mapping, as on the walk:
+		// decode the entries first, keep the last value of the repeated key, and return the mapping beside the error.
 		repeatErr := astutils.RefuseRepeats(n, d.useStringKeys)
 		if d.useOrderedMap {
 			var m orderedBuilder
@@ -872,7 +857,7 @@ func (d *Decoder) nodeToValue(node ast.Node) (any, error) {
 			vv, err := d.nodeToValue(value)
 			if err != nil {
 				if errors.Is(err, yamlerrors.ErrDuplicateKey) {
-					// The element stands as decoded up to its own repeat, and so does the sequence.
+					// Keep the element as decoded up to its own repeat, and the sequence up to that element.
 					return append(v, vv), err
 				}
 
@@ -885,9 +870,9 @@ func (d *Decoder) nodeToValue(node ast.Node) (any, error) {
 	return nil, nil
 }
 
-// mergeSequence returns the sequence named by a "<<", through an anchor, an alias
-// or a tag. It returns nil when the "<<" names anything else. It records an anchor on the
-// way, as getMapNode does.
+// mergeSequence returns the sequence under node, the value of a "<<", through an anchor, an alias or a tag.
+// It returns nil for any other node.
+// It records an anchor it goes through, as getMapNode does.
 func (d *Decoder) mergeSequence(node ast.Node) *ast.SequenceNode {
 	for {
 		switch n := node.(type) {
@@ -911,7 +896,8 @@ func (d *Decoder) mergeSequence(node ast.Node) *ast.SequenceNode {
 	}
 }
 
-// refuseMergeTags returns an error for a tag on a node named by a "<<". See mergeTagError.
+// refuseMergeTags returns an error for an invalid tag on the value of a "<<".
+// See mergeTagError.
 func (d *Decoder) refuseMergeTags(node ast.Node) error {
 	return mergeTagError(node, func(n *ast.AliasNode) ast.Node {
 		target, _ := d.aliasTarget(n)
@@ -920,15 +906,16 @@ func (d *Decoder) refuseMergeTags(node ast.Node) error {
 	})
 }
 
-// mergeTagError returns an error for a tag on value, the node named by a "<<", or on an element of the sequence it
-// names, when the tag does not fit the node, as taggedValue returns for the node decoded as a value. It reads the
-// tags through anchors, and through aliases by target, which returns the node an alias names or nil.
+// mergeTagError returns an error for a tag that does not fit its node, on value, the value of a "<<",
+// or on an element of its sequence.
+// It is the error taggedValue returns for the same node decoded as a value.
+// It reads the tags through anchors, and through aliases with target, which returns the node of an alias, or nil.
 //
 // A tag naming another kind than its node, such as "!!seq" on a mapping, is an error. So is an "!!omap" that is
 // not a sequence of one-entry mappings with no key repeated across them. A valid "!!omap" merges as the sequence of
 // mappings it is written as.
 //
-// The decoder and the JSON tokens both call it, so the readers agree on which tags a merge accepts.
+// The decoder and jsonTokener both call it, so they accept the same tags on a merge.
 func mergeTagError(value ast.Node, target func(*ast.AliasNode) ast.Node) error {
 	core, err := underMergeTags(value, target)
 	if err != nil {
@@ -945,8 +932,10 @@ func mergeTagError(value ast.Node, target func(*ast.AliasNode) ast.Node) error {
 	return nil
 }
 
-// underMergeTags returns the node under the anchors, aliases and tags written on node, or an error for the first
-// tag that does not fit. See mergeTagError. It returns nil for an alias that names nothing.
+// underMergeTags returns the node under the anchors, aliases and tags of node,
+// or an error for the first tag that does not fit.
+// See mergeTagError.
+// It returns nil for an alias with no node.
 func underMergeTags(node ast.Node, target func(*ast.AliasNode) ast.Node) (ast.Node, error) {
 	for range maxMergeWrappers {
 		switch n := node.(type) {
@@ -973,8 +962,9 @@ func underMergeTags(node ast.Node, target func(*ast.AliasNode) ast.Node) (ast.No
 	return node, nil
 }
 
-// maxMergeWrappers bounds the aliases underMergeTags follows. An alias naming itself, through an anchor around it,
-// would loop otherwise. The parser rejects such a document, so the bound only guards the loop.
+// maxMergeWrappers bounds the aliases underMergeTags follows.
+// An alias to an anchor around itself would otherwise loop forever.
+// The parser rejects such a document, so this is only a safeguard.
 const maxMergeWrappers = 64
 
 // refuseBadOrderedMap returns an error for n, tagged "!!omap", when it is not an ordered map.
@@ -996,15 +986,17 @@ func (d *Decoder) getMapNode(node ast.Node, isMerge bool) (ast.MapNode, error) {
 	return d.mapNodeOf(node, isMerge, true)
 }
 
-// decodableMapNode returns the mapping named by node, as getMapNode does, but leaves a repeated key in it.
+// decodableMapNode returns the mapping under node, as getMapNode does, but accepts a repeated key.
 //
-// decodeMap and rangeMapEntries call it. They decode the mapping first and return the repeat after,
-// so the mapping stands as decoded, as it does on the walk.
+// decodeMap and rangeMapEntries call it.
+// They decode the mapping first and return the error of the repeat after,
+// so the caller keeps the decoded mapping, as on the walk.
 func (d *Decoder) decodableMapNode(node ast.Node, isMerge bool) (ast.MapNode, error) {
 	return d.mapNodeOf(node, isMerge, false)
 }
 
-// mapNodeOf returns the mapping named by node. With refuse, a mapping that repeats a key is an error.
+// mapNodeOf returns the mapping under node, through its anchors, aliases and tags.
+// With refuse, a mapping that repeats a key is an error.
 func (d *Decoder) mapNodeOf(node ast.Node, isMerge, refuse bool) (ast.MapNode, error) {
 	d.stepIn()
 	defer d.stepOut()
@@ -1013,9 +1005,9 @@ func (d *Decoder) mapNodeOf(node ast.Node, isMerge, refuse bool) (ast.MapNode, e
 	}
 
 	if node == nil {
-		// A node the parse left unfinished, such as the value of a tag when the document ends inside a flow
-		// collection. The walk hands such a node over as the parse fails, and the parse error is what the decode
-		// returns.
+		// The parse did not finish this node, such as the value of a tag
+		// when the document ends inside a flow collection.
+		// The walk passes such a node as the parse fails, and the decode returns the parse error.
 		return nil, yamlerrors.NewSyntax("a mapping holds no node", nil)
 	}
 	if refuse {
@@ -1057,17 +1049,13 @@ func (d *Decoder) mapNodeOf(node ast.Node, isMerge, refuse bool) (ast.MapNode, e
 	return nil, yamlerrors.NewUnexpectedNodeType(node.Type(), ast.MappingType, node.GetToken())
 }
 
-// aliasTarget returns the node named by an alias, and the name written in the
-// alias.
+// aliasTarget returns the node an alias refers to, and the name in the alias.
 //
-// The parser fills [ast.AliasNode.Target] as it reads. So a node passed on
-// its own, as DecodeFromNode and expressions.Path.Read receive one, already
-// carries the targets of its aliases. Before this, the decoder looked the name up in
-// anchorNodeMap, which is built from a whole file. An alias whose anchor
-// stood outside the node found nothing.
+// It reads [ast.AliasNode.Target], which the parser sets, so it works for a node passed on its own,
+// as DecodeFromNode and expressions.Path.Read receive one.
+// anchorNodeMap is built from a whole file, and does not hold an anchor outside that node.
 //
-// aliasTarget still reads anchorNodeMap for a tree built by hand or written by the
-// encoder. Neither went through a parse.
+// It reads anchorNodeMap only for a tree that was not parsed: one built by hand or by the encoder.
 func (d *Decoder) aliasTarget(n *ast.AliasNode) (ast.Node, string) {
 	name := n.Value.GetToken().Value
 	if n.Target != nil {
@@ -1085,7 +1073,8 @@ func (d *Decoder) getArrayNode(node ast.Node) (*ast.SequenceNode, error) {
 	}
 
 	if node == nil {
-		// A node the parse left unfinished. See getMapNode.
+		// The parse did not finish this node.
+		// See mapNodeOf.
 		return nil, nil
 	}
 	if _, ok := node.(*ast.NullNode); ok {
@@ -1112,14 +1101,11 @@ func (d *Decoder) getArrayNode(node ast.Node) (*ast.SequenceNode, error) {
 	return arrayNode, nil
 }
 
-// binaryBytes returns the bytes held by a "!!binary" node. It returns false for
-// every other node.
+// binaryBytes returns the bytes of a "!!binary" node.
+// It returns false for any other node.
 //
-// The tag names a sequence of bytes, and the decoder builds a []byte for an
-// `any`. So a []byte destination is the Go type that matches the tag.
-// Before, decodeSlice read the node as a sequence and returned `string was used where
-// sequence is expected`, while the same document into a string field gave the
-// decoded bytes.
+// decodeSlice and decodeArray call it, because a []byte is the Go type for the tag.
+// Reading the node as a sequence would return `string was used where sequence is expected`.
 func (d *Decoder) binaryBytes(node ast.Node) ([]byte, bool) {
 	switch n := node.(type) {
 	case *ast.AnchorNode:
@@ -1137,8 +1123,8 @@ func (d *Decoder) binaryBytes(node ast.Node) ([]byte, bool) {
 			return nil, false
 		}
 		if res.Empty {
-			// "k: !!binary" with nothing after it takes the default of the tag.
-			// tagZero writes that default as an empty []byte.
+			// "k: !!binary" with nothing after it gives the tag's default value, which is empty.
+			// See tagZero.
 			return []byte{}, true
 		}
 		b, err := base64.StdEncoding.DecodeString(token.CanonicalBase64(res.Text))
@@ -1149,8 +1135,8 @@ func (d *Decoder) binaryBytes(node ast.Node) ([]byte, bool) {
 	}
 }
 
-// mergeKeyValue reads the mapping named by a "<<" as a value of its own.
-// Under UseOrderedMap the value is a MapSlice.
+// mergeKeyValue decodes the mapping of a "<<" into a value of its own.
+// Under UseOrderedMap, the value is a MapSlice.
 func (d *Decoder) mergeKeyValue(node ast.Node) (any, error) {
 	if d.useOrderedMap {
 		var m orderedBuilder
@@ -1201,8 +1187,7 @@ func (d *Decoder) convertValue(v reflect.Value, typ reflect.Type, src ast.Node) 
 	case reflect.Bool:
 		strVal = strconv.FormatBool(v.Bool())
 	case reflect.Struct:
-		// A timestamp is written as its instant in RFC 3339, in its own zone.
-		// ast.KeyName names a timestamp key the same way, and ToJSON writes one the same way.
+		// Write a timestamp as its instant in RFC 3339, in its own zone, as ast.KeyName and ToJSON do.
 		// "2001-12-14" under YAML 1.1 is "2001-12-14T00:00:00Z".
 		t, isTime := reflect.TypeAssert[time.Time](v)
 		if !isTime {
@@ -1243,8 +1228,8 @@ func (d *Decoder) deleteStructKeys(structType reflect.Type, unknownFields map[st
 		structType = structType.Elem()
 	}
 	if structType.Kind() == reflect.Map {
-		// A `,inline` map takes every entry not claimed by a field, so a mapping read
-		// into this struct leaves no unknown field.
+		// A `,inline` map takes every entry that matches no field,
+		// so a mapping read into this struct leaves no unknown field.
 		clear(unknownFields)
 
 		return nil
@@ -1277,12 +1262,11 @@ func (d *Decoder) deleteStructKeys(structType reflect.Type, unknownFields map[st
 	return nil
 }
 
-// unmarshalableDocument renders node as the document read by a bytes unmarshaler.
+// unmarshalableDocument renders node as a document, for an unmarshaler that takes bytes.
 //
 // When the document was read under YAML 1.1, the text opens with "%YAML 1.1".
-// A nested Unmarshal then reads the fragment under the same version: "<<" merges
-// and "yes" is true. Without the line the fragment parsed as 1.2, and a merge
-// inside it came back as an ordinary key named "<<".
+// A nested Unmarshal then reads the fragment under the same version: "<<" merges and "yes" is true.
+// Without that line, the fragment would parse as 1.2, and a merge inside it would be an ordinary key named "<<".
 //
 // The text holds every alias written out, so unmarshalableDocument counts their
 // values first, and returns an error past limits.Values.
@@ -1307,10 +1291,9 @@ func (d *Decoder) unmarshalableDocument(node ast.Node) ([]byte, error) {
 // encoding.TextUnmarshaler: under the document's YAML version, through its
 // anchors, and with an error at the node's own position.
 //
-// Before, it rendered the node back to text and decoded that as a document of
-// its own, under YAML 1.2 and from line 1. Under 1.1, "yes" reached
-// UnmarshalText as "yes" where a string field holds "true". A
-// "!!timestamp" accepted by the string field was rejected.
+// Do not render the node back to text and decode that as a document: it would be read under YAML 1.2, and from line 1.
+// Under 1.1, "yes" would reach UnmarshalText as "yes" where a string field holds "true",
+// and a "!!timestamp" that the string field accepts would be rejected.
 func (d *Decoder) unmarshalableText(node ast.Node) ([]byte, error) {
 	var v string
 	if err := d.decodeValue(reflect.ValueOf(&v).Elem(), node); err != nil {
@@ -1356,9 +1339,9 @@ func (d *Decoder) canDecodeByUnmarshaler(dst reflect.Value) bool {
 	return decodesItself(ptrValue, d.useJSONUnmarshaler)
 }
 
-// decodesItself reports whether the value pointed to by ptr reads itself from the
-// document. It does through an interface it implements, or when the decoder reads
-// its type specially. A json.Unmarshaler counts only with useJSONUnmarshaler.
+// decodesItself reports whether the value ptr points to decodes itself, through an interface it implements,
+// or has a type the decoder reads specially.
+// A json.Unmarshaler counts only with useJSONUnmarshaler.
 func decodesItself(ptr reflect.Value, useJSONUnmarshaler bool) bool {
 	if v3NodeHook(ptr.Type()) != nil {
 		// UnmarshalYAML(*yaml.Node), go.yaml.in/yaml/v3's own hook.
@@ -1366,11 +1349,10 @@ func decodesItself(ptr reflect.Value, useJSONUnmarshaler bool) bool {
 	}
 	switch ptr.Interface().(type) {
 	case *MapSlice, *MapSliceSeq, *MapItem, *Base64:
-		// The decoder reads these itself, ahead of any interface they satisfy.
-		// [UseJSONUnmarshaler] is the counterpart of [UseJSONMarshaler], and a
-		// last resort the same way. A document passed to a MapSlice through
-		// ToJSON would arrive with JSON keys, which are strings. It would lose
-		// every key that MapSlice keeps apart.
+		// The decoder reads these itself, before it checks any interface they implement.
+		// [UseJSONUnmarshaler] is a last resort, like [UseJSONMarshaler].
+		// A MapSlice read through ToJSON would receive JSON keys,
+		// which are strings, and lose every key that it keeps distinct by type.
 		return false
 	case Unmarshaler,
 		GoYAMLUnmarshaler,
@@ -1385,11 +1367,11 @@ func decodesItself(ptr reflect.Value, useJSONUnmarshaler bool) bool {
 	return false
 }
 
-// decodeByUnmarshaler decodes src into dst through the interface or the registered function dst decodes itself with.
+// decodeByUnmarshaler decodes src into dst with dst's own unmarshaler, or with the function registered for its type.
 //
-// An error the type returns comes back as ErrUnmarshaler at src, so it carries a position.
-// An error that already is one of this package's, such as a type mismatch from the unmarshal
-// callback of a GoYAMLUnmarshaler, comes back unchanged with its own position.
+// It returns an error of the unmarshaler as ErrUnmarshaler, with the position of src.
+// It returns an error of this package unchanged,
+// with its own position, such as a type mismatch from the unmarshal callback of a GoYAMLUnmarshaler.
 func (d *Decoder) decodeByUnmarshaler(dst reflect.Value, src ast.Node) error {
 	err := d.callUnmarshaler(dst, src)
 	if err == nil {
@@ -1462,9 +1444,9 @@ func (d *Decoder) callUnmarshaler(dst reflect.Value, src ast.Node) error {
 		return d.decodeDuration(dst, src)
 	}
 
-	// textErr holds the error that kept the node from giving text. It is returned
-	// when no other interface reads the node. "!!timestamp nope" into a TextUnmarshaler
-	// is rejected because it is not a valid timestamp.
+	// textErr holds the error of converting the node to text.
+	// Return it when no other interface reads the node:
+	// "!!timestamp nope" into a TextUnmarshaler is rejected because it is not a valid timestamp.
 	var textErr error
 	if unmarshaler, isText := iface.(encoding.TextUnmarshaler); isText {
 		b, err := d.unmarshalableText(src)
@@ -1514,7 +1496,7 @@ func (d *Decoder) decodeValue(dst reflect.Value, src ast.Node) error {
 		return nil
 	}
 	if layout := v3NodeLayoutOf(dst.Type()); layout != nil {
-		// A yaml.Node of go.yaml.in/yaml/v3 gets the node itself, its anchor or alias included, as in v3.
+		// A yaml.Node of go.yaml.in/yaml/v3 receives the node itself, with its anchor or alias, as in v3.
 		dst.Set(d.newV3NodeBuilder(layout).build(src).Elem())
 
 		return nil
@@ -1541,9 +1523,9 @@ func (d *Decoder) decodeValue(dst reflect.Value, src ast.Node) error {
 	valueType := dst.Type()
 	switch valueType.Kind() {
 	case reflect.Pointer:
-		// A nil pointer is filled with a new value, as at the root of "var p *int; Unmarshal(src, &p)". A field never
-		// reaches here nil: createDecodedNewValue allocates it first. ast.IsNull also reads a null under a tag, such
-		// as "!!null null", which src.Type() does not.
+		// Allocate a value for a nil pointer, as at the root of "var p *int; Unmarshal(src, &p)".
+		// A field is never nil here, because createDecodedNewValue allocates it first.
+		// ast.IsNull also detects a null under a tag, such as "!!null null", which src.Type() does not.
 		if ast.IsNull(src) {
 			// Set the pointer to nil.
 			dst.Set(reflect.Zero(valueType))
@@ -1558,8 +1540,9 @@ func (d *Decoder) decodeValue(dst reflect.Value, src ast.Node) error {
 		// Keep the decoded value, error or not. See createDecodedNewValue.
 		dst.Set(castedValue)
 
-		// The value is written. Falling out of the switch decoded the node again, into the pointer type itself, and
-		// returned a type mismatch beside the value.
+		// Return here: the value is written.
+		// After the switch, the node would be decoded again, into the pointer type itself,
+		// and would return a type mismatch.
 		return decodeErr
 	case reflect.Interface:
 		if dst.Type() == reflect.TypeFor[ast.Node]() {
@@ -1570,12 +1553,13 @@ func (d *Decoder) decodeValue(dst reflect.Value, src ast.Node) error {
 		if err != nil && !errors.Is(err, yamlerrors.ErrDuplicateKey) {
 			return err
 		}
-		// A repeat comes back beside the value decoded up to it, which stands.
+		// A repeat is returned beside the value decoded up to it.
+		// Keep that value.
 		repeatErr := err
 		v := reflect.ValueOf(srcVal)
 		if v.IsValid() && !v.Type().AssignableTo(valueType) {
-			// An interface with methods holds only a type that implements them. Setting a "string" into a
-			// fmt.Stringer panicked.
+			// An interface with methods holds only a type that implements them.
+			// Without this check, setting a string into a fmt.Stringer panics.
 			return yamlerrors.NewTypeMismatch(valueType, v.Type(), src.GetToken())
 		}
 		if v.IsValid() {
@@ -1584,7 +1568,8 @@ func (d *Decoder) decodeValue(dst reflect.Value, src ast.Node) error {
 			dst.Set(reflect.Zero(valueType))
 		}
 
-		// The value is written. Falling out of the switch decoded the node again, and set it again.
+		// Return here: the value is written.
+		// After the switch, the node would be decoded and set again.
 		return repeatErr
 	case reflect.Map:
 		if ast.IsNull(src) {
@@ -1646,9 +1631,9 @@ func (d *Decoder) decodeValue(dst reflect.Value, src ast.Node) error {
 				return nil
 			}
 		case *big.Int, *big.Float:
-			// The AST returns one of these only for a number too large for
-			// int64, uint64 or float64, so no integer kind here can hold it. Fall
-			// through to the overflow error, which names the number.
+			// The AST returns one of these only for a number too large for int64, uint64 or float64,
+			// so no integer kind here can hold it.
+			// Go on to the overflow error, which names the number.
 		case string: // Handle scientific notation.
 			i, err := strconv.ParseFloat(vv, 64)
 			if err != nil || i != math.Trunc(i) {
@@ -1725,9 +1710,8 @@ func (d *Decoder) decodeValue(dst reflect.Value, src ast.Node) error {
 
 // fitsInt64 reports whether the whole number f lies in the range of int64.
 //
-// The bounds are -2^63 and 2^63, which a float64 holds exactly. Compare with
-// math.MaxInt64 instead and the constant rounds up to 2^63, so 2^63 passes and
-// int64(f) wraps.
+// The bounds are -2^63 and 2^63, which a float64 holds exactly.
+// Do not compare with math.MaxInt64: the constant rounds up to 2^63, so 2^63 would pass and int64(f) would wrap.
 func fitsInt64(f float64) bool {
 	return -(1<<63) <= f && f < 1<<63
 }
@@ -1759,12 +1743,11 @@ func (d *Decoder) keyToKeyNodeMap(node ast.Node, ignoreMergeKey bool) (map[strin
 }
 */
 
-// aliasedValue returns the decoded value of the anchor of alias, cast to typ,
-// when the value can be reused. Otherwise it returns the node named by the anchor,
-// for the caller to read again. That node is nil for an anchor without one.
+// aliasedValue returns the decoded value of the anchor of alias, cast to typ, when the value can be reused.
+// Otherwise, it returns the anchored node, for the caller to decode again, or nil for an anchor with no node.
 //
-// aliasedValue reuses the decoded value when aliases share it, and when there is no
-// node to read again, as for an anchor published by ReferenceFiles.
+// It reuses the decoded value under ShareAliases,
+// and when there is no node to decode again, as for an anchor of ReferenceFiles.
 func (d *Decoder) aliasedValue(alias *ast.AliasNode, typ reflect.Type) (reflect.Value, ast.Node, bool) {
 	target, name := d.aliasTarget(alias)
 	if value := d.anchorValueMap[name]; value.IsValid() && (d.shareAliases || target == nil) {
@@ -1800,8 +1783,8 @@ func (d *Decoder) createDecodedNewValue(
 			return v, nil
 		}
 		if target != nil {
-			// Read the node again, so that two aliases of one anchor give two
-			// values. See the AliasNode case of nodeToValue.
+			// Decode the node again, so that two aliases of one anchor give two values.
+			// See the AliasNode case of nodeToValue.
 			d.countAlias(alias, target)
 			node = target
 		}
@@ -1821,11 +1804,10 @@ func (d *Decoder) createDecodedNewValue(
 	}
 	if !ast.IsNull(node) {
 		if err := d.decodeValue(newValue, node); err != nil {
-			// The value is decoded in place, as encoding/json decodes it. The part
-			// decoded before the error is returned beside the error, and the caller
-			// writes it. Returning nothing threw away the other fields of a nested struct.
-			// The caller of a map lost the entry, because SetMapIndex
-			// deletes it for an invalid value.
+			// Decode in place, as encoding/json does,
+			// and return the part decoded before the error beside the error, for the caller to write.
+			// Without that part, a nested struct would lose its other fields,
+			// and a map would lose the entry, because SetMapIndex deletes it for an invalid value.
 			if v, castErr := codecutils.CastToAssignableValue(newValue, typ, node); castErr == nil {
 				return v, err
 			}
@@ -1866,10 +1848,10 @@ func (d *Decoder) keyToNodeMap(node ast.Node, ignoreMergeKey bool, getKeyOrValue
 			continue
 		}
 
-		// Name the entry as decodeStruct names it, so "1: x" reaches an inline
-		// map as "1", as it reaches a map[string]any. Keeping only the keys
-		// that decoded to a Go string returned an empty map, and no error, on
-		// the first key that did not.
+		// Name the entry as decodeStruct does,
+		// so that "1: x" goes to an inline map under "1", as it does for a map[string]any.
+		// Keeping only the keys that decode to a Go string would return an empty map,
+		// and no error, at the first key that does not.
 		key, named, err := d.entryName(keyNode)
 		if err != nil {
 			return nil, err
@@ -1878,17 +1860,15 @@ func (d *Decoder) keyToNodeMap(node ast.Node, ignoreMergeKey bool, getKeyOrValue
 			// A collection key names no field and no string-keyed entry.
 			continue
 		}
-		// astutils.RefuseRepeats rejected a repeat not allowed by the parse.
-		// An allowed repeat keeps the last value.
+		// astutils.RefuseRepeats has rejected any repeat the parse does not allow.
+		// For an allowed repeat, keep the last value.
 		keyToNodeMap[key] = getKeyOrValueNode(entry)
 	}
 
-	// The own keys of a mapping win over the merged ones, on whichever side of the
-	// "<<" they were written. An earlier "<<" wins over a later one. Before, merged
-	// keys were validated against the own keys of the mapping. So "<<: *base"
-	// beside a key also written by the base was rejected as a duplicate, though
-	// overriding is the purpose of a merge. The key is not written twice: it is written once
-	// here and once in another mapping.
+	// A mapping's own keys take precedence over the merged ones, on either side of the "<<",
+	// and an earlier "<<" over a later one.
+	// Do not report a merged key equal to an own key as a duplicate:
+	// it is the override that a merge allows, and each key is written once in its own mapping.
 	err = d.eachMergedEntry(from, func(entry *ast.MappingValueNode) error {
 		if entry.Key.IsMergeKey() {
 			return nil
@@ -1910,10 +1890,10 @@ func (d *Decoder) keyToNodeMap(node ast.Node, ignoreMergeKey bool, getKeyOrValue
 	return keyToNodeMap, nil
 }
 
-// tagZero returns the value of a tag standing on no value. "k: !!str" is the
-// empty string and "k: !!binary" no bytes. [ast.TagNode.Resolve] rejects the
-// empty node under "!!int", "!!float", "!!bool" and "!!timestamp", so they
-// never get here.
+// tagZero returns the value of a tag with no value under it:
+// the empty string for "k: !!str", and no bytes for "k: !!binary".
+// [ast.TagNode.Resolve] rejects the empty node under "!!int", "!!float", "!!bool" and "!!timestamp",
+// so tagZero never receives those tags.
 func tagZero(tag token.ReservedTagKeyword) (any, error) {
 	switch tag {
 	case token.StringTag:
@@ -1925,8 +1905,8 @@ func tagZero(tag token.ReservedTagKeyword) (any, error) {
 	}
 }
 
-// tagErrorToken returns the token an error about the node under n points at.
-// A tree built by hand can leave n.Value nil, and the error then points at the tag.
+// tagErrorToken returns the token of the node under n, for an error to point at.
+// It returns the tag's token when n.Value is nil, as it can be in a tree built by hand.
 func tagErrorToken(n *ast.TagNode) *token.Token {
 	if n.Value == nil {
 		return n.GetToken()
@@ -1935,7 +1915,7 @@ func tagErrorToken(n *ast.TagNode) *token.Token {
 	return n.Value.GetToken()
 }
 
-// mergeSource is a node named by a "<<": a mapping, or a sequence of them.
+// mergeSource holds the value of a "<<": a mapping, or a sequence of them.
 type mergeSource struct {
 	node ast.Node
 	// element marks an element of a merge sequence, which must be a mapping.
@@ -1944,12 +1924,13 @@ type mergeSource struct {
 	depth int
 }
 
-// eachMergedEntry calls visit on each entry that the "<<" keys of a mapping bring in. from holds the values of those
-// keys, in document order.
+// eachMergedEntry calls visit for each entry that the "<<" keys of a mapping bring in.
+// from holds the values of those keys, in document order.
 //
-// It calls visit in the order of [merges.Fold], so a caller that has read the mapping's own entries, and keeps the
-// first entry of each key, applies the precedence of the merge type. An earlier mapping of a merge sequence is read
-// whole, with the entries of its own "<<", before the next.
+// It calls visit in the order of [merges.Fold].
+// A caller that reads the mapping's own entries first,
+// and keeps the first entry of each key, then applies the precedence of the merge type.
+// eachMergedEntry reads each mapping of a merge sequence whole, with the entries of its own "<<", before the next one.
 //
 // visit also receives the "<<" entries of the sources, for their comments. eachMergedEntry follows them itself.
 func (d *Decoder) eachMergedEntry(from []ast.Node, visit func(*ast.MappingValueNode) error) error {
@@ -2020,44 +2001,37 @@ func (d *Decoder) taggedValue(n *ast.TagNode, res ast.Resolution) (any, error) {
 	case token.TimestampTag:
 		return d.castToTime(n.Value)
 	case token.IntegerTag:
-		// Read the text under the tag, in the base that the schema of the document
-		// gives those digits. Resolving the node instead took a
-		// quoted scalar as a string and sent it through
-		// the fixed 1.2 reading of the former castToInteger. So `!!int "017"` was 17 in a
-		// document where `!!int 017` was 15, and `!!int "0b101"` under 1.1
-		// was 0 where the plain spelling was 5. 3.3.2 gives the "!"
-		// non-specific tag only to a node lacking an explicit tag, so the two
-		// spellings are one node.
+		// Read the text under the tag, in the base the document's schema gives its digits.
+		// Do not read the value of the node:
+		// a quoted scalar is a string there, and `!!int "017"` must equal `!!int 017`, which is 15 under 1.1.
+		// YAML 1.2.2 section 3.3.2 gives the "!" non-specific tag only to a node with no explicit tag,
+		// so the two forms are one node.
 		//
-		// The two spellings also give one Go value: uint64, int64 or *big.Int, as the
-		// untagged number decodes. Narrowed to int, "!!int 1" was int(1) where "1" was
-		// uint64(1). Those are two keys in a Go map, so an own "!!int 1" did not beat the
-		// "1" brought in by a "<<", and the mapping held both.
+		// The result has the Go type of the untagged number: uint64, int64 or *big.Int.
+		// If "!!int 1" gave int(1) where "1" gives uint64(1), they would be two keys of a Go map,
+		// and an own "!!int 1" would not override the "1" that a "<<" brings in.
 		return taggedInteger(res.Text, res.Schema), nil
 	case token.FloatTag:
 		return d.castToFloat(taggedFloat(res.Text, res.Schema)), nil
 	case token.NullTag:
 		return nil, nil
 	case token.BinaryTag:
-		// Return a Base64, not a []byte. A Base64 is comparable, so "? !!binary" can key a
-		// mapping, which a byte slice cannot. It also marks the value as binary for an
-		// encoder, so a round trip writes "!!binary" again. Resolve has read
-		// the text as base64 already. See [Base64].
+		// Return a Base64, and not a []byte.
+		// A Base64 is comparable, so "? !!binary" can be a mapping key.
+		// It also records that the value is binary, so that an encoder writes "!!binary" again.
+		// Resolve has already read the text as base64.
 		return Base64(res.Text), nil
 	case token.BooleanTag:
-		// The tag sets the type to boolean whatever the text is. So a spelling
-		// resolved by neither schema is read in lower case: "!!bool Yes" and
-		// "!!bool YES" give the same value. Resolve has already checked that
-		// the text holds a boolean.
+		// The tag makes the value a boolean, so read the text in lower case:
+		// "!!bool Yes" and "!!bool YES" give the same value, although neither schema resolves them both.
+		// Resolve has already checked that the text is a boolean.
 		b, _ := token.ParseBool(strings.ToLower(res.Text))
 
 		return b, nil
 	case token.StringTag:
-		// The tag names the type, so the scalar keeps its source text
-		// instead of the value resolved by the core schema:
-		// "!!str 0x10" is "0x10" and not "16", and "!!str False" keeps its
-		// capital F. An anchor over that scalar names the same string, so
-		// taggedValue replaces its recorded value too.
+		// The tag sets the type, so keep the source text, and not the value the core schema resolves:
+		// "!!str 0x10" is "0x10" and not "16", and "!!str False" keeps its capital F.
+		// An anchor on that scalar names the same string, so replace its recorded value too.
 		text := d.strs.Clone(res.Text)
 		if anchor, anchored := n.Value.(*ast.AnchorNode); anchored {
 			d.anchorValueMap[anchor.Name.GetToken().Value] = reflect.ValueOf(text)
@@ -2072,23 +2046,22 @@ func (d *Decoder) taggedValue(n *ast.TagNode, res ast.Resolution) (any, error) {
 
 		return d.orderedMapOf(seq, entries)
 	default:
-		// A tag naming a kind: !!seq, !!map, !!set, !!merge. Read the node
-		// as it is.
+		// The tag names a kind: !!seq, !!map, !!set or !!merge.
+		// Read the node as it is.
 		return d.nodeToValue(n.Value)
 	}
 }
 
-// orderedMapOf reads a sequence named by an "!!omap" into a [MapSliceSeq].
+// orderedMapOf decodes the sequence under an "!!omap" into a [MapSliceSeq].
 //
-// [ast.OrderedMapOf] checks the shape, so every element holds one entry, and the
-// ordered map keeps the order of the sequence. The parser records on the sequence a key
-// repeated across entries. astutils.RefuseOrderedMapDuplicates reads that record, as
-// every other load does. When the parse allowed the repeat, the value of the later entry
-// replaces the earlier one, as it does in a mapping.
+// [ast.OrderedMapOf] has checked that every element holds one entry, and the result keeps the order of the sequence.
+// The parser records a key repeated across entries on the sequence,
+// and astutils.RefuseOrderedMapDuplicates returns its error.
+// When the parse allowed the repeat, the later value replaces the earlier one, as in a mapping.
 func (d *Decoder) orderedMapOf(seq *ast.SequenceNode, entries []ast.Node) (MapSliceSeq, error) {
-	// Check a repeat inside an entry first, then a repeat across entries. The walk and
-	// the converters find the first when the mapping of the entry closes, and the
-	// second only when the "!!omap" closes.
+	// Check for a repeat inside an entry first, then for one across entries.
+	// The walk and the converters find the first when the entry's mapping closes,
+	// and the second only when the "!!omap" closes.
 	for _, entry := range entries {
 		if err := astutils.RefuseDuplicateKeys(entry); err != nil {
 			return MapSliceSeq{}, err
@@ -2121,8 +2094,8 @@ func (d *Decoder) orderedMapOf(seq *ast.SequenceNode, entries []ast.Node) (MapSl
 	return MapSliceSeq(m.value()), nil
 }
 
-// mapEntryFunc receives one entry of a mapping. merged marks an entry that comes
-// from a "<<" instead of from the mapping itself.
+// mapEntryFunc receives one entry of a mapping.
+// merged marks an entry that comes from a "<<" and not from the mapping itself.
 type mapEntryFunc func(name string, keyNode, valueNode, entryNode ast.Node, merged bool) error
 
 func (d *Decoder) castToTime(src ast.Node) (time.Time, error) {
@@ -2137,8 +2110,8 @@ func (d *Decoder) castToTime(src ast.Node) (time.Time, error) {
 		return t, nil
 	}
 	if v == nil || v == "" {
-		// An untagged empty node or null decoded into a time.Time leaves the zero time.
-		// ast.TagNode.Resolve rejects them under "!!timestamp" before they get here.
+		// An untagged empty node or null gives the zero time.
+		// ast.TagNode.Resolve rejects them under "!!timestamp" before this call.
 		return time.Time{}, nil
 	}
 	s, ok := v.(string)
@@ -2224,11 +2197,11 @@ func (d *Decoder) decodeDuration(dst reflect.Value, src ast.Node) error {
 	return nil
 }
 
-// located describes the field named by a mapping key, found in a destination.
+// located describes the field that a mapping key selects in a destination.
 //
-// sf is nil when no field of the type has the name. ord gives the bit marked by
-// writtenFields for merges. at holds the index path, which is empty when the field
-// stands in the type itself.
+// sf is nil when no field of the type has the name.
+// ord is the field's bit in writtenFields.
+// at holds the index path, and is empty for a type that embeds nothing.
 type located struct {
 	value reflect.Value
 	sf    *structfields.Info
@@ -2259,12 +2232,11 @@ func (l located) name(structType reflect.Type) string {
 	return b.String()
 }
 
-// fieldFor finds the field named by a mapping key.
+// fieldFor returns the field that a mapping key selects in dst.
 //
-// fieldFor reads a type that embeds another through structfields.Fields.flat. It names every
-// field promoted by the embedding and holds the index path to reach it.
-// codecutils.FieldAt fills the pointers along the way. A type that embeds nothing takes the direct
-// lookup with no index path. That is the common case and the fast one.
+// For a type that embeds another, it gets the index path of a promoted field from structfields.Fields.Lookup,
+// and codecutils.FieldAt allocates the nil pointers on the path.
+// For a type that embeds nothing, the common case, it reads the field directly.
 func fieldFor(dst reflect.Value, fields *structfields.Fields, name string) (located, error) {
 	ff, known := fields.Lookup(name)
 	if !known {
@@ -2276,9 +2248,8 @@ func fieldFor(dst reflect.Value, fields *structfields.Fields, name string) (loca
 
 	field, ok := codecutils.FieldAt(dst, ff.At)
 	if !ok {
-		// codecutils.FieldAt could not make a pointer on the path. That happens
-		// when an embedded pointer is unexported. encoding/json rejects the
-		// same shape.
+		// codecutils.FieldAt could not allocate a pointer on the path, because the embedded pointer is unexported.
+		// encoding/json rejects such a type too.
 		return located{}, fmt.Errorf(
 			"cannot set embedded pointer to unexported struct on the way to %q in %s",
 			name, dst.Type(),
@@ -2288,17 +2259,15 @@ func fieldFor(dst reflect.Value, fields *structfields.Fields, name string) (loca
 	return located{value: field, sf: ff.SF, ord: ff.Ord, at: ff.At}, nil
 }
 
-// rangeMapEntries reads the mapping named by src and calls visit on its entries.
-// It visits the own entries first, in document order, then the entries merged by each "<<",
-// the earliest "<<" first.
+// rangeMapEntries calls visit for each entry of the mapping under src:
+// its own entries first, in document order, then the entries of each "<<", the earliest "<<" first.
 //
-// The order gives the precedence, so rangeMapEntries collects nothing.
-// A field written by the mapping itself is set before any merged entry reaches it,
-// and an earlier "<<" is read before a later one, as the YAML 1.1
-// merge spec requires. The caller skips a merged entry whose field is already set.
+// This is the order of precedence in the YAML 1.1 merge type, so rangeMapEntries collects nothing.
+// The caller skips a merged entry whose field is already set.
 //
-// claims returns true for a name the caller reads, such as a field of a struct. A merged key with the name of a key
-// written before it, under another identity, is then an error. A nil claims checks nothing.
+// claims returns true for a name the caller reads, such as a field of a struct.
+// For such a name, a merged key with the same name as an earlier key, but another identity, is an error.
+// A nil claims checks nothing.
 func (d *Decoder) rangeMapEntries(src ast.Node, ignoreMergeKey bool, claims func(string) bool, visit mapEntryFunc) error {
 	d.stepIn()
 	defer d.stepOut()
@@ -2310,9 +2279,9 @@ func (d *Decoder) rangeMapEntries(src ast.Node, ignoreMergeKey bool, claims func
 	if err != nil {
 		return err
 	}
-	// A struct names its fields, so two keys of one name are one field.
-	// A repeat stops the document after this mapping, as on the walk: every entry is visited first,
-	// the last value of the key wins, and the error is returned at the end.
+	// In a struct, two keys of one name are one field.
+	// A repeat stops the document after this mapping, as on the walk:
+	// visit every entry first, keep the last value of the repeated key, and return the error at the end.
 	var repeatErr error
 	if m, isMapping := mapNode.(*ast.MappingNode); isMapping {
 		repeatErr = astutils.RefuseRepeats(m, true)
@@ -2371,11 +2340,12 @@ func (d *Decoder) rangeMapEntries(src ast.Node, ignoreMergeKey bool, claims func
 	return clashErr
 }
 
-// refuseNameClash wraps visit for the entries a "<<" brings into mapNode. A merged key with the name of a key
-// written before it overrides nothing when the two keys differ, such as 1 and "1": a struct reads them as one
-// field, as it reads a mapping's own 1 and "1". The check skips a name that claims returns false for, because the
-// struct drops both keys. clash keeps the first such error, and visit goes on, so the mapping is decoded whole,
-// as for a repeat.
+// refuseNameClash wraps visit for the entries a "<<" brings into mapNode, and reports a name clash in clash.
+// A merged key does not override an earlier key of the same name when the two are different keys, such as 1 and "1":
+// a struct reads them as one field, and rejects them, as it does in one mapping.
+//
+// The check skips a name for which claims returns false, because the struct drops both keys.
+// clash keeps the first error, and the calls to visit go on, so that the whole mapping is decoded, as for a repeat.
 func (d *Decoder) refuseNameClash(
 	mapNode ast.MapNode, claims func(string) bool, visit mapEntryFunc, clash *error,
 ) mapEntryFunc {
@@ -2406,17 +2376,17 @@ func (d *Decoder) refuseNameClash(
 	}
 }
 
-// entryName returns the name of the entry for a mapping key. named is false
-// for a key that cannot name a field, such as "[a]:".
+// entryName returns the entry name of a mapping key.
+// named is false for a key that cannot name a field, such as "[a]:".
 //
-// [ast.KeyName] writes the canonical spelling of the type, so "true: x" addresses a
-// field tagged "true" and "1.0: x" one tagged "1.0". The same
-// document reads that way into a map[string]any. Requiring the key to be an ast string
-// dropped every one of those instead.
+// The name is the canonical one from [ast.KeyName],
+// so "true: x" selects a field tagged "true" and "1.0: x" one tagged "1.0", as for a map[string]any.
+// Do not require the key to be an ast string: that would drop every such entry.
 func (d *Decoder) entryName(keyNode ast.Node) (string, bool, error) {
 	if tag := keyTag(keyNode); tag != nil && !tag.IsMergeKey() {
-		// ast.KeyName names a key by its text, which leaves the tag unread: "!!float x: 1" named the field "x",
-		// where a map refuses the key with `cannot read "x" as !!float`. The key is read as a map's key is.
+		// ast.KeyName does not check the tag against the text.
+		// Decode the key too, as a map's key is decoded,
+		// so that "!!float x: 1" fails with `cannot read "x" as !!float`, and does not select the field "x".
 		if _, err := d.nodeToValue(tag); err != nil {
 			return "", false, err
 		}
@@ -2426,8 +2396,8 @@ func (d *Decoder) entryName(keyNode ast.Node) (string, bool, error) {
 	return name, kind != token.KeyOther, nil
 }
 
-// keyTag returns the tag written on a mapping key, under the "?" and the anchor that may stand around it, or nil.
-// A "!!merge" is one too, and the callers leave it to the merge.
+// keyTag returns the tag of a mapping key, under any "?" and anchor, or nil.
+// It also returns a "!!merge" tag, which the callers leave to the merge.
 func keyTag(key ast.Node) *ast.TagNode {
 	for {
 		switch n := key.(type) {
@@ -2443,21 +2413,20 @@ func keyTag(key ast.Node) *ast.TagNode {
 	}
 }
 
-// decodeInlineFields reads the three kinds of `,inline` field that an index path
-// cannot place. It reads each from the whole mapping instead of from one entry.
+// decodeInlineFields decodes the three kinds of `,inline` field that have no index path.
+// It decodes each from the whole mapping, and not from one entry.
 //
-// An ordinary embedded struct is not one of them. structfields.Fields.flat names every
-// field it promotes, and setField writes each entry straight into its field,
-// so the two decode paths place an entry the same way. The three kinds are:
-//   - a map, which takes the entries claimed by no field, and so is only known
-//     when the mapping ends;
-//   - a field carrying `,alias`, which takes the value named by the "<<" of the document;
-//   - a field whose type reads its own node. go.yaml.in/yaml/v3 also passes such a
-//     field the whole mapping.
+// An ordinary embedded struct is not one of them:
+// structfields.Fields.flat holds every field it promotes,
+// and setField writes each entry straight into its field, as the walk does.
+// The three kinds are:
+//   - a map, which takes the entries that match no field, known only when the mapping ends;
+//   - a field tagged `,alias`, which takes the value of the anchor that the "<<" merges;
+//   - a field whose type decodes its own node. go.yaml.in/yaml/v3 also passes such a field the whole mapping.
 //
-// A `,inline` map receives the entries not named by structfields.Fields.flat, which names the
-// own fields of the struct and every field promoted by its embedded structs. With nothing
-// left over, the map stays nil, as v3 leaves it.
+// A `,inline` map receives the entries missing from structfields.Fields.flat,
+// which holds the struct's own fields and every field its embedded structs promote.
+// When no entry is left, the map stays nil, as in v3.
 func (d *Decoder) decodeInlineFields(
 	dst reflect.Value, src ast.Node, fields *structfields.Fields,
 	ignoreMergeKey bool, unknownFields map[string]ast.Node, foundErr *error,
@@ -2503,9 +2472,8 @@ func (d *Decoder) decodeInlineFields(
 		}
 		mapNode := inlineMapNode(entries, fields, takesUnclaimed)
 		if takesUnclaimed && len(mapNode.Values) == 0 {
-			// Every entry went to a field, so the map stays nil instead of
-			// becoming an empty one. A caller can then tell a mapping that
-			// wrote nothing else from one that wrote nothing at all.
+			// Every entry went to a field, so leave the map nil, and not empty:
+			// the caller can then tell that the mapping wrote nothing else.
 			continue
 		}
 
@@ -2534,8 +2502,9 @@ func (d *Decoder) decodeInlineFields(
 	return nil
 }
 
-// setAliasedField sets a field carrying `,alias` to the value of the anchor named by the "<<" of the mapping.
-// It leaves the field as it is when the mapping merges no alias, or the anchor holds no value.
+// setAliasedField sets a field tagged `,alias` to the value of the anchor aliasName,
+// which the "<<" of the mapping merges.
+// It leaves the field as it is when the mapping merges no alias, or the anchor has no value.
 func (d *Decoder) setAliasedField(fieldValue reflect.Value, aliasName string) error {
 	if aliasName == "" {
 		return nil
@@ -2553,8 +2522,8 @@ func (d *Decoder) setAliasedField(fieldValue reflect.Value, aliasName string) er
 	return nil
 }
 
-// inlineMapNode builds the mapping decoded by an inline field. It holds every entry, or with takesUnclaimed only
-// the entries claimed by no field of fields.
+// inlineMapNode builds the mapping that an inline field decodes.
+// It holds every entry, or with takesUnclaimed, only the entries that match no field of fields.
 func inlineMapNode(entries map[string]ast.Node, fields *structfields.Fields, takesUnclaimed bool) *ast.MappingNode {
 	mapNode := ast.Mapping(nil, false)
 	for k, v := range entries {
@@ -2574,10 +2543,11 @@ func inlineMapNode(entries map[string]ast.Node, fields *structfields.Fields, tak
 //   - the limits, ErrExceededMaxDepth and the alias budget;
 //   - an unknown field, when the caller set DisallowUnknownField.
 //
-// Any other error is a field error. The decoder keeps the first one and decodes the fields after it.
+// Any other error is a field error.
+// The decoder keeps the first one, and goes on to the next fields.
 //
 // The decoder returns ErrExceededMaxDepth only for a tree built by hand.
-// The parser returns it for a document nested past its cap, and like any parse error it stops the stream.
+// The parser returns it for a document nested too deep, which stops the stream, like any parse error.
 func stopsTheDocument(err error) bool {
 	if err == nil {
 		return false
@@ -2607,11 +2577,11 @@ func recordFieldError(foundErr *error, err error, fieldName func(*yamlerrors.Err
 	*foundErr = err
 }
 
-// findEntry returns the value written by a mapping under name, and the key of the entry that
-// writes it. Both are nil when the mapping does not write name.
+// findEntry returns the value and the key of the entry called name in the mapping under src.
+// Both are nil when there is no such entry.
 //
-// findEntry walks the mapping instead of reading a map built up front. Only a
-// document that fails validation calls it, and only for the field that failed.
+// It scans the mapping, because the decoder calls it only for a field that fails validation.
+// A map of the entries would cost every document.
 func (d *Decoder) findEntry(src ast.Node, ignoreMergeKey bool, name string) (value, key ast.Node) {
 	_ = d.rangeMapEntries(src, ignoreMergeKey, nil,
 		func(entryName string, keyNode, valueNode, _ ast.Node, _ bool) error {
@@ -2642,9 +2612,8 @@ func (d *Decoder) getMergeAliasName(src ast.Node) string {
 
 func (d *Decoder) decodeStruct(dst reflect.Value, src ast.Node) error {
 	if src == nil || ast.IsNull(src) {
-		// A null writes nothing, so the struct keeps its values. The null of a
-		// field never gets here, because createDecodedNewValue reads it first. A
-		// document that is only "~" does get here.
+		// A null writes nothing, so the struct keeps its values.
+		// This is the null of a document that holds only "~": createDecodedNewValue handles the null of a field first.
 		return nil
 	}
 	d.stepIn()
@@ -2661,7 +2630,7 @@ func (d *Decoder) decodeStruct(dst reflect.Value, src ast.Node) error {
 		srcValue = srcValue.Elem()
 	}
 	if structType == srcType {
-		// The dst value implements ast.Node.
+		// dst has the type of the AST node itself.
 		dst.Set(srcValue)
 		return nil
 	}
@@ -2681,10 +2650,9 @@ func (d *Decoder) decodeStruct(dst reflect.Value, src ast.Node) error {
 		foundErr error
 	)
 
-	// Walk the document and look up the field of each entry, instead of walking the
-	// fields and looking up each entry. The decoder then holds only the fields of the struct,
-	// read once per type and shared, and no map of every entry
-	// written by the mapping.
+	// Go over the entries and look up the field of each one.
+	// Going over the fields would need a map of every entry of the mapping.
+	// The fields are read once per type, and shared.
 	setField := func(name string, keyNode, valueNode, _ ast.Node, merged bool) error {
 		found, err := fieldFor(dst, fields, name)
 		if err != nil {
@@ -2700,7 +2668,7 @@ func (d *Decoder) decodeStruct(dst reflect.Value, src ast.Node) error {
 			return nil
 		}
 		if merged && written.has(found.ord) {
-			// The mapping writes this field itself, or an earlier "<<" does.
+			// The mapping itself, or an earlier "<<", already wrote this field.
 			return nil
 		}
 		written.mark(found.ord)
@@ -2745,8 +2713,9 @@ func (d *Decoder) decodeStruct(dst reflect.Value, src ast.Node) error {
 	return d.finishStruct(dst, src, fields, ignoreMergeKey, unknownFields, foundErr)
 }
 
-// finishStruct completes a struct once its own entries are read. In this order, it decodes the `,inline` fields,
-// returns the first field error, rejects an unknown field under DisallowUnknownField, and runs the validator.
+// finishStruct completes a struct after its own entries.
+// In this order, it decodes the `,inline` fields, returns the first field error,
+// rejects an unknown field under DisallowUnknownField, and runs the validator.
 func (d *Decoder) finishStruct(
 	dst reflect.Value, src ast.Node, fields *structfields.Fields, ignoreMergeKey bool,
 	unknownFields map[string]ast.Node, foundErr error,
@@ -2799,9 +2768,8 @@ func (d *Decoder) refuseUnknownFields(unknownFields map[string]ast.Node) error {
 
 // validateStruct runs the validator of the decoder on dst, once src is decoded into it.
 //
-// validateStruct places a validation error at the field's value, or at the key that writes it for a mapping
-// or a sequence. It reads the entries here instead of during the decode, because a document that validates
-// never needs them.
+// It places a validation error at the field's value, or at the field's key for a mapping or a sequence.
+// It looks the entry up only then, because a valid document never needs it.
 func (d *Decoder) validateStruct(dst reflect.Value, src ast.Node, fields *structfields.Fields, ignoreMergeKey bool) error {
 	if d.validator == nil {
 		return nil
@@ -2825,7 +2793,7 @@ type validationPlaces interface {
 	whole() *token.Token
 }
 
-// validationError returns the error of a validator, placed by places.
+// validationError returns the error of a validator, at a token from places.
 //
 // An error that is a slice of fieldError values names the struct fields that failed, as go-playground/validator
 // does. The first element that names a field of the struct places the error: at the field's entry when the
@@ -2879,10 +2847,11 @@ func (p treePlaces) missing() *token.Token { return p.d.missingFieldToken(p.src)
 
 func (p treePlaces) whole() *token.Token { return p.src.GetToken() }
 
-// missingFieldToken returns the token at which to place the error for a field missing from the document.
+// missingFieldToken returns the token at which to report a field missing from the document.
 //
-// The field has no entry to point at. missingFieldToken returns d.entryKey when set: the key of the entry
-// that writes the struct. Otherwise it returns the first key of the mapping that should have held the field.
+// The field has no entry to point at.
+// missingFieldToken returns d.entryKey, the key of the struct's own entry, when it is set.
+// Otherwise, it returns the first key of the mapping that should have held the field.
 func (d *Decoder) missingFieldToken(src ast.Node) *token.Token {
 	if d.entryKey != nil {
 		return d.entryKey
@@ -2894,8 +2863,8 @@ func (d *Decoder) missingFieldToken(src ast.Node) *token.Token {
 	return src.GetToken()
 }
 
-// enterEntry records the key token of the entry that writes the node about to be decoded. It returns the token it
-// replaces, for the caller to put back.
+// enterEntry records the key token of the entry about to be decoded.
+// It returns the previous token, for the caller to restore.
 func (d *Decoder) enterEntry(key *token.Token) *token.Token {
 	prev := d.entryKey
 	d.entryKey = key
@@ -2911,9 +2880,8 @@ func (d *Decoder) decodeArray(dst reflect.Value, src ast.Node) error {
 	}
 
 	if b, ok := d.binaryBytes(src); ok && codecutils.ByteArray(dst.Type()) {
-		// Read "!!binary" into a byte array, as decodeSlice reads one into a byte
-		// slice. The text is a scalar, so the array reader below rejected it
-		// with "string was used where sequence is expected".
+		// Read "!!binary" into a byte array, as decodeSlice does for a byte slice.
+		// The text is a scalar, which the array reader below rejects with "string was used where sequence is expected".
 		if err := d.text.add(len(b)); err != nil {
 			return err
 		}
@@ -2936,8 +2904,9 @@ func (d *Decoder) decodeArray(dst reflect.Value, src ast.Node) error {
 	var foundErr error
 	for v := range arrayNode.ArrayRange() {
 		if idx == arrayType.Len() {
-			// The array holds no more. The entries it holds are written, and the rest are dropped, as
-			// encoding/json drops them. Indexing past the end panicked.
+			// The array is full.
+			// Drop the remaining elements, as encoding/json does.
+			// Indexing past the end would panic.
 			if foundErr == nil {
 				foundErr = yamlerrors.NewOverflow(arrayType, fmt.Sprintf("a sequence of %d entries", arrayNode.Len()), v.GetToken())
 			}
@@ -3012,7 +2981,8 @@ func (d *Decoder) decodeSlice(dst reflect.Value, src ast.Node) error {
 			foundErr = err
 		}
 		if !dstValue.IsValid() {
-			// The element decoded to nothing at all. Keep its place.
+			// The element gave no value.
+			// Add a zero value to keep the position of the next ones.
 			dstValue = reflect.Zero(elemType)
 		}
 		sliceValue = reflect.Append(sliceValue, dstValue)
@@ -3061,14 +3031,12 @@ func (d *Decoder) decodeMapItem(dst *MapItem, src ast.Node) error {
 	return nil
 }
 
-// admitMapKey checks k, the decoded key of an entry about to go into mapValue.
-// It reports whether the map already holds k under a folded key. The caller then
-// skips the entry.
+// admitMapKey checks k, the decoded key of an entry to write into mapValue.
+// While the decoder reads a merge, it returns true for a key already written, and the caller skips the entry.
 //
-// An invalid k, a null key, passes unchecked. Otherwise k must be comparable.
-// Before, a sequence or a mapping used as a key, into a map whose key type admits one,
-// made SetMapIndex panic with "hash of unhashable type" instead of returning an error
-// for the document.
+// An invalid k is a null key, and passes unchecked.
+// Any other k must be comparable:
+// for a sequence or a mapping used as a key, SetMapIndex would panic with "hash of unhashable type".
 func (d *Decoder) admitMapKey(mapValue reflect.Value, keyMap map[any]struct{}, k reflect.Value, key ast.Node, folded bool) (bool, error) {
 	if !k.IsValid() {
 		return false, nil
@@ -3083,9 +3051,10 @@ func (d *Decoder) admitMapKey(mapValue reflect.Value, keyMap map[any]struct{}, k
 	return false, d.validateDuplicateKey(keyMap, k.Interface(), key)
 }
 
-// mapEntryKey decodes the key of a map entry and admits it, as decodeMap writes it. skip reports an entry to leave
-// out: a key already written under a merge, or, while the mapping holds a repeat, a key Go cannot hash.
-// The repeat comes first, as on the walk.
+// mapEntryKey decodes the key of a map entry for decodeMap, and checks it.
+// skip reports an entry to leave out:
+// a key already written under a merge, or, when the mapping holds a repeat, a key Go cannot hash.
+// The error of the repeat takes precedence over that of the key, as on the walk.
 func (d *Decoder) mapEntryKey(
 	mapValue reflect.Value, keyMap map[any]struct{}, key ast.Node, folded bool, repeatErr error,
 ) (k reflect.Value, decodeKeyAs reflect.Type, skip bool, err error) {
@@ -3100,9 +3069,11 @@ func (d *Decoder) mapEntryKey(
 	return k, decodeKeyAs, skip, err
 }
 
-// admitRepeatedMapKey admits the key k as admitMapKey does. When the parse recorded a repeat in the mapping,
-// repeated is true and the later value replaces the earlier one, as under AllowDuplicateMapKey:
-// decodeMap returns the repeat once the mapping is decoded. The key must still be one Go can hash.
+// admitRepeatedMapKey checks the key k as admitMapKey does.
+// When repeated is set, the parse recorded a repeat in the mapping.
+// The later value then replaces the earlier one, as under AllowDuplicateMapKey,
+// and decodeMap returns the error once the mapping is decoded.
+// Go must still be able to hash the key.
 func (d *Decoder) admitRepeatedMapKey(
 	mapValue reflect.Value, keyMap map[any]struct{}, k reflect.Value, key ast.Node, folded, repeated bool,
 ) (bool, error) {
@@ -3116,12 +3087,16 @@ func (d *Decoder) admitRepeatedMapKey(
 	return false, nil
 }
 
-// refuseFloatCollision returns an error for a key of an any or a MapSlice that decodes to the float64 of an earlier
-// key written under another name, such as "1.0" and "1.00000000000000000001". The parse records no repeat for them.
-// The tree reads a mapping's own keys before the keys a "<<" brings in. A merged key under the name of an own key is
-// the override a merge means; one under another name is a second key on the same float64.
-// The caller keeps writing the mapping and returns the error once it is complete, as for a repeat the parse records.
-// Under AllowDuplicateMapKey the last value wins.
+// refuseFloatCollision returns an error for a key of an any or a MapSlice that decodes
+// to the float64 of an earlier key written under another name, such as "1.0" and "1.00000000000000000001".
+// The parse records no repeat for them.
+//
+// The tree decoder reads a mapping's own keys before the merged ones.
+// A merged key with the name of an own key is overridden by it, as a merge requires.
+// A merged key with another name and the same float64 is a second key, and an error.
+//
+// The caller goes on writing the mapping and returns the error once it is complete, as for a repeat the parse records.
+// Under AllowDuplicateMapKey, the last value wins.
 func (d *Decoder) refuseFloatCollision(names *codecutils.FloatNames, key any, keyNode ast.Node) error {
 	if d.allowDuplicateMapKey || d.useStringKeys {
 		return nil
@@ -3137,15 +3112,14 @@ func (d *Decoder) refuseFloatCollision(names *codecutils.FloatNames, key any, ke
 	return yamlerrors.NewDuplicateKey(codecutils.FloatCollision(held, name), keyNode.GetToken())
 }
 
-// validateDuplicateKey rejects two entries that land on one key of the Go
-// destination. The parse does not see them: "1: a" and "\"1\": b" are two YAML
-// keys and one key of a map[string]T, and "1: a" and "1.0: b" are two YAML keys
-// and one key of a map[float64]T.
+// validateDuplicateKey rejects two entries that have one key in the Go destination.
+// The parse does not record them as a repeat:
+// "1: a" and "\"1\": b" are two YAML keys and one key of a map[string]T,
+// and "1: a" and "1.0: b" are two YAML keys and one key of a map[float64]T.
 //
-// Every comparable key counts, not only a string. Before, a float-keyed destination
-// kept the last of two keys that resolve to one float, and dropped the other
-// with no error. Under AllowDuplicateMapKey the last one wins, as for
-// a repeat recorded by the parse.
+// It checks every comparable key, and not only a string:
+// a float-keyed map would otherwise drop one of two keys that resolve to one float, with no error.
+// Under AllowDuplicateMapKey, the last one wins, as for a repeat recorded by the parse.
 func (d *Decoder) validateDuplicateKey(keyMap map[any]struct{}, key any, keyNode ast.Node) error {
 	if key != nil && !reflect.TypeOf(key).Comparable() {
 		return nil
@@ -3161,15 +3135,12 @@ func (d *Decoder) validateDuplicateKey(keyMap map[any]struct{}, key any, keyNode
 
 // decodeMapSlice reads a mapping into dst.
 //
-// It reads the mapping as nodeToValue reads one under [UseOrderedMap], through
-// setToOrderedMapValue, so the two destinations agree about a merge. Before, they did
-// not. This loop walked the entries in document order, appended each one, and
-// asked validateDuplicateKey whether the key had been seen. That is true of
-// every key overridden by a "<<". So "x: 9" under a "<<: *a" that also writes x was
-// rejected here as a duplicate key, and read as 9 into an any. A merge
-// sequence whose mappings share a key was rejected on the name of the anchored
-// mapping. Defect 40 fixed the same fault for a Go map. decodeMapSlice is the fifth place
-// that resolves a merge.
+// It reads the mapping with setToOrderedMapValue,
+// as nodeToValue does under [UseOrderedMap], so the two destinations resolve a merge alike.
+// Do not loop over the entries and check each key with validateDuplicateKey:
+// a key that a mapping or an earlier source overrides is not a duplicate.
+// "x: 9" under a "<<: *a" that also writes x would be rejected,
+// and so would a merge sequence whose mappings share a key.
 func (d *Decoder) decodeMapSlice(dst *MapSlice, src ast.Node) error {
 	d.stepIn()
 	defer d.stepOut()
@@ -3213,9 +3184,9 @@ func (d *Decoder) decodeMapSlice(dst *MapSlice, src ast.Node) error {
 
 // decodeOrderedMapSeq reads a mapping or an "!!omap" into dst.
 //
-// The destination sets the spelling, so a plain mapping read into a
-// MapSliceSeq writes back as an "!!omap" and an "!!omap" read into a MapSlice
-// writes back as a plain mapping.
+// The destination's type sets how the value is written back.
+// A plain mapping read into a MapSliceSeq is written as an "!!omap",
+// and an "!!omap" read into a MapSlice as a plain mapping.
 func (d *Decoder) decodeOrderedMapSeq(dst *MapSliceSeq, src ast.Node) error {
 	m, err := d.orderedEntriesOf(src)
 	if err != nil {
@@ -3240,13 +3211,12 @@ func (d *Decoder) orderedEntriesOf(src ast.Node) (MapSlice, error) {
 	return m, err
 }
 
-// decodeMap reads the mapping named by src into dst.
+// decodeMap decodes the mapping under src into dst.
 //
-// A map already held by dst keeps its entries, and decodeMap writes the entries of the mapping
-// over them, as encoding/json, go.yaml.in/yaml/v3 and the
-// walk do. A merged entry is written over an entry of the caller too, as it is
-// over the default of a struct field. Only a key written by the mapping or by an earlier "<<"
-// stops it.
+// It keeps the entries already in dst, and writes those of the mapping over them,
+// as encoding/json, go.yaml.in/yaml/v3 and the walk do.
+// A merged entry also replaces an entry of the caller, as it replaces the default of a struct field.
+// It does not replace an entry that the mapping or an earlier "<<" wrote.
 func (d *Decoder) decodeMap(dst reflect.Value, src ast.Node) error {
 	d.stepIn()
 	defer d.stepOut()
@@ -3259,21 +3229,20 @@ func (d *Decoder) decodeMap(dst reflect.Value, src ast.Node) error {
 		return err
 	}
 	mapType := dst.Type()
-	// A repeat stops the document after this mapping, as on the walk: the entries are decoded first,
-	// the last value of the key wins, and the error is returned at the end.
+	// A repeat stops the document after this mapping, as on the walk:
+	// decode the entries first, keep the last value of the repeated key, and return the error at the end.
 	repeatErr := d.mapRepeat(mapNode, mapType)
 	mapValue := dst
 	if mapValue.IsNil() {
 		mapValue = reflect.MakeMap(mapType)
 	}
 	keyType := mapValue.Type().Key()
-	// keyMap records the keys written by this mapping, its own and the merged
-	// ones. A later merge must skip them. The keys held before in the map of the
-	// caller are not in keyMap.
+	// keyMap records the keys this mapping writes, its own and the merged ones, which a later merge must skip.
+	// It leaves out the keys already in the caller's map.
 	keyMap := map[any]struct{}{}
-	// A mapping read under a merge is the fold made by getMapNode of "<<: [a, b]".
-	// Two equal keys in it come from the sequence, where the earlier
-	// mapping wins. They are not the repeated key rejected by 3.2.1.1.
+	// Under a merge, getMapNode returns one mapping for "<<: [a, b]".
+	// Two equal keys in it come from two mappings of the sequence, and the earlier one wins.
+	// They are not the repeated key that section 3.2.1.1 rejects.
 	folded := d.merging
 	var clashErr error
 	entries := astutils.MapEntriesOwnFirst(mapNode)
@@ -3307,12 +3276,12 @@ func (d *Decoder) decodeMap(dst reflect.Value, src ast.Node) error {
 		from = nil
 	}
 
-	// The merge type gives the own keys of a mapping precedence over the keys brought in by a "<<", so the own
-	// entries went in first. A merged key goes in only where neither the mapping nor an earlier source wrote it.
+	// A mapping's own keys take precedence over the merged ones, so the own entries went in first.
+	// Write a merged key only when neither the mapping nor an earlier source wrote it.
 	//
-	// This does not call validateDuplicateKey. A merge sequence lets two of its mappings define one key, and a
-	// merged key equal to an own key is the override defined by the type. Neither is the repeated key rejected by
-	// 3.2.1.1.
+	// Do not call validateDuplicateKey here.
+	// Two mappings of a merge sequence may define one key, and an own key may override a merged one.
+	// Neither is the repeated key that section 3.2.1.1 rejects.
 	err = d.eachMergedEntry(from, func(entry *ast.MappingValueNode) error {
 		if entry.Key.IsMergeKey() {
 			return nil
@@ -3345,7 +3314,7 @@ func (d *Decoder) decodeMap(dst reflect.Value, src ast.Node) error {
 	}
 	dst.Set(mapValue)
 	if repeatErr != nil {
-		// The repeat stops the document, so it goes up even after a field error.
+		// The repeat stops the document, so return it even after a field error.
 		return repeatErr
 	}
 	if clashErr != nil {
@@ -3355,7 +3324,7 @@ func (d *Decoder) decodeMap(dst reflect.Value, src ast.Node) error {
 	return w.fieldErr
 }
 
-// mapWriter holds the state of decodeMap: the map being filled, and the destination it goes to.
+// mapWriter holds the state of decodeMap: the destination, the map being filled, and the keys written.
 type mapWriter struct {
 	dst, value reflect.Value
 	// written holds the keys the mapping has written, its own and the merged ones.
@@ -3386,8 +3355,7 @@ func (d *Decoder) writeMapEntry(w *mapWriter, k reflect.Value, decodeKeyAs refle
 		w.fieldErr = err
 	}
 	if !dstValue.IsValid() {
-		// SetMapIndex deletes the key for an invalid value, and that removed the
-		// entry of the caller.
+		// Return here: for an invalid value, SetMapIndex would delete the caller's entry.
 		return nil
 	}
 	if !k.IsValid() {
@@ -3411,9 +3379,10 @@ func (d *Decoder) writeMapEntry(w *mapWriter, k reflect.Value, decodeKeyAs refle
 
 // mapRepeat returns the error for a key the parse recorded as repeated in mapNode, read into a map of mapType.
 //
-// A string-keyed map holds one entry for two keys of one name, and so refuses a repeat by name.
-// A map keyed by value refuses a repeat by value. admitMapKey checks a key of another type on its decoded
-// value: 1 and 1.0 are two names and one float64. Under a merge, mapNodeOf has refused the repeats already.
+// A string-keyed map holds one entry for two keys of one name, so it rejects a repeat by name.
+// A map keyed by value rejects a repeat by value.
+// admitMapKey checks the decoded keys: 1 and 1.0 are two names and one float64.
+// Under a merge, mapNodeOf has already rejected the repeats.
 func (d *Decoder) mapRepeat(mapNode ast.MapNode, mapType reflect.Type) error {
 	m, isMapping := mapNode.(*ast.MappingNode)
 	if !isMapping || d.merging {
@@ -3423,8 +3392,9 @@ func (d *Decoder) mapRepeat(mapNode ast.MapNode, mapType reflect.Type) error {
 	return astutils.RefuseRepeats(m, mapType.Key().Kind() == reflect.String)
 }
 
-// skipUnhashableBeside drops err when it is a key Go cannot hash and the mapping holds a repeat. The repeat comes
-// first, as on the walk, and the entry under that key is skipped.
+// skipUnhashableBeside drops err, and returns nil,
+// when err reports a key Go cannot hash and the mapping holds a repeat.
+// The decoder returns the repeat, as the walk does, and skips the entry under that key.
 func skipUnhashableBeside(repeatErr, err error) error {
 	if repeatErr != nil && errors.Is(err, yamlerrors.ErrUnhashableKey) {
 		return nil
@@ -3434,7 +3404,7 @@ func skipUnhashableBeside(repeatErr, err error) error {
 }
 
 // keepBeforeRepeat writes the entry k and the map into dst when err is a repeat inside the entry's value.
-// The value stands as decoded up to its own repeat, and so does the map, as on the walk.
+// The caller then keeps what was decoded before the repeat, as on the walk.
 func keepBeforeRepeat(err error, dst, mapValue, k, value reflect.Value, decodeKeyAs reflect.Type) {
 	if !errors.Is(err, yamlerrors.ErrDuplicateKey) || !value.IsValid() || !k.IsValid() || decodeKeyAs.Kind() != k.Kind() {
 		return
@@ -3448,10 +3418,8 @@ func keepBeforeRepeat(err error, dst, mapValue, k, value reflect.Value, decodeKe
 func (d *Decoder) decodeMapKey(keyType reflect.Type, key ast.Node) (reflect.Value, reflect.Type, error) {
 	decodeKeyAs := keyType
 	if d.useStringKeys && keyType.Kind() == reflect.Interface {
-		// The map takes any key, so a scalar would otherwise arrive with
-		// the Go type its text resolves to. Read it as a string instead,
-		// through the same path as a map[string]any, so the two agree
-		// on the spelling.
+		// The map takes any key, so a scalar key would have the Go type its text resolves to.
+		// Decode it as a string, as for a map[string]any, so that the two give the same key names.
 		decodeKeyAs = reflect.TypeFor[string]()
 	}
 	k := d.createDecodableValue(decodeKeyAs)
@@ -3477,14 +3445,11 @@ func (d *Decoder) decodeMapKey(keyType reflect.Type, key ast.Node) (reflect.Valu
 	return k, decodeKeyAs, nil
 }
 
-// stringMapKey returns the name under which a map keyed by a string kind stores key.
+// stringMapKey returns the string for key in a map keyed by a string kind.
 //
-// It reads the key as nodeToValue reads it for the map[string]any
-// it builds, so a document decoded into either gives the same keys.
-// Decoding a null through createDecodedNewValue gave "", the Go
-// zero value, which collides with the empty key. "null: a" and "\"\": b"
-// are two entries and were read as one, so the document was rejected
-// as holding a duplicate key.
+// It returns the same key as nodeToValue gives a map[string]any.
+// Do not decode the key with createDecodedNewValue:
+// a null would give "", the Go zero value, and "null: a" beside "\"\": b" would be rejected as a duplicate key.
 func (d *Decoder) stringMapKey(key ast.Node) (string, error) {
 	keyValue, err := d.nodeToValue(key)
 	if err != nil {
@@ -3492,19 +3457,13 @@ func (d *Decoder) stringMapKey(key ast.Node) (string, error) {
 	}
 	if _, named := ast.KeyName(key); named == token.KeyOther &&
 		keyValue != nil && !reflect.TypeOf(keyValue).Comparable() {
-		// A sequence or a mapping used as a key. astutils.MapKeyString would
-		// give it the spelling printed by Go, "[a b]", which no reader
-		// takes apart again.
+		// The key is a sequence or a mapping.
+		// Return the error with its Go type, before astutils.MapKeyString rejects it.
 		//
-		// The destination is keyed by a string, so the check asks
-		// whether the key can be named, not whether its resolved value
-		// is comparable. ast.KeyName names every scalar,
-		// and returns token.KeyOther for a collection alone.
-		// For a collection, astutils.MapKeyString falls back to Go printing. Checking
-		// comparability instead rejected "!!binary aGVsbG8=: x", whose
-		// name is the base64 written in the document. The same document
-		// read into an any gives {"aGVsbG8=": "x"}, so the two
-		// destinations disagreed over a []byte that neither had to hash.
+		// The check uses the name of the key, and not only whether its decoded value is comparable,
+		// because the destination is keyed by a string.
+		// ast.KeyName names every scalar, and returns token.KeyOther for a collection alone.
+		// "!!binary aGVsbG8=: x" is valid here, and gives {"aGVsbG8=": "x"}, as it does in an any.
 		return "", yamlerrors.NewUnhashableKey(reflect.TypeOf(keyValue), key.GetToken())
 	}
 	name, err := astutils.MapKeyString(key, keyValue)
@@ -3605,16 +3564,14 @@ func (d *Decoder) resolveReference() error {
 			return err
 		}
 
-		// Assign the new anchor definitions to anchorMap.
+		// parse adds the anchors of the file to d.anchorNodeMaps.
 		if _, err := d.parse(bytes); err != nil {
 			return err
 		}
 
-		// A reference file exists to publish its anchors. They become the
-		// base for every later file and every document of the input.
-		// The documents of a reference file are not part of the input, so resolveReference
-		// merges the anchor maps left by the parse here, instead of indexing them by stream
-		// position later.
+		// Every later file, and every document of the input, can use the anchors of a reference file.
+		// Its documents are not part of the input, so merge their anchor maps here,
+		// and do not leave them to be indexed by stream position later.
 		for _, m := range d.anchorNodeMaps {
 			maps.Copy(d.referenceAnchorNodeMap, m)
 		}
@@ -3635,17 +3592,15 @@ func (d *Decoder) parserOptions() []parser.Option {
 		opts = append(opts, parser.WithAllowDuplicateMapKey())
 	}
 	if len(d.referenceAnchorNodeMap) > 0 {
-		// The parser rejects an alias that names no anchor of its own document.
-		// A reference file exists so that another document may name its
-		// anchors. parser.WithAnchors publishes them, so the parser accepts that alias.
+		// The parser rejects an alias with no anchor in its own document.
+		// parser.WithAnchors declares the anchors of the reference files, so that the parser accepts an alias to them.
 		opts = append(opts, parser.WithAnchors(d.referenceAnchorNodeMap))
 	}
 	if d.firstLine > 1 {
 		opts = append(opts, parser.WithFirstLine(d.firstLine))
 	}
 
-	// Append these last, so that a parser option set directly by the caller overrides
-	// one set on its behalf by a decode option.
+	// Append these last, so that a parser option from the caller overrides one set by a decode option.
 	opts = append(opts, d.extraParserOptions...)
 
 	return opts
@@ -3653,16 +3608,17 @@ func (d *Decoder) parserOptions() []parser.Option {
 
 // parse reads bytes into a tree of the documents that hold a value.
 //
-// On a parse error it returns the error with the documents read before the broken one. It returns a nil file only
-// when the parser read none. Each document stands on its own, so a Decoder still decodes those.
+// On a parse error, it returns the error with the documents read before the broken one, which a Decoder still decodes.
+// It returns a nil file only when the parser read none.
 func (d *Decoder) parse(bytes []byte) (*ast.File, error) {
 	f, parseErr := parser.ParseBytes(bytes, d.parserOptions()...)
 	if f == nil {
 		return nil, parseErr
 	}
 	normalizedFile := &ast.File{}
-	// The map belongs to the caller. A stream read by pieces parses a document after decoding the ones before it, so
-	// the comments are collected in a map of their own, and those the caller already has stay.
+	// The map belongs to the caller.
+	// A stream read by pieces parses a document after decoding the ones before it,
+	// so collect the comments in another map, and keep those the caller already has.
 	callers := d.toCommentMap
 	if callers != nil {
 		d.toCommentMap = CommentMap{}
@@ -3674,15 +3630,12 @@ func (d *Decoder) parse(bytes []byte) (*ast.File, error) {
 		}
 		normalizedFile.Docs = append(normalizedFile.Docs, doc)
 
-		// An anchor belongs to the document it was written in. A stream is a run
-		// of documents, each independent of the rest, so each gets its own anchor map.
-		// An alias naming an anchor of an earlier document finds nothing.
-		// The maps are kept beside the documents, as the comment maps are, because parse
-		// runs over the whole stream and decode reads one document at a time
-		// afterwards.
+		// Each document of a stream is independent, and gets its own anchor map.
+		// An alias to an anchor of an earlier document finds nothing.
+		// The maps are kept beside the documents, as the comment maps are,
+		// because parse reads the whole stream, and decode then reads one document at a time.
 		//
-		// The parser fills ast.DocumentNode.Anchors as it reads, so parse copies
-		// the anchors from it instead of collecting them again.
+		// The parser has collected the anchors in ast.DocumentNode.Anchors, so copy them from there.
 		anchors := make(map[string]ast.Node, len(doc.Anchors)+len(d.referenceAnchorNodeMap))
 		maps.Copy(anchors, d.referenceAnchorNodeMap)
 		maps.Copy(anchors, doc.Anchors)
@@ -3692,7 +3645,7 @@ func (d *Decoder) parse(bytes []byte) (*ast.File, error) {
 			continue
 		}
 
-		// Read the comments only for a caller who asked for them.
+		// Read the comments only when the caller passed a CommentMap.
 		d.anchorNodeMap = anchors
 		d.anchorValueMap = make(map[string]reflect.Value)
 		if err := d.collectComments(doc.Body); err != nil {
@@ -3711,12 +3664,11 @@ func (d *Decoder) parse(bytes []byte) (*ast.File, error) {
 	return normalizedFile, parseErr
 }
 
-// collectComments fills the map requested by the caller with CommentToMap.
+// collectComments fills the caller's map of CommentToMap.
 //
-// It reads the document as the decode does, because a comment is recorded
-// against the path of the node carrying it, and the map is keyed by those paths.
+// It reads the document as the decode does, because the map is keyed by the path of the node that holds each comment.
 func (d *Decoder) collectComments(body ast.Node) error {
-	// The decode after this one counts the merges and the aliases again, from 0.
+	// The next decode counts the same merges and aliases again, so restore the counts after this one.
 	merged, built, written := d.merged, d.built, d.text.written
 	defer func() { d.merged, d.built, d.text.written = merged, built, written }()
 	d.merged, d.built, d.text.written = 0, 0, 0
@@ -3732,16 +3684,17 @@ func (d *Decoder) isInitialized() bool {
 	return d.parsedFile != nil || d.stream != nil
 }
 
-// canWalk reports whether this decode can read the source into v by walking it,
-// without building a tree.
+// canWalk reports whether this decode can walk the source into v, without building a tree.
 //
-// A bare "any" takes the value of the document. valueBuilder
-// builds it as the parse goes, anchors and aliases included. typedBuilder fills a struct,
-// and gives up on what it cannot serve. See errNeedsTheTree.
+// valueBuilder builds a bare "any" during the parse, anchors and aliases included.
+// typedBuilder fills a struct, and stops at a node it cannot read.
+// See errNeedsTheTree.
 // Everything else needs the tree:
 //   - a CommentMap is keyed by the paths of the nodes carrying the comments;
-//   - MapSlice keeps the order held by the tree;
-//   - ReferenceFiles publishes anchors from documents this one never sees.
+//   - ReferenceFiles, ReferenceDirs and ReferenceReaders declare anchors from other documents;
+//   - [CustomUnmarshaler] needs the node of each value it decodes,
+//     and so does [UseJSONUnmarshaler] for any destination but a bare "any";
+//   - walkableType rejects some destination types, and a yaml.Node of go.yaml.in/yaml/v3 at the root needs the tree.
 func (d *Decoder) canWalk(v reflect.Value) bool {
 	if d.toCommentMap != nil {
 		return false
@@ -3765,7 +3718,7 @@ func (d *Decoder) canWalk(v reflect.Value) bool {
 		return true
 	}
 
-	// A struct walks unless an option needs the tree.
+	// A struct can be walked, unless an option needs the tree.
 	if d.useJSONUnmarshaler {
 		return false
 	}
@@ -3786,9 +3739,8 @@ func (d *Decoder) decodeInit(v reflect.Value) error {
 	if err != nil {
 		return err
 	}
-	// Keep the document. An error found while decoding prints the lines around
-	// itself, and only the text holds those lines. d.source shares the bytes
-	// the tree was built from instead of copying them again.
+	// Keep the document: an error found while decoding prints the lines around its position.
+	// d.source shares the bytes the tree was built from, and does not copy them.
 	d.source = yamlerrors.Source{Text: nocopy.String(src), FirstLine: 1}
 	d.src = src
 	d.resetBudgets(len(src))
@@ -3807,7 +3759,8 @@ func (d *Decoder) decodeInit(v reflect.Value) error {
 		case !errors.Is(err, errNeedsTheTree):
 			return err
 		}
-		// Fall through and read it again into a tree.
+		// The walk could not fill v.
+		// Read the source again into a tree.
 	}
 
 	file, err := d.parse(src)
@@ -3822,10 +3775,10 @@ func (d *Decoder) decodeInit(v reflect.Value) error {
 // decodeWalking reads the next document of the stream into v by walking it, and
 // returns true when it has.
 //
-// It returns false when the document needs a tree, or when the walk cannot fill v.
-// The walk then stops for good, decodeWalking reads the source into a
-// tree, and the decode carries on from the current document. A document started by the
-// walk is decoded again from the start, over the values written by the walk.
+// It returns false when the document or v needs a tree.
+// The walk then stops for good:
+// decodeWalking reads the source into a tree,
+// and the decode starts the current document again, over the values the walk already wrote.
 func (d *Decoder) decodeWalking(v reflect.Value) (bool, error) {
 	w := d.stream
 	if d.canWalk(v) {
@@ -3850,8 +3803,8 @@ func (d *Decoder) decodeWalking(v reflect.Value) (bool, error) {
 
 // buildTree reads the source into a tree, for a decode the walk cannot serve.
 //
-// One Decoder may receive different destinations for the documents of one
-// stream, and only the first of them decided how the source was read.
+// One Decoder may receive different destinations for the documents of one stream,
+// and the first one may have selected the walk.
 func (d *Decoder) buildTree() error {
 	file, err := d.parse(d.src)
 	if file == nil {
@@ -3866,7 +3819,7 @@ func (d *Decoder) buildTree() error {
 
 func (d *Decoder) decode(v reflect.Value) error {
 	if d.walkedFirst {
-		// The parse filled the destination of Unmarshal as it read the source.
+		// The walk has already filled the destination of Unmarshal.
 		d.walkedFirst = false
 		d.streamIndex++
 
@@ -3881,8 +3834,7 @@ func (d *Decoder) decode(v reflect.Value) error {
 	d.decodeDepth = 0
 	d.anchorValueMap = make(map[string]reflect.Value)
 	if d.streamIndex >= len(d.parsedFile.Docs) && d.pendingErr != nil {
-		// The documents before the broken one have been read. The stream stops here, for this Decode and every
-		// one after it.
+		// The stream stops at the broken document, for this Decode and every later one.
 		d.streamErr = d.pendingErr
 
 		return d.pendingErr
@@ -3901,10 +3853,8 @@ func (d *Decoder) decode(v reflect.Value) error {
 	d.docSchema = doc.Schema
 	body := doc.Body
 	if doc.IsEmpty() {
-		// A document written with "---" or "..." and holding nothing holds the
-		// empty node, which decodes to null. Before, the stream index stayed where it
-		// was, so Decode returned the previous document again and never reached the ones
-		// after it.
+		// A document with only a "---" or a "..." holds the empty node, which decodes to null.
+		// Move the stream index past it too: otherwise, every later Decode would stop at this document.
 		if dst := v.Elem(); dst.IsValid() {
 			dst.Set(reflect.Zero(dst.Type()))
 		}
@@ -3919,13 +3869,12 @@ func (d *Decoder) decode(v reflect.Value) error {
 		maps.Copy(d.toCommentMap, d.commentMaps[d.streamIndex])
 	}
 	d.anchorNodeMap = d.anchorNodeMaps[d.streamIndex]
-	// The document is read, whatever it held, so the next Decode reads the
-	// next one, as encoding/json.Decoder moves past a value that does not fit.
-	// Before, the index stayed where it was. Every later Decode returned the same document
-	// and its error, and a Decode loop never reached the end.
+	// Move to the next document even when this one fails,
+	// as encoding/json.Decoder moves past a value that does not fit.
+	// Otherwise, every later Decode would return the same error, and a Decode loop would never end.
 	if root := v.Elem(); root.IsValid() {
 		if layout := v3NodeLayoutOf(root.Type()); layout != nil {
-			// A yaml.Node at the root gets the document node, as in v3.
+			// A yaml.Node at the root receives the document node, as in v3.
 			root.Set(d.newV3NodeBuilder(layout).document(doc, body).Elem())
 			d.streamIndex++
 

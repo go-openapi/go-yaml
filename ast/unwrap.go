@@ -4,8 +4,7 @@
 package ast
 
 // Unwrap follows n through anchors, tags, the "?" of an explicit key and aliases, and returns the node it reaches.
-// It returns nil where the chain ends on nothing: "&a" alone, "?
-// " alone, an alias with no target.
+// It returns nil when the chain ends with no node: "&a" alone, "? " alone, or an alias with no target.
 //
 // Use it to ask what kind of node a property names: "&a !!map {k: v}" unwraps to the mapping.
 // Unwrap drops the tag, so call [TagNode.Resolve] first if you need its type.

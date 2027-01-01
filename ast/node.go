@@ -239,7 +239,7 @@ func (n *BaseNode) GetHeadComment() *CommentGroupNode {
 	return n.HeadComment
 }
 
-// SetHeadComment records what stands above the node.
+// SetHeadComment sets the comments above the node.
 func (n *BaseNode) SetHeadComment(node *CommentGroupNode) error {
 	if n == nil {
 		return nil
@@ -251,10 +251,9 @@ func (n *BaseNode) SetHeadComment(node *CommentGroupNode) error {
 
 func addCommentString(base string, node *CommentGroupNode) string {
 	if node.Blank() {
-		// Every String method tests its comment against nil before calling
-		// here, and a group emptied by [CommentNode.Remove] is still there:
-		// without this, "a: 1 # c" with the comment removed came back "a: 1 "
-		// with the space that stood in front of it.
+		// Every String method tests its comment against nil before it calls addCommentString,
+		// but a group emptied by [CommentNode.Remove] is not nil.
+		// Without this test, "a: 1 # c" with its comment removed would give "a: 1 " with a trailing space.
 		return base
 	}
 
@@ -300,19 +299,17 @@ func (n *BaseNode) SetComment(node *CommentGroupNode) error {
 	return nil
 }
 
-// refuseOverwritingWhatWasWritten rejects putting a comment of a caller's own,
-// or nothing at all, over one the document wrote.
+// refuseOverwritingWhatWasWritten returns an error
+// when a caller replaces a comment the document wrote with one of its own, or with nil.
 //
-// The comment being dropped is the only record of which bytes of the source it
-// stands on, and [Renderer.VerbatimFile] needs them to take the old text out of
-// the copy. Assigned over, the tree and the document disagree:
-// "a: 1 # old" came back as "a: 1 # old" whatever was put in its place, and a
-// comment removed this way came back as well.
+// Only the old comment records which bytes of the source it covers,
+// and [Renderer.VerbatimFile] needs them to remove the old text from the copy.
+// Without that record, Verbatim would copy "a: 1 # old" unchanged,
+// whether the caller replaced the comment or removed it.
 //
-// Use [CommentNode.Replace] and [CommentNode.Remove], which keep the token and
-// record what happens to it. A parse building a tree uses [TakeComment],
-// which is not an edit: the comment is being put on the node it belongs to and
-// the document's own text is not changing.
+// Use [CommentNode.Replace] and [CommentNode.Remove], which keep the token and record the change.
+// A parse building a tree uses [TakeComment], which is not an edit:
+// it puts the comment on the node it belongs to, and the document's text does not change.
 func refuseOverwritingWhatWasWritten(old, node *CommentGroupNode) error {
 	if !fromSourceGroup(old) || fromSourceGroup(node) {
 		return nil

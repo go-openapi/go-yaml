@@ -5,17 +5,14 @@ package ast
 
 import "github.com/go-openapi/go-yaml/token"
 
-// Text and Bytes hand a scalar over as the document wrote it, leaving what it
-// means to the caller.
+// Text and Bytes return a scalar as the document wrote it, and do not convert it.
 //
-// A number's text is the source's own bytes -- the scanner cuts it as a window
-// into the document rather than copying it -- so a caller that validates
-// numbers rather than converting them reads the document itself and allocates
-// nothing. A quoted or block scalar had to be rewritten while it was scanned,
-// and its text is that rewrite.
+// A number's text is a slice of the source,
+// so a caller that validates numbers without converting them allocates nothing.
+// The scanner has to rewrite a quoted or a block scalar, and its text is the rewritten one.
 //
-// GetValue converts, and converts when it is asked to: parsing a document whose
-// numbers nothing reads converts none of them.
+// GetValue converts the scalar each time it is called.
+// Parsing a document converts no number.
 
 // Text returns the null as it was written: "null", "~", or nothing at all
 // where the document left the value out.

@@ -24,8 +24,8 @@ type pieceReader struct {
 	// st walks the documents. It keeps the counts of aliases and merges from one document to the next, because
 	// their limits cover the stream.
 	st *walkState
-	// opts holds the parser options of the walk, and shared the number of them that every document takes.
-	// The last one gives a document its first line.
+	// opts holds the parser options of the walk.
+	// The first shared of them apply to every document, and the last one sets the first line of one document.
 	opts   []parser.Option
 	shared int
 	// treeOnly is set by the first document the walk cannot decode. The rest of the stream is read into trees, as it is
@@ -152,7 +152,8 @@ func (d *Decoder) walkPiece(v reflect.Value, doc docsplit.Document) (bool, error
 		}
 	}
 	if err != nil || d.streamErr != nil {
-		// The error names tokens of the parser and text of the piece. Leave it both.
+		// The error holds tokens of the parser and text of the piece.
+		// Do not reuse either.
 		d.source = yamlerrors.Source{Text: nocopy.String(doc.Text), FirstLine: doc.Line}
 		d.walkParser = nil
 		p.Detach()

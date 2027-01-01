@@ -117,9 +117,9 @@ func walkBase(v Visitor, base *BaseNode) {
 	walkGroups(v, base.HeadComment, base.Comment)
 }
 
-// walkSequenceEntry walks the comments standing on entry i of a sequence, ahead of its value.
+// walkSequenceEntry walks the comments of entry i of a sequence, before its value.
 //
-// The entry's own node holds its head comment a second time, since the parser hands the one group to both.
+// The entry's own node holds the same head comment, since the parser gives the one group to both.
 func walkSequenceEntry(v Visitor, n *SequenceNode, i int) {
 	var head *CommentGroupNode
 	if i < len(n.ValueHeadComments) {

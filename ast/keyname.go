@@ -48,15 +48,14 @@ func KeyName(n Node) (string, token.KeyKind) {
 	return name, kind
 }
 
-// aliasTarget names an alias as the node its anchor named (3.2.2.2), through
-// [AliasNode.Target]. Reading Target is safe on a walk as well as on a tree
-// since ast.Arena.Commit holds an anchored node's cells for the document;
-// without that hold, Target would read another part of the document.
+// aliasTarget names an alias as the node [AliasNode.Target] points to (YAML 1.2.2 section 3.2.2.2).
+// Reading Target is safe on a walk as on a tree,
+// because [Arena.Commit] keeps the cells of an anchored node until the end of the document.
+// Without Commit, Target would read another part of the document.
 //
-// A scalar target is named in constant time and a collection target returns
-// nothing, so this cannot expand the way an identity does -- there is no
-// structure to write out, only a name. The target is named with no alias rule of its own: an
-// anchored node is never an alias.
+// It names a scalar target in constant time and returns false for a collection,
+// so an alias graph cannot make it expand.
+// It passes no alias function for the target, because an anchored node is never an alias.
 func aliasTarget(a *AliasNode) (string, token.KeyKind, bool) {
 	return scalarKeyNameAt(a.Target, 1, nil)
 }
@@ -99,8 +98,8 @@ func ComparedKeyName(n Node, alias KeyAlias) (string, token.KeyKind, bool) {
 	return CanonicalKeyName(name, kind), kind, true
 }
 
-// scalarKeyNameAt is [ScalarKeyName] with the descent bounded: a tag stands
-// over a node that may carry another.
+// scalarKeyNameAt does the work of [ScalarKeyName] down to maxKeyNameDepth,
+// since a tag may cover a node that carries another tag.
 func scalarKeyNameAt(n Node, depth int, alias KeyAlias) (string, token.KeyKind, bool) {
 	if n == nil || depth > maxKeyNameDepth {
 		return "", token.KeyOther, false
@@ -118,10 +117,10 @@ func scalarKeyNameAt(n Node, depth int, alias KeyAlias) (string, token.KeyKind, 
 
 		return scalarKeyNameAt(nn.Value, depth+1, alias)
 	case *StringNode:
-		// The node's own text and the string kind, not the token's: a
-		// double-quoted key holds what the escapes resolved to, and a "<<" the
-		// core schema leaves an ordinary key stands over a token still typed
-		// MergeKey, which token.KeyName would file under KeyOther.
+		// Take the text from the node and the kind KeyString, and not the token's.
+		// Value holds a double-quoted key with its escapes resolved.
+		// A "<<" that the core schema reads as an ordinary key still has a token of type MergeKey,
+		// to which token.KeyName gives the kind KeyOther.
 		return nn.Value, token.KeyString, true
 	case *LiteralNode:
 		if nn.Value == nil {
@@ -198,9 +197,9 @@ func TaggedKeyName(n *TagNode) (string, token.KeyKind, bool) {
 
 		return name, kind, true
 	case token.TimestampTag:
-		// Named in RFC 3339 in the zone the document wrote, which is how
-		// ToJSON writes a timestamp, so a string-keyed map and the JSON name
-		// the entry alike. [CanonicalKeyName] compares it in UTC.
+		// The name is in RFC 3339, in the zone the document wrote.
+		// ToJSON writes a timestamp the same way, so a string-keyed map and the JSON give the entry the same name.
+		// [CanonicalKeyName] converts it to UTC for the comparison.
 		stamp, ok := token.ParseTimestamp(res.Text)
 		if !ok {
 			return "", token.KeyOther, false
@@ -208,9 +207,8 @@ func TaggedKeyName(n *TagNode) (string, token.KeyKind, bool) {
 
 		return stamp.Format(time.RFC3339Nano), token.KeyTimestamp, true
 	case token.BinaryTag:
-		// A type of its own, so "!!binary AA==" and the string "AA==" are two
-		// keys. Read as its node, it would be the string and the pair a
-		// repeat, while the decoder holds a Base64 and a string apart.
+		// A binary key has its own kind, so "!!binary AA==" and the string "AA==" are two keys.
+		// Naming it as a string would make the pair a repeat, while the decoder keeps a Base64 and a string apart.
 		return token.CanonicalBase64(res.Text), token.KeyBinary, true
 	default:
 		return "", token.KeyOther, false
@@ -268,15 +266,13 @@ func CanonicalKeyName(name string, kind token.KeyKind) string {
 	return stamp.UTC().Format(time.RFC3339Nano)
 }
 
-// maxKeyNameDepth bounds the descent through the properties standing in front
-// of a key.
+// maxKeyNameDepth bounds the descent through the properties written before a key.
 const maxKeyNameDepth = 64
 
-// integerKeyType is the type the digits under an "!!int" tag are read as,
-// which settles what base they are written in.
+// integerKeyType returns the integer type of the digits under an "!!int" tag, which gives their base.
 //
-// [token.IntegerBase] holds the rule and the reason. A key reaching here has
-// already resolved, so a base is there to be had and the fallback never fires.
+// See [token.IntegerBase] for the rule.
+// A key that gets here has already resolved as an integer, so IntegerBase always finds a base.
 func integerKeyType(text string, schema token.Schema) token.Type {
 	typ, _ := token.IntegerBase(text, schema)
 

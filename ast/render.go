@@ -66,33 +66,34 @@ type Renderer struct {
 	indent         int
 	comments       bool
 	indentSequence bool
-	// aliasTargets holds the node each anchor names, and resolving the anchor
-	// names being rendered right now. Both are nil unless [WithAliasTargets]
-	// was passed, and a Renderer carrying them is built per call, not shared:
-	// bare() copies the struct, so the copy holds the same two maps and the
-	// recursion below sees its own progress through them.
+	// aliasTargets holds the node each anchor names, and resolving holds the names of the anchors being rendered.
+	// Both are nil unless [WithAliasTargets] was passed.
+	// Build a Renderer that has them for each call, and do not share it.
+	// bare() copies the struct and not the maps, so a nested call sees the names already being rendered.
 	aliasTargets map[string]Node
 	resolving    map[string]bool
-	// src is the document a tree was parsed from, for [Renderer.Verbatim]. It
-	// is nil unless [WithSource] was passed.
+	// src is the document a tree was parsed from, for [Renderer.Verbatim].
+	// It is nil unless [WithSource] was passed.
 	src []byte
-	// transform is handed each stretch of a verbatim rendering, and is nil
-	// unless [WithTransform] was passed.
+	// transform receives each stretch of a verbatim rendering.
+	// It is nil unless [WithTransform] was passed.
 	transform TransformFunc
-	// forceFlow lays every collection out as "{a: 1}" and "[1, 2]" whatever
-	// the node's own style, for a node being written into a flow collection where a
-	// line break would end the collection. See [Renderer.flowing].
+	// forceFlow writes every collection as "{a: 1}" or "[1, 2]", whatever the node's own style.
+	// It is set for a node written into a flow collection, where a line break would end the collection.
+	// See [Renderer.flowing].
 	forceFlow bool
-	// inFlow records that the node is an entry of a flow collection, where a plain scalar ends at ',', ']' or '}'
-	// and '[' or '{' opens a collection. forceFlow alone does not: a block key is written with it, on one line, and
-	// a scalar key there is in block context. See [Renderer.entryOfFlow].
+	// inFlow records that the node is an entry of a flow collection,
+	// where a plain scalar ends at ',', ']' or '}', and '[' or '{' opens a collection.
+	// forceFlow alone does not mean this:
+	// it is also set to write a block key on one line, and a scalar in that key is in block context.
+	// See [Renderer.entryOfFlow].
 	inFlow bool
-	// hoisted is the block scalar whose comment group the node opening its
-	// line has already written above that line. See [Renderer.unhoisted].
+	// hoisted is a block scalar whose comment group is already written, above the line that holds its header.
+	// See [Renderer.unhoisted].
 	hoisted *LiteralNode
-	// atMargin reports whether the node being rendered starts in column 0: a document's own
-	// scalar, or a key of the block mapping that is a document's own node. A
-	// plain scalar there reading "--- x" or "..." opens or closes a document.
+	// atMargin is true when the node being rendered starts in column 0:
+	// a document's own scalar, or a key of the block mapping that is a document's own node.
+	// A plain scalar there that reads "--- x" or "..." opens or closes a document.
 	atMargin bool
 	// layout is set by [WithLayout]; [LayoutDefault] keeps each node's own style.
 	layout Layout
@@ -145,7 +146,7 @@ func (r *Renderer) String(n Node) string {
 func (r *Renderer) File(n *File) string {
 	docs := make([]rendered, 0, len(n.Docs))
 	for _, doc := range n.Docs {
-		// A document with nothing in it contributes nothing, not a blank line.
+		// An empty document adds nothing, not even a blank line.
 		if piece := r.render(doc); !piece.empty() {
 			docs = append(docs, piece)
 		}
@@ -153,12 +154,12 @@ func (r *Renderer) File(n *File) string {
 	if len(docs) == 0 {
 		return ""
 	}
-	// A blank line above the first node has nothing above it to separate once a comment over it is dropped: "# c"
-	// over a blank over "a: 1", read without comments, would render "\na: 1", and that renders "a: 1".
+	// Drop a blank line above the first node, which may remain after a comment over it is dropped.
+	// "# c" over a blank over "a: 1", rendered without comments, would give "\na: 1", and that text renders as "a: 1".
 	docs[0] = docs[0].withoutLead()
 
-	// The final line break belongs to the file: a node's rendering never ends
-	// in one, so that it can be placed anywhere.
+	// Add the final line break here.
+	// A node's rendering never ends in one, so that it can be placed anywhere.
 	return join(sepNone, joinAll(sepBreak, docs), leaf("\n")).string()
 }
 
@@ -173,15 +174,16 @@ func (r *Renderer) RenderFile(w io.Writer, f *File) error {
 	return err
 }
 
-// text renders n with the margin the caller stands at, for the renderer's own
-// use. String is the entry point, and starts in column 0.
+// text renders n with the receiver's margin, for the renderer's own use.
+// Callers outside the renderer use String, which starts in column 0.
 func (r *Renderer) text(n Node) string {
 	return r.render(n).string()
 }
 
-// fromMargin returns a Renderer for n standing in column 0: a document's own
-// node, or the root of what String and Render write. A scalar starts there, and
-// so do the keys of a block mapping. See [Renderer.atMargin].
+// fromMargin returns a Renderer for n written in column 0:
+// a document's own node, or the root that String and Render write.
+// A scalar starts in that column, and so do the keys of a block mapping.
+// See [Renderer.atMargin].
 func (r *Renderer) fromMargin(n Node) *Renderer {
 	switch node := n.(type) {
 	case *StringNode:
@@ -195,8 +197,8 @@ func (r *Renderer) fromMargin(n Node) *Renderer {
 	return r
 }
 
-// bare returns a Renderer that writes no comments, for the places a comment
-// cannot go -- inside a key, where it would be read back as part of the key.
+// bare returns a Renderer that writes no comments.
+// Use it inside a key, where a comment would read back as part of the key.
 func (r *Renderer) bare() *Renderer {
 	if !r.comments {
 		return r
@@ -208,12 +210,11 @@ func (r *Renderer) bare() *Renderer {
 	return &bare
 }
 
-// flowing is a Renderer that lays every collection out in flow style.
+// flowing returns a Renderer that writes every collection in flow style.
 //
-// A node inserted into "{...}" or "[...]" has to be written on one line: the
-// block layout its own fields ask for would close the collection at the first
-// break. The copy leaves the caller's tree alone, which a walk marking
-// IsFlowStyle on the way past would not.
+// A node inserted into "{...}" or "[...]" must be written on one line:
+// in block layout, its first line break would close the collection.
+// flowing copies the Renderer and does not set IsFlowStyle on the nodes, so the caller's tree does not change.
 func (r *Renderer) flowing() *Renderer {
 	if r.forceFlow {
 		return r
@@ -225,8 +226,9 @@ func (r *Renderer) flowing() *Renderer {
 	return &flowing
 }
 
-// entryOfFlow is a Renderer for an entry of a flow collection: it lays collections out in flow style, as
-// [Renderer.flowing] does, and quotes a plain scalar holding a flow indicator.
+// entryOfFlow returns a Renderer for an entry of a flow collection.
+// It writes collections in flow style, as [Renderer.flowing] does,
+// and quotes a plain scalar that holds a flow indicator.
 func (r *Renderer) entryOfFlow() *Renderer {
 	if r.forceFlow && r.inFlow {
 		return r
@@ -244,11 +246,10 @@ func (r *Renderer) flowsInline(flowStyle bool) bool {
 	return r.forceFlow || flowStyle && r.layout != LayoutBlock
 }
 
-// endsOnAComment reports whether n renders with a comment at the end of its
-// last line, so that anything written after it would be read as part of it.
+// endsOnAComment reports whether n renders with a comment at the end of its last line.
+// Text written after it would read back as part of the comment.
 //
-// It looks through the properties standing in front of a node, since an anchor
-// and a tag render their value on their own line.
+// It looks through the properties before a node, since an anchor and a tag render their value on their own line.
 func endsOnAComment(n Node) bool {
 	for range maxPropertyDepth {
 		if n == nil {
@@ -258,16 +259,14 @@ func endsOnAComment(n Node) bool {
 			return true
 		}
 		if _, isComment := n.(*CommentGroupNode); isComment {
-			// The parse hung a comment on a property with nothing after it, so
-			// the comment *is* the node: "&a2" over "# x" gives an anchor whose
-			// value is the comment group.
+			// The node is itself a comment: the parser makes one the value of a property with nothing after it.
+			// "&a2" over "# x" gives an anchor whose value is the comment group.
 			return true
 		}
 		switch node := n.(type) {
 		case *AnchorNode:
-			// Renderer.anchor writes the name's comment where the anchor's own
-			// would go, so it ends the line just the same. "- # c2" over "&a2"
-			// over "# " came back as "- &a2 #  # c2".
+			// Renderer.anchor writes the name's comment in the place of the anchor's own, so it also ends the line.
+			// Without this, "- # c2" over "&a2" over "# " gives "- &a2 #  # c2".
 			if node.Name != nil && !node.Name.GetComment().Blank() {
 				return true
 			}
@@ -285,11 +284,11 @@ func endsOnAComment(n Node) bool {
 	return false
 }
 
-// maxPropertyDepth bounds the walk through the properties in front of a node.
+// maxPropertyDepth bounds the walk through the properties before a node.
 const maxPropertyDepth = 64
 
-// standsAbove returns what [BaseNode.HeadComment] holds for n, or nil. Distinct
-// from headCommentOf, which reads a mapping entry's own Comment.
+// standsAbove returns the [BaseNode.HeadComment] of n, or nil.
+// headCommentOf differs: it returns a mapping entry's own Comment.
 func standsAbove(n Node) *CommentGroupNode {
 	carrier, ok := n.(headCommented)
 	if !ok {
@@ -299,38 +298,36 @@ func standsAbove(n Node) *CommentGroupNode {
 	return present(carrier.GetHeadComment())
 }
 
-// headCommented is a node carrying [BaseNode.HeadComment]. Every node type in
-// this package embeds BaseNode and so satisfies it; the assertion is here
-// and not a method on [Node], so that the interface does not grow.
+// headCommented is implemented by a node with a [BaseNode.HeadComment].
+// Every node type in this package embeds BaseNode and so implements it.
+// GetHeadComment is not a method of [Node], so that the interface does not grow.
 type headCommented interface {
 	GetHeadComment() *CommentGroupNode
 }
 
-// render builds what n writes, without writing it.
+// render builds the pieces of n's text, without writing them.
 //
-// It is String's dispatch, returning the pieces instead of the text so that a
-// parent can indent a child by a number and check whether it spans lines
-// without building it twice. A node type still composing strings arrives here as one
-// leaf, which is correct and costs what it always did.
+// It returns pieces and not text,
+// so that a parent can indent a child and check whether it spans lines without building it twice.
+// A node type that still builds a string returns it as a single leaf, which is correct and costs no more than before.
 func (r *Renderer) render(n Node) rendered {
 	if n == nil {
 		return rendered{}
 	}
 	if lit, group := r.unhoisted(n); lit != nil {
-		// Nothing wrote the group above the line, so n opens it.
+		// The comment group is not written yet, so write it above n.
 		return join(sepBreak, leaf(r.commentGroup(group)), r.hoisting(lit).render(n))
 	}
 
 	return r.withHeadComment(n, r.renderNode(n))
 }
 
-// withHeadComment puts what stands above a node back above it.
+// withHeadComment writes the head comment of n above body, the rendering of n.
 //
-// [BaseNode.HeadComment] is set only where the node's other comment field is
-// already taken, which is why hoisting is safe here: a node that reaches this
-// carries two comments, and without withHeadComment only one would render.
-// Hoisting every head comment would move comments the older field already
-// places correctly, and a dozen Test Suite documents would stop round-tripping.
+// The parser sets [BaseNode.HeadComment] only when the node's other comment field is already taken.
+// Such a node has two comments, and without withHeadComment only one would render.
+// Do not move the comments of the other field above their node:
+// they are already in the right place, and a dozen Test Suite documents would stop round-tripping.
 func (r *Renderer) withHeadComment(n Node, body rendered) rendered {
 	if !r.comments {
 		return body
@@ -369,7 +366,7 @@ func (r *Renderer) renderNode(n Node) rendered {
 		return leaf(r.tag(node))
 	case *LiteralNode:
 		if r.forceFlow {
-			// A block scalar cannot stand inside a flow collection.
+			// A flow collection cannot hold a block scalar.
 			return leaf(strconv.Quote(node.Value.Value))
 		}
 
@@ -381,8 +378,8 @@ func (r *Renderer) renderNode(n Node) rendered {
 	case *CommentGroupNode:
 		return leaf(r.commentGroup(node))
 	default:
-		// Scalars, aliases and everything else that occupies one line and
-		// contains no nested node: their own rendering is already relative.
+		// Scalars, aliases and the other nodes that take one line and hold no nested node.
+		// Their own String needs no indentation.
 		if key, ok := n.(MapKeyNode); ok && !r.comments {
 			return leaf(key.stringWithoutComment())
 		}
@@ -391,7 +388,7 @@ func (r *Renderer) renderNode(n Node) rendered {
 	}
 }
 
-// documentParts counts what a document renders: its "---", its body and its "...".
+// documentParts is the number of parts of a document: its "---", its body and its "...".
 const documentParts = 3
 
 func (r *Renderer) document(n *DocumentNode) rendered {
@@ -449,19 +446,19 @@ func (r *Renderer) mappingValue(n *MappingValueNode) rendered {
 	var key rendered
 	_, explicit := n.Key.(*MappingKeyNode)
 	if !explicit {
-		// An explicit key is rendered below. Rendering it here too doubles the cost for each key nested in a key.
+		// An explicit key is rendered below.
+		// Rendering it here too would double the cost for each key nested in a key.
 		key = leaf(r.implicitKey(n.Key))
 	}
-	// The key may stand in column 0; nothing after it does.
+	// Only the key can be in column 0, and nothing after it.
 	r = r.withMargin(false)
 
-	// A blank line before an entry is the author's, not the layout's: it groups
-	// entries, and no amount of re-rendering should lose it. Unlike a column, it
-	// does not compound when a document is read and written repeatedly.
+	// Keep a blank line before an entry: the author wrote it to group entries.
+	// Unlike a column, it does not grow when a document is read and written repeatedly.
 	var head rendered
 	if r.comments && !n.Comment.Blank() {
-		// The gap above the entry goes above the comment, because the comment now leads the entry. A gap between the
-		// comment and the key stays below the comment.
+		// The gap above the entry goes above the comment, because the comment now comes first.
+		// A gap between the comment and the key stays below the comment.
 		head = join(sepNone, leaf(blankLineBefore(n.Comment)), r.render(n.Comment), leaf("\n"+blankLineBefore(n.Key)))
 	} else {
 		head = leaf(blankLineBefore(n.Key))
@@ -472,14 +469,13 @@ func (r *Renderer) mappingValue(n *MappingValueNode) rendered {
 	}
 
 	if explicit {
-		// The ':' goes on its own line. Written inline as "? a: b", YAML reads
-		// the whole of "a: b" as the key.
+		// The ':' goes on its own line.
+		// In "? a: b", YAML reads the whole of "a: b" as the key.
 		//
-		// A comment written on that ':' line goes back on it. It has nowhere
-		// else: on the value it becomes a head comment and takes the slot a
-		// comment written under the ':' needs, and above the entry it collides
-		// with one written above the '?'. The line comment claims the rest of
-		// the line, so the value goes below whatever shape it is.
+		// A comment written on that ':' line goes back on it, because no other place works.
+		// On the value it would become a head comment, and take the slot of a comment written under the ':'.
+		// Above the entry it would collide with a comment written above the '?'.
+		// The comment takes the rest of the line, so a value of any shape goes below it.
 		var lineComment string
 		if r.comments && !n.LineComment.Blank() {
 			lineComment = " " + r.text(n.LineComment)
@@ -488,14 +484,13 @@ func (r *Renderer) mappingValue(n *MappingValueNode) rendered {
 		piece := r.render(n.Value)
 		value := r.value(n.Value, piece, lineComment != "")
 		if r.comments && standsAbove(n.Value) != nil && !value.empty() {
-			// As below: a value with a comment above it opens a line of its own.
+			// As for an implicit key below, a value with a comment above it starts on its own line.
 			value = r.below(n.Value, piece)
 		} else if lineComment != "" && !value.empty() && !value.leads {
-			// The comment claims the ':' line, so the value opens one of its
-			// own. Renderer.value lets a plain scalar share a commented key's
-			// line, which is right where the comment follows the value and
-			// wrong here, where it stands in front of it: the value would be
-			// written after a '#' and read back as part of the comment.
+			// The comment takes the rest of the ':' line, so the value starts on its own line.
+			// Renderer.value lets a plain scalar share the line of a commented key,
+			// which is right when the comment follows the value.
+			// Here the comment comes first, and the value would read back as part of it.
 			value = r.below(n.Value, piece)
 		}
 
@@ -504,30 +499,27 @@ func (r *Renderer) mappingValue(n *MappingValueNode) rendered {
 		return join(sepNone, head, body, r.footComment(n.FootComment))
 	}
 
-	// A comment on the key belongs after the ':', not before it: written where
-	// the key sits, it would be read back as part of the key.
+	// A comment on the key goes after the ':'.
+	// Before the ':', it would read back as part of the key.
 	comment := r.keyComment(n.Key)
 	piece := r.render(n.Value)
 	value := r.value(n.Value, piece, comment != "")
 	if r.comments && !value.empty() &&
 		(standsAbove(n.Value) != nil || (comment != "" && endsOnAComment(n.Value))) {
-		// The value opens a line of its own, for one of two reasons.
+		// The value starts on its own line in two cases.
 		//
-		// It carries a comment above it, which cannot be written after the ':':
-		// the value would then stand below the comment in column one, outside
-		// the mapping, and the document would not read back. "k:" over "  # c1"
-		// over "  v # c2" rendered "k: # c1" over "v # c2".
+		// First, when it has a comment above it, which cannot go after the ':'.
+		// The value would then be below the comment in column 0, outside the mapping,
+		// and the document would not read back: "k:" over "  # c1" over "  v # c2" would give "k: # c1" over "v # c2".
 		//
-		// Or the key carries a comment and the value already ends its line with
-		// one. Written after that, the key's comment met the value's, and two
-		// comments on one line come back as a single comment: "key: # Comment"
-		// over "        # lines" over "  value" rendered
-		// "key: value # lines # Comment".
+		// Second, when the key has a comment and the value already ends its line with one.
+		// Two comments on one line read back as a single comment:
+		// "key: # Comment" over "        # lines" over "  value" would give "key: value # lines # Comment".
 		value = r.below(n.Value, piece)
 	}
 	if comment == "" {
-		// A comment written on the key's line, above a block, is recorded on the
-		// block instead of on the key. It goes back where it was written.
+		// The parser records a comment on the key's line, above a block, on the block and not on the key.
+		// Put it back on the key's line.
 		comment, value = r.hoistBlockComment(n.Key, n.Value, value)
 	}
 
@@ -542,8 +534,8 @@ func (r *Renderer) mappingValue(n *MappingValueNode) rendered {
 
 	colon := r.colonAfter(n.Key)
 	if implicitKeyTooLong(key.text, colon) {
-		// Written as an explicit key, "? k" over ": v", which has no length limit. In a flow collection the line
-		// break becomes a space: "{? k : v}".
+		// Write an explicit key, "? k" over ": v", which has no length limit.
+		// In a flow collection the line break becomes a space: "{? k : v}".
 		return join(sepNone, head, leaf("? "), key, leaf("\n:"), inline, value, trailing,
 			r.footComment(n.FootComment))
 	}
@@ -554,42 +546,42 @@ func (r *Renderer) mappingValue(n *MappingValueNode) rendered {
 
 // implicitKey renders a key written before its ':' on one line.
 //
-// An implicit key cannot span lines, so a string that would render as a "|" block is written double-quoted, where a
-// line break is an escape. Flattened onto the key's line, "a\nb" came out as "|-   a   b: 1", which does not parse.
-// An explicit "? " key may still be a block: it takes the MappingKeyNode path.
+// An implicit key cannot span lines, so implicitKey double-quotes a string that would render as a "|" block,
+// and writes its line breaks as escapes.
+// Flattening the block onto the key's line would give "|-   a   b: 1" for "a\nb", which does not parse.
+// An explicit "?" key may still be a block, and takes the MappingKeyNode path.
 func (r *Renderer) implicitKey(key Node) string {
 	if s, ok := key.(*StringNode); ok && blockScalarHeader(s) != "" {
 		return strconv.Quote(s.Value)
 	}
 
-	// A collection key stays in flow style whatever the layout: on one line, a block collection reads as something
-	// else ("- a - b:").
+	// A collection key stays in flow style under every layout.
+	// On one line, a block collection reads as something else ("- a - b:").
 	return r.bare().flowing().inline(key)
 }
 
-// maxImplicitKey is the most characters YAML 1.2 lets an implicit key take, the key as written and the space before
-// its ':' together (productions 154 and 155). libyaml and the readers built on it, go.yaml.in/yaml/v3 among them,
-// reject a longer one, in a block mapping and in a flow mapping alike.
+// maxImplicitKey is the maximum length of an implicit key in YAML 1.2, in characters (productions 154 and 155).
+// It counts the key as written and the space before its ':'.
+// libyaml and the readers built on it, go.yaml.in/yaml/v3 among them,
+// reject a longer key in a block mapping and in a flow mapping.
 const maxImplicitKey = 1024
 
 // implicitKeyTooLong reports whether a key written as key, followed by colon, takes more than maxImplicitKey
 // characters before its ':'.
 func implicitKeyTooLong(key, colon string) bool {
 	if len(key)+len(colon)-1 <= maxImplicitKey {
-		// A character takes at least one byte, so a key this short in bytes is short enough.
+		// A character takes at least one byte, so this many bytes cannot hold too many characters.
 		return false
 	}
 
 	return utf8.RuneCountInString(key)+len(colon)-1 > maxImplicitKey
 }
 
-// colonAfter returns the ':' that closes a key, with the separating space the
-// key needs in front of it.
+// colonAfter returns the ':' that ends a key, with a space before it when the key needs one.
 //
-// An anchor name, an alias name and a tag shorthand may all contain ':', so a
-// key that ends on one absorbs the ':' written straight after it: "&a: v"
-// anchors "a:" over the scalar v, where "&a : v" anchors the empty key of a
-// mapping. Only the space separates the two readings.
+// An anchor name, an alias name and a tag shorthand may all contain ':',
+// so a key that ends with one absorbs a ':' written directly after it.
+// "&a: v" puts the anchor "a:" on the scalar v, and "&a : v" puts the anchor "a" on the empty key of a mapping.
 func (r *Renderer) colonAfter(key Node) string {
 	if r.absorbsColon(key) {
 		return " :"
@@ -600,7 +592,7 @@ func (r *Renderer) colonAfter(key Node) string {
 func (r *Renderer) absorbsColon(n Node) bool {
 	switch nn := n.(type) {
 	case *AliasNode:
-		// An alias is its name and nothing else.
+		// An alias always ends with its name.
 		return true
 	case *AnchorNode:
 		return r.endsOnProperty(nn.Value)
@@ -610,9 +602,8 @@ func (r *Renderer) absorbsColon(n Node) bool {
 	return false
 }
 
-// endsOnProperty reports whether a property's node leaves the property itself
-// last on the line -- because the node is the empty scalar, or because it is
-// another property in the same position.
+// endsOnProperty reports whether a property with the value n ends its line.
+// It does when n is the empty scalar, or another property that ends its line.
 func (r *Renderer) endsOnProperty(n Node) bool {
 	if n == nil {
 		return true
@@ -624,16 +615,16 @@ func (r *Renderer) endsOnProperty(n Node) bool {
 	switch n.(type) {
 	case *MappingNode, *MappingValueNode, *MappingKeyNode, *SequenceNode, *AnchorNode, *TagNode:
 		// A collection always writes its brackets or its entries, and an anchor or a tag its name.
-		// Rendering it to find out doubles the cost for each key nested in a key.
+		// Rendering n to check would double the cost for each key nested in a key.
 		return false
 	}
 
 	return r.bare().text(n) == ""
 }
 
-// hoistBlockComment takes a block collection's own leading comment off the
-// front of its rendered value, so that the caller can put it back on the key's
-// line. It returns the comment and what is left of the value.
+// hoistBlockComment removes a block collection's leading comment from the start of its rendered value,
+// so that the caller can put it back on the key's line.
+// It returns the comment and the rest of the value.
 func (r *Renderer) hoistBlockComment(key, n Node, value rendered) (string, rendered) {
 	if !r.comments || !value.leads {
 		return "", value
@@ -655,19 +646,19 @@ func (r *Renderer) hoistBlockComment(key, n Node, value rendered) (string, rende
 		}
 		comment, wasInFlow = firstAbove(node.IsFlowStyle, node.Comment, node.StartComment), node.IsFlowStyle
 	}
-	// A flow collection written in block style by LayoutBlock: its first comment goes on the key's line wherever the
-	// source had it, "a: [" over "x" over "] # c" as "a: # c". A group of several comments stays above the entries.
+	// LayoutBlock writes a flow collection in block style.
+	// Its first comment then goes on the key's line, wherever the source had it:
+	// "a: [" over "x" over "] # c" gives "a: # c".
+	// A group of several comments stays above the entries.
 	toKeyLine := wasInFlow && !comment.Blank() && len(comment.Comments) == 1
 	if !toKeyLine && (comment.Blank() || !sameLine(comment, key)) {
-		// Written on its own line above the block, it is a comment on the block
-		// and stays there.
+		// The comment is on its own line above the block, so it stays there.
 		return "", value
 	}
 
-	// The comment is the block's first line, wherever value() indented it to.
-	// Dropping a line means reading the text, which is the one place the pieces
-	// have to be flattened early. It costs the subtree, and only for a block
-	// whose own comment was written on the key's line.
+	// The comment is the block's first line, with the indentation that value() gave it.
+	// Removing a line needs the text, so this is the one place that flattens the pieces early.
+	// It costs the subtree, and only for a block whose own comment was written on the key's line.
 	_, rest, found := strings.Cut(value.string()[1:], "\n")
 	if !found {
 		return "", value
@@ -678,14 +669,12 @@ func (r *Renderer) hoistBlockComment(key, n Node, value rendered) (string, rende
 
 // sameLine reports whether two nodes were written on the same source line.
 //
-// A node built in code rather than read from a document has no line. Nothing
-// separates it from its neighbors, so it counts as sharing theirs: a comment
-// attached by a caller was attached to that entry, not to a line of its own.
+// A node built in code has no line, and sameLine returns true for it:
+// a caller who attaches a comment attaches it to that entry, and not to a line of its own.
 func sameLine(a, b Node) bool {
 	ta, tb := a.GetToken(), b.GetToken()
-	// Line counts from 1, so a zero line is a token the encoder built rather
-	// than one read from a document. Nothing is known about where it stands, so
-	// it is taken to stand where the other one does.
+	// Line counts from 1, so line 0 means that the encoder built the token.
+	// Its position is unknown, so assume it is on the other node's line.
 	if ta == nil || tb == nil || ta.Position.Line == 0 || tb.Position.Line == 0 {
 		return true
 	}
@@ -706,17 +695,11 @@ func (r *Renderer) keyComment(key Node) string {
 	return r.text(comment)
 }
 
-// value renders what follows a "key:", including the space or newline that
-// separates it. It returns "" for an absent value.
-//
-// keyCommented reports whether the key carries a comment. A key comment takes
-// the rest of the line: a collection that would otherwise sit beside its key goes below it so
-// that the comment stays next to the key it belongs to.
 // alias renders n as the node its anchor names.
 //
-// An anchor whose node holds the alias would render forever, so a name already
-// being rendered falls back to the reference: "&a1 [*a1]" renders the inner
-// alias as "*a1" instead of exhausting the stack.
+// It writes the alias as a reference when its name is already being rendered.
+// Otherwise an anchor whose node holds the alias would render forever:
+// in "&a1 [*a1]", the inner alias renders as "*a1".
 func (r *Renderer) alias(n *AliasNode) string {
 	name := n.Value.GetToken().Value
 	target := r.aliasTarget(n, name)
@@ -730,13 +713,12 @@ func (r *Renderer) alias(n *AliasNode) string {
 	return r.text(target)
 }
 
-// deref returns the node an alias names, for the layout checks below that
-// test the shape of a value -- whether it fits on the key's line, whether it
-// is a block sequence, whether it carries its own indentation. An alias renders
-// as its target, so those checks examine the target.
+// deref returns the node an alias names, or n itself when it is not an alias or has no target.
+// An alias renders as its target, so the layout checks below must examine the target:
+// whether a value fits on the key's line, whether it is a block sequence, whether it carries its own indentation.
 //
-// It resolves one step and does not guard against a cycle: rendering goes
-// through [Renderer.alias], which does, and one step is enough to find the shape.
+// It resolves one step, which is enough to find the shape, and does not guard against a cycle.
+// [Renderer.alias] does the rendering and has that guard.
 func (r *Renderer) deref(n Node) Node {
 	alias, ok := n.(*AliasNode)
 	if !ok || r.aliasTargets == nil {
@@ -753,11 +735,10 @@ func (r *Renderer) deref(n Node) Node {
 // aliasTarget returns the node an alias names, from the anchors the caller
 // passed or from the alias itself.
 //
-// The parser fills [AliasNode.Target] where the alias stands, so a node
-// rendered on its own carries what its aliases name even when the caller's
-// table was built from something else -- the decoder hands a custom
-// UnmarshalYAML one node and the anchors of the whole file, and an alias whose
-// anchor stood outside that node was in neither.
+// The parser sets [AliasNode.Target],
+// so a node rendered on its own can resolve its aliases even when the caller's anchors came from somewhere else.
+// The decoder passes a custom UnmarshalYAML one node and the anchors of the whole file,
+// and without Target an alias whose anchor is outside that node may be in neither.
 func (r *Renderer) aliasTarget(n *AliasNode, name string) Node {
 	if target := r.aliasTargets[name]; target != nil {
 		return target
@@ -767,6 +748,10 @@ func (r *Renderer) aliasTarget(n *AliasNode, name string) Node {
 }
 
 // value places text, the rendering of n, after the ':' of its key or on the lines below.
+// The result includes the space or the line break that separates it from the ':', and is empty for an absent value.
+//
+// keyCommented reports whether the key has a comment, which takes the rest of the key's line.
+// A collection that would fit beside its key then goes below it, so that the comment stays next to its key.
 func (r *Renderer) value(n Node, text rendered, keyCommented bool) rendered {
 	if n == nil || text.empty() {
 		return rendered{}
@@ -776,44 +761,35 @@ func (r *Renderer) value(n Node, text rendered, keyCommented bool) rendered {
 	spansLines := text.spans
 	collection := isCollection(shape)
 
-	// A flow collection fits on the key's line only while it stays on one line.
-	// A comment forces it onto several, and then the lines below it carry no
-	// indentation of their own: its closing bracket would land in column one,
-	// outside the mapping it belongs to, and the document it wrote would not
-	// read back.
+	// A flow collection fits on the key's line only if it takes one line.
+	// A comment inside it forces it onto several, and the lines after the first have no indentation of their own.
+	// Its closing bracket would then be in column 0, outside its mapping, and the document would not read back.
 	//
-	// A commented key also sends a value written over several lines below it,
-	// whatever kind of node stands at the top of them. fitsOnKeyLine returns
-	// true for an anchor and a tag, since they carry their own value and set
-	// their own shape -- but the comment takes the rest of the key's line, so what
-	// follows cannot start there. Kept on it, the comment was pushed past the
-	// whole value and came back on the last line of it: "k: # c1" over "&a2"
-	// over "- 1" rendered as "k: &a2" over "- 1 # c1", and where the last entry
-	// was a block scalar the comment landed inside its content and changed the
-	// value.
+	// When the key has a comment, a value of several lines also goes below it, whatever its first node.
+	// fitsOnKeyLine returns true for an anchor and a tag, but the comment takes the rest of the key's line.
+	// Without this, the comment would go after the last line of the value:
+	// "k: # c1" over "&a2" over "- 1" would give "k: &a2" over "- 1 # c1".
+	// When the last entry is a block scalar, the comment would go inside its content and change the value.
 	if r.fitsOnKeyLine(shape) && (!collection || !spansLines) &&
 		(!keyCommented || (!collection && !spansLines)) {
 		return text.afterSpace()
 	}
 	if sequence, ok := shape.(*SequenceNode); ok && !r.flowsInline(sequence.IsFlowStyle) && !r.indentSequence {
-		// A block sequence under a mapping key sits at the key's own
-		// indentation unless asked otherwise: "key:" then "- item" in column
-		// one of the key's level. Both layouts are legal; this is the one YAML
-		// is usually written in. A flow sequence is not laid out this way: it
-		// is a value like any other and indents under its key.
+		// Without indentSequence, a block sequence under a mapping key takes the key's own indentation:
+		// "- item" goes in the column of "key:".
+		// Both layouts are legal, and this one is the more common.
+		// A flow sequence is a value like any other, and is indented under its key.
 		return join(sepNone, leaf("\n"), text)
 	}
-	// A header that states a width opens a line of its own, one level in from the key.
+	// The value starts on its own line, one level in from the key, so a header that states a width counts from there.
 	text = r.liftedFrom(n, text, r.indent)
 
 	return join(sepNone, leaf("\n"), text.indentedBy(r.indent))
 }
 
-// below places text, the rendering of n, on a line of its own, indented under
-// whatever introduced it.
+// below places text, the rendering of n, on a line of its own, indented under the marker or the key before it.
 //
-// A block sequence sits at its key's own indentation unless asked otherwise,
-// which is the one shape that does not take the extra level.
+// Without indentSequence, a block sequence takes its key's own indentation and no extra level.
 func (r *Renderer) below(n Node, text rendered) rendered {
 	text = r.liftedFrom(n, text, r.indent)
 	if sequence, ok := r.deref(n).(*SequenceNode); ok && !r.flowsInline(sequence.IsFlowStyle) && !r.indentSequence {
@@ -823,8 +799,8 @@ func (r *Renderer) below(n Node, text rendered) rendered {
 	return join(sepNone, leaf("\n"), text.indentedBy(r.indent))
 }
 
-// fitsOnKeyLine reports whether a value belongs after its key on the same line.
-// Everything that renders as a block of its own goes below it instead.
+// fitsOnKeyLine reports whether a value goes after its key on the same line.
+// It returns false for a value that renders as a block, which goes below the key.
 func (r *Renderer) fitsOnKeyLine(n Node) bool {
 	switch node := n.(type) {
 	case *MappingNode:
@@ -832,21 +808,20 @@ func (r *Renderer) fitsOnKeyLine(n Node) bool {
 	case *SequenceNode:
 		return r.flowsInline(node.IsFlowStyle) || len(node.Values) == 0
 	case *AnchorNode, *TagNode, *LiteralNode:
-		// These carry their own value, which may itself be a block; they decide
-		// their own shape, and start on the key's line either way.
+		// An anchor or a tag may have a block as its value, but all three start on the key's line.
 		return true
 	default:
 		return true
 	}
 }
 
-// quotedIfColonEnds returns n with a plain scalar ending in ':' turned single-quoted, under the anchors and tags
-// written on it, and n itself otherwise.
+// quotedIfColonEnds returns n with a single-quoted scalar when n is a plain scalar that ends in ':'.
+// It looks through the anchors and tags on the scalar, and returns n itself in every other case.
 //
-// A "?" key is followed by its ':', on the next line in a block and after a space in a flow collection, where the
-// line break turns into one. A plain "a:" followed by a space ends at its own ':': "{? a:: 1}" was written
-// "{? a: : 1}", which reads the key "a" and then a stray ':'. A plain scalar ending in ':' resolves to a string, so
-// "'a:'" holds the same value.
+// The ':' of a "?" key comes on the next line in a block, and after a space in a flow collection.
+// A plain "a:" followed by a space ends at its own ':'.
+// Written plain, "{? a:: 1}" would give "{? a: : 1}", which reads as the key "a" and a stray ':'.
+// A plain scalar ending in ':' resolves to a string, so "'a:'" holds the same value.
 func quotedIfColonEnds(n Node) Node {
 	switch nn := n.(type) {
 	case *StringNode:
@@ -895,9 +870,9 @@ func (r *Renderer) mappingKey(n *MappingKeyNode) rendered {
 		return leaf(above + n.Start.Value)
 	}
 	if own := n.GetComment(); r.comments && !own.Blank() && !carriesOwnIndent(r.deref(n.Value)) {
-		// The parse leaves the comment closing the "?" line on the "?" when the key's node holds a comment of its
-		// own: "? # c8" over "  # c9" over "  - a". It goes back on that line, and the key opens below it. Left out,
-		// the rendering lost it.
+		// The parser leaves the comment of the "?" line on the "?" when the key's node has a comment of its own,
+		// as in "? # c8" over "  # c9" over "  - a".
+		// Write it back on that line, with the key below it, or the rendering would lose it.
 		gap := ""
 		if piece.leads {
 			gap, piece = "\n", piece.withoutLead()
@@ -906,19 +881,17 @@ func (r *Renderer) mappingKey(n *MappingKeyNode) rendered {
 		return join(sepNone, leaf(above+n.Start.Value+" "+r.text(own)+"\n"+gap), piece.indentedBy(r.indent))
 	}
 	if value.leads {
-		// The key opens below its "?" with a blank line between, and a blank
-		// line is two breaks: one ends the "?"'s own line and one is the gap.
-		// Written with the single break the entry carries, the gap was lost and
-		// the next rendering pulled the key back up onto the "?" line, so the
-		// document moved on every pass.
+		// The key starts below its "?", after a blank line.
+		// That takes two breaks: one ends the line of the "?" and the other is the blank line.
+		// With only the one the entry carries, the blank line would be lost,
+		// and the next rendering would move the key up to the "?" line, so the text would change on every pass.
 		return join(sepNone, leaf(above+n.Start.Value+" "), leaf("\n"), value)
 	}
 
 	return join(sepNone, leaf(above+n.Start.Value+" "), value)
 }
 
-// entry renders a node placed after a marker that occupies the start of its
-// line -- "- " or "? " -- indenting its continuation lines to sit under it.
+// entry renders a node after a marker that starts its line, "- " or "? ", and indents the later lines to sit under it.
 func (r *Renderer) entry(n Node) rendered { return r.entryOf(n, r.render(n)) }
 
 // entryOf is entry for a caller that holds piece, the rendering of n.
@@ -928,33 +901,29 @@ func (r *Renderer) entryOf(n Node, piece rendered) rendered {
 	}
 
 	if piece.leads {
-		// A blank line ends the marker's line, so what follows does not stand
-		// after the marker: it opens a line of its own and takes the
-		// indentation every other line under the marker takes. Written as a
-		// hanging indent it would land in column one, outside the key it
-		// belongs to -- "?" over a blank line over a mapping would come back as
-		// two entries of the document instead of one key, and the rendered text
-		// would not read as the document that was parsed.
+		// A blank line ends the marker's line, so the node starts on its own line,
+		// and takes the same indentation as every other line under the marker.
+		// With a hanging indent, its first line would be in column 0, outside the key it belongs to:
+		// "?" over a blank line over a mapping would read back as two entries of the document, and not as one key.
 		return join(sepNone, leaf("\n"), piece.withoutLead().indentedBy(r.indent))
 	}
 
-	// The marker already holds the first line, so the piece is written where it
-	// left off and only the lines under it take the indentation: the writer
-	// puts the padding in at each line break.
+	// The first line goes after the marker, so only the later lines take the indentation.
+	// The writer adds the padding at each line break.
 	//
-	// The lines under it hang by the marker's width, not by the indent: the
-	// first line starts after "- ", and a mapping or a sequence written there
-	// has its later lines in that same column. Hung by an indent of 4, "- a: 1"
-	// over "    b: 2" put b deeper than a, and the document did not read back.
+	// The later lines hang by the marker's width and not by the indent.
+	// The first line starts after "- ", and the later lines of a mapping or a sequence must be in that same column.
+	// With an indent of 4, "- a: 1" over "    b: 2" would put b deeper than a, and would not read back.
 	return piece.hangingBy(markerWidth)
 }
 
-// sequenceEntry places piece, the rendering of n, after a "- ", and reports whether it opened on a blank line,
-// which the caller writes above the "- ".
+// sequenceEntry places piece, the rendering of n, after a "- ".
+// It reports whether piece started with a blank line, which the caller writes above the "- ".
 //
-// [Renderer.entry] keeps that blank line after the marker and indents what follows by the indent, as a "?" key
-// needs. Moved above the "- ", the text stands after the dash again and hangs by the marker's width. Indented by 4,
-// a blank line over "- ? a" over "  : 1" came back with the ':' two columns past the '?', and did not parse.
+// [Renderer.entry] keeps that blank line after the marker and indents the text by the indent, as a "?" key needs.
+// Here the blank line moves above the "- ", so the text follows the dash and hangs by the marker's width.
+// With an indent of 4, a blank line over "- ? a" over "  : 1" would put the ':' two columns past the '?',
+// and would not parse.
 func (r *Renderer) sequenceEntry(n Node, piece rendered) (rendered, bool) {
 	if carriesOwnIndent(r.deref(n)) {
 		if piece.leads {
@@ -970,9 +939,10 @@ func (r *Renderer) sequenceEntry(n Node, piece rendered) (rendered, bool) {
 	return piece.hangingBy(markerWidth), false
 }
 
-// commentsAbove returns the comments a block collection writes above its entries. A collection parsed in flow style
-// and written in block style by [LayoutBlock] has two: start, written after its opening bracket, then comment,
-// written after its closing one. They keep that order.
+// commentsAbove returns the comments a block collection writes above its entries.
+// A collection parsed in flow style and written in block style by [LayoutBlock] has two:
+// start, from the line of its opening bracket, and comment, from after its closing one.
+// They keep that order.
 func (r *Renderer) commentsAbove(flowStyle bool, comment, start *CommentGroupNode) []rendered {
 	groups := []*CommentGroupNode{comment, start}
 	if flowStyle {
@@ -1025,14 +995,14 @@ func (r *Renderer) sequence(n *SequenceNode) rendered {
 		lines = append(lines, r.commentsAbove(n.IsFlowStyle, n.Comment, n.StartComment)...)
 	}
 	for i, value := range n.Values {
-		// A comment group on a block scalar has no room on the "- " line.
+		// A comment group on a block scalar does not fit on the "- " line.
 		er, above := r, ""
 		if lit, group := r.unhoisted(value); lit != nil {
 			er, above = r.hoisting(lit), r.commentGroup(group)+"\n"
 		}
 
-		// A blank line inside an entry surfaces as a leading break on the
-		// entry's own text. It belongs above the "- ", not after it.
+		// A blank line above the value appears as a leading break in the entry's text.
+		// It goes above the "- ", and not after it.
 		piece := er.render(value)
 		entry, lifted := er.sequenceEntry(value, piece)
 		comment := r.entryLineComment(n, i)
@@ -1042,8 +1012,7 @@ func (r *Renderer) sequence(n *SequenceNode) rendered {
 		}
 		if head := headOf(n, i); r.comments && !head.Blank() {
 			if blank == "" {
-				// The entry's own token follows the comment, so the gap the
-				// author left shows up above the comment instead.
+				// The entry's own token follows the comment, so the author's blank line is recorded on the comment.
 				blank = blankLineBefore(head)
 			}
 			lines = append(lines, join(sepNone, leaf(blank), r.render(head)))
@@ -1054,30 +1023,21 @@ func (r *Renderer) sequence(n *SequenceNode) rendered {
 		}
 		if comment != "" && (carriesOwnIndent(value) ||
 			!r.fitsOnKeyLine(value) || entry.spans || endsOnAComment(value)) {
-			// Everything after the '#' is commented out, so a value that would
-			// share the dash's line goes below it instead.
+			// A comment takes the rest of the dash's line, so a value that does not fit before it goes below.
 			//
-			// A block scalar goes below it too. Kept on the dash's line, it had
-			// the comment written after the whole entry, which is after its last
-			// line of content: "- # c" over "  |2-" over "   x" came back as
-			// "- |2-" over "   x # c" and read " x # c". Below the dash, a width
-			// its header states counts from the sequence, as Renderer.lifted
-			// has it.
+			// A block scalar goes below it too.
+			// On the dash's line, the comment would go after the last line of the scalar's content:
+			// "- # c" over "  |2-" over "   x" would give "- |2-" over "   x # c", whose value is " x # c".
+			// Below the dash, a width that the header states counts from the sequence: see Renderer.lifted.
 			//
-			// fitsOnKeyLine returns true for an anchor and a tag, which carry
-			// their own value and set their own shape, so a property standing on a
-			// block kept the dash's line and the comment was written after the
-			// whole entry -- on the last line of it. "- # c" over "&a2" over a
-			// mapping holding a folded scalar came back with the comment inside
-			// the scalar's content. The same shape under a mapping key is
-			// Renderer.value's to place.
+			// entry.spans catches an anchor or a tag on a block, since fitsOnKeyLine returns true for both.
+			// On the dash's line, the comment would go after the last line of the block:
+			// "- # c" over "&a2" over a mapping with a folded scalar would put the comment inside the scalar's content.
+			// Renderer.value handles the same shape under a mapping key.
 			//
-			// endsOnAComment is the other way it goes wrong: a value carrying a
-			// comment of its own ends its line with one, and the entry's
-			// comment written after that met it. Two comments on one line come
-			// back as a single comment, "#" inside one being ordinary text, so
-			// "- # c1" over "  &a q # c2" lost one to
-			// "- &a q # c2 # c1".
+			// endsOnAComment catches a value that ends its line with a comment of its own.
+			// Two comments on one line read back as a single comment:
+			// "- # c1" over "  &a q # c2" would give "- &a q # c2 # c1", and lose one.
 			lines = append(lines,
 				leaf(blank+above+"-"+comment),
 				er.liftedFrom(value, piece, r.indent).indentedBy(r.indent))
@@ -1093,27 +1053,26 @@ func (r *Renderer) sequence(n *SequenceNode) rendered {
 	return joinAll(sepBreak, lines)
 }
 
-// entryGap returns the blank line the author left above entry i of n, value,
-// where no head comment is rendered to carry it.
+// entryGap returns the blank line the author left above entry i of n, when no head comment is rendered to carry it.
+// value is the entry's value.
 //
-// commented says a comment stands on the entry's '-' line. A blank line above the value then lies below that
-// comment, inside the entry, and is dropped, as it is after "a: # c" or a bare "-". Written above the '-', "- # c"
-// over a blank over "  e" came back as a blank line over "- e # c": a leading break at the head of a document, which
-// the next parse dropped, so the first render did not settle.
+// commented reports whether the entry's '-' line has a comment.
+// A blank line above the value is then inside the entry, below that comment,
+// and entryGap drops it, as the renderer does after "a: # c" or a bare "-".
+// Writing it above the '-' would change the text on the next render:
+// "- # c" over a blank over "  e" would give a blank line over "- e # c",
+// and the next parse would drop that leading break.
 func (r *Renderer) entryGap(n *SequenceNode, i int, value Node, head *CommentGroupNode, commented bool) string {
-	// A head comment the caller removed still records where the author left
-	// a gap, and nothing else records it: the entry's own token stands
-	// under the comment, not under the blank line.
+	// A head comment that the caller removed still records the author's gap, and nothing else does:
+	// the entry's own token is below the comment, and not below the blank line.
 	if r.comments && head != nil {
 		if blank := blankAboveComment(head); blank != "" {
 			return blank
 		}
 	}
-	// Only a block collection reports a gap of its own. For anything else the
-	// sequence reads it off the entry's first token, falling back to the '-'.
-	// An empty entry has no token of its own to read: ": &1" over a blank over
-	// "-" over "? \"\"" wrote the '-' with nothing above it and lost the
-	// author's blank line.
+	// Read the gap from the entry's first token, and then from the '-'.
+	// An empty entry has no token of its own, so its gap is only on the '-':
+	// without that fallback, ": &1" over a blank over "-" over "? \"\"" would lose the blank line.
 	if commented {
 		return entryBlankLine(n, i)
 	}
@@ -1133,14 +1092,12 @@ func headOf(n *SequenceNode, i int) *CommentGroupNode {
 	return n.ValueHeadComments[i]
 }
 
-// blankAboveComment returns the blank line an author left above a comment group,
-// reading the group's first comment whether or not it is still written.
+// blankAboveComment returns the blank line the author left above a comment group, or "".
+// It reads the group's first comment, even when that comment is removed.
 //
-// CommentGroupNode.GetToken reads only the comments still written, which every
-// other renderer path needs. Here the group has been emptied by
-// [CommentNode.Remove] and the gap the author left above it is still the
-// document's: "- a" over a blank over "# head" over "- b" keeps its blank line
-// when the comment goes.
+// CommentGroupNode.GetToken reads only the comments still written, which the rest of the renderer needs.
+// Here [CommentNode.Remove] has emptied the group, and the gap above it still belongs to the document:
+// "- a" over a blank over "# head" over "- b" keeps its blank line when the comment is removed.
 func blankAboveComment(c *CommentGroupNode) string {
 	if c == nil || len(c.Comments) == 0 {
 		return ""
@@ -1167,10 +1124,8 @@ func entryBlankLine(n *SequenceNode, i int) string {
 
 // entryLineComment returns the comment written on the entry's own line.
 //
-// It is recorded on the entry instead of on its value, because an entry whose
-// value is written below it -- or is not written at all -- has nothing on that
-// line to carry it. Only the entries hold it, so a renderer that does not read
-// them drops the comment.
+// The entry holds this comment because its value may be on a line below, or absent.
+// No other node holds it, so a renderer that does not read the entries drops it.
 func (r *Renderer) entryLineComment(n *SequenceNode, i int) string {
 	if !r.comments || i >= len(n.Entries) || n.Entries[i] == nil {
 		return ""
@@ -1185,28 +1140,23 @@ func (r *Renderer) entryLineComment(n *SequenceNode, i int) string {
 }
 
 func (r *Renderer) anchor(n *AnchorNode) string {
-	// The name is rendered without its comment, and the comment is put back at
-	// the end of the line with the anchor's own.
+	// Render the name without its comment, and put the comment at the end of the line with the anchor's own.
 	//
-	// A comment written beside an anchor is hung on the name, and rendering the
-	// name with it wrote the comment into the marker: "&a # beside" over "  q"
-	// became "&a # beside q", so the value stood inside the comment and the
-	// document read back as null. The tag below never had this: its comment
-	// reaches it through the value, not through a name.
+	// The parser puts a comment written beside an anchor on the name.
+	// Rendering the name with it would put the value inside the comment:
+	// "&a # beside" over "  q" would give "&a # beside q", which reads back as null.
+	// A tag does not need this, because its comment comes with the value.
 	own := firstComment(n.Comment, n.Name.GetComment())
 
 	return r.withOwnComment(own, r.prefixed("&"+r.bare().text(n.Name), n.Value, own))
 }
 
-// firstComment returns whichever of two comment groups is present, preferring
-// the first. Two comments cannot share the end of one line: written there they
-// come back as a single comment, "#" inside one being ordinary text.
-// blockComment returns the comment a block scalar writes on its header's line: its own, then the one set on its
-// content.
+// blockComment returns the comment a block scalar writes on its header's line:
+// its own, then the one set on its content.
 //
-// A block scalar's content is text with no line of its own, so a comment set on [LiteralNode.Value] is written
-// as the block scalar's. The parser never puts one there; a caller may. Where both hold a comment, both are
-// written, one line each, which is a group too long for the header's line.
+// The content of a block scalar is text, so a comment set on [LiteralNode.Value] is written as the scalar's own.
+// The parser never sets one there, but a caller may.
+// When both have a comment, blockComment returns both as one group, which is too long for the header's line.
 func blockComment(n *LiteralNode) *CommentGroupNode {
 	var content *CommentGroupNode
 	if n.Value != nil {
@@ -1223,6 +1173,9 @@ func blockComment(n *LiteralNode) *CommentGroupNode {
 	return &CommentGroupNode{Comments: append(append([]*CommentNode{}, n.Comment.Comments...), content.Comments...)}
 }
 
+// firstComment returns own, or borrowed when own writes nothing.
+//
+// Two comments cannot share the end of one line: they read back as a single comment.
 func firstComment(own, borrowed *CommentGroupNode) *CommentGroupNode {
 	if !own.Blank() {
 		return own
@@ -1233,29 +1186,24 @@ func firstComment(own, borrowed *CommentGroupNode) *CommentGroupNode {
 
 func (r *Renderer) tag(n *TagNode) string {
 	if n.Implicit {
-		// The parse resolved a type the document left implicit, so the document
-		// holds no tag to write back. See TagNode.Implicit.
+		// The parser resolved this type and the document has no tag, so write none.
+		// See TagNode.Implicit.
 		return r.withOwnComment(n.Comment, r.text(n.Value))
 	}
 
 	return r.withOwnComment(n.Comment, r.prefixed(n.Start.Value, n.Value, n.Comment))
 }
 
-// withOwnComment puts a property's own comment back at the end of the line the
-// property ends.
+// withOwnComment writes a property's own comment at the end of the property's line, the first line of text.
 //
-// An anchor and a tag both reach a comment written beside them through the node
-// they render -- the name for an anchor, the value for a tag -- and both may
-// also carry one on the property node itself. Rendering only the marker dropped
-// that one: "!!null # c1" and "- &a2 !!seq # c2" came back without theirs,
-// while "!!null null # c1" kept one because the comment had been hung on the
-// scalar instead. An anchor lost the comment newMappingValueNode hangs there
-// for an explicit key, so "? a" over ": # c3" over "  &a2 v" wrote no comment
-// at all.
+// A comment beside an anchor is usually on its name, and one beside a tag on its value.
+// The property node may also carry one itself, and rendering only the marker would drop it.
+// "!!null # c1" and "- &a2 !!seq # c2" have such a comment, while in "!!null null # c1" it is on the scalar.
+// newMappingValueNode also puts one on an anchor that is the value of an explicit key,
+// as in "? a" over ": # c3" over "  &a2 v".
 //
-// The first line is the property's, whatever follows: a property ending its
-// line has either no value or a block written underneath, and one with a value
-// beside it carries no comment of its own.
+// The comment always fits on the first line.
+// A property with a comment of its own has either no value or a block below it, and never a value beside it.
 func (r *Renderer) withOwnComment(comment *CommentGroupNode, text string) string {
 	if !r.comments || comment.Blank() {
 		return text
@@ -1270,16 +1218,17 @@ func (r *Renderer) withOwnComment(comment *CommentGroupNode, text string) string
 	return head + "\n" + rest
 }
 
-// prefixed renders a node introduced by a marker -- an anchor name or a tag --
-// which sits on its own line when what follows is a block.
-// own is the comment withOwnComment will put back at the end of the marker's
-// line, and controls whether the value may share that line.
+// prefixed renders a node after its marker, an anchor name or a tag.
+// The marker is on its own line when the value is a block.
+// own is the comment that withOwnComment writes at the end of the marker's line,
+// and decides whether the value may share that line.
 func (r *Renderer) prefixed(marker string, value Node, own *CommentGroupNode) string {
 	return r.prefixedAt(marker, value, own, 0)
 }
 
-// prefixedAt is [Renderer.prefixed] for a marker whose line starts lift
-// columns in from the node enclosing it. See [Renderer.lifted].
+// prefixedAt does the work of [Renderer.prefixed] for a marker
+// whose line starts lift columns in from the enclosing node.
+// See [Renderer.lifted].
 func (r *Renderer) prefixedAt(marker string, value Node, own *CommentGroupNode, lift int) string {
 	if value == nil {
 		return marker
@@ -1288,9 +1237,9 @@ func (r *Renderer) prefixedAt(marker string, value Node, own *CommentGroupNode, 
 
 	var text string
 	if lift > 0 {
-		// A marker does not enclose what it names: "&a |2" is still the
-		// enclosing node's child, and the width its header states is counted
-		// from the same place.
+		// A marker does not enclose its value.
+		// In "&a |2", the scalar is still a child of the enclosing node,
+		// and the width in its header counts from that node.
 		text = r.lifted(value, lift).string()
 	} else {
 		text = r.text(value)
@@ -1306,16 +1255,14 @@ func (r *Renderer) prefixedAt(marker string, value Node, own *CommentGroupNode, 
 		return marker + "\n" + r.indented(text)
 	}
 	if r.comments && (standsAbove(value) != nil || (own != nil && endsOnAComment(value))) {
-		// The value cannot share the marker's line, for one of two reasons.
-		// Either text opens with the comment written above the value, which
-		// beside the marker lands on the marker's line and swallows the
-		// marker's own comment -- "- !foo # c2" over "# c3" over "\"rqSb\"" came
-		// back as "- !foo # c3 # c2". Or the value ends on a comment and the
-		// marker carries one too, which put both onto one line the other way
-		// round: "- &a1 # c2" over "K # c3" came back as "- &a1 K # c3 # c2".
-		// A comment runs to the end of its line, so either way the next read
-		// takes the two for one. A property may stand on its own line with its
-		// node underneath.
+		// The value cannot share the marker's line in two cases.
+		// First, when it has a comment above it,
+		// which would go on the marker's line and absorb the marker's own comment:
+		// "- !foo # c2" over "# c3" over "\"rqSb\"" would give "- !foo # c3 # c2".
+		// Second, when the value ends with a comment and the marker has one too:
+		// "- &a1 # c2" over "K # c3" would give "- &a1 K # c3 # c2".
+		// A comment runs to the end of its line, so the two would read back as one.
+		// A property may be on its own line, with its node below.
 		if statesWidth(value) {
 			text = r.lifted(value, lift+r.indent).string()
 		}
@@ -1347,17 +1294,17 @@ func (r *Renderer) startsBlock(n Node) bool {
 	}
 }
 
-// documentBody renders what a document holds.
+// documentBody renders the body of a document.
 //
-// A document encloses nothing: the spec gives its node an indentation of -1,
-// so a block scalar written one column in states a width of two. See
-// [Renderer.lifted].
+// The spec gives a document's node an indentation of -1,
+// so a block scalar whose content is one column in states a width of two.
+// See [Renderer.lifted].
 func (r *Renderer) documentBody(n Node) rendered {
 	return r.fromMargin(n).lifted(n, 1)
 }
 
-// withMargin returns a Renderer whose next node starts in column 0 or not. See
-// [Renderer.atMargin].
+// withMargin returns a Renderer with atMargin set to on.
+// See [Renderer.atMargin].
 func (r *Renderer) withMargin(on bool) *Renderer {
 	if r.atMargin == on {
 		return r
@@ -1375,16 +1322,14 @@ func isQuoted(n *StringNode) bool {
 		(n.Token.Type == token.SingleQuoteType || n.Token.Type == token.DoubleQuoteType)
 }
 
-// readsAsMarker reports whether n is a plain one-line scalar whose text opens
-// with "---" or "...", which written plain in column 0 reads back as a document
-// marker.
+// readsAsMarker reports whether n is a plain one-line scalar whose text starts with a "---" or "..." marker.
+// Written plain in column 0, it would read back as a document marker.
 func readsAsMarker(n *StringNode) bool {
 	return blockScalarHeader(n) == "" && !isQuoted(n) && startsWithDocumentMarker(n.Value)
 }
 
-// quotedMarker returns n single-quoted, with its comment where comments is set.
-// Single quotes keep the value and its type: a scalar opening with "---" or
-// "..." resolves to a string either way.
+// quotedMarker returns n single-quoted, with its comment when comments is true.
+// Single quotes keep the value and its type, because a scalar that starts with "---" or "..." is always a string.
 func quotedMarker(n *StringNode, comments bool) string {
 	quoted := "'" + strings.ReplaceAll(n.Value, "'", "''") + "'"
 	if comments && !n.Comment.Blank() {
@@ -1394,13 +1339,12 @@ func quotedMarker(n *StringNode, comments bool) string {
 	return quoted
 }
 
-// startsWithDocumentMarker reports whether value, written plain at the start of
-// a line, reads as a "---" or "..." marker: three dashes or three dots followed
-// by a blank or by nothing.
+// startsWithDocumentMarker reports whether value, written plain at the start of a line, reads as a document marker:
+// "---" or "...", followed by a blank or by nothing.
 //
-// An indented "    ---" over "false" is the plain scalar "--- false", which
-// written back in column 0 read as a document holding false, and a root key
-// "  --- x" came back as "--- x: 1", which does not parse.
+// An indented "    ---" over "false" is the plain scalar "--- false",
+// and written in column 0 it would read as a document holding false.
+// A root key "  --- x" would give "--- x: 1", which does not parse.
 func startsWithDocumentMarker(value string) bool {
 	if !strings.HasPrefix(value, "---") && !strings.HasPrefix(value, "...") {
 		return false
@@ -1417,20 +1361,16 @@ func startsWithDocumentMarker(value string) bool {
 	}
 }
 
-// lifted renders n with the start of its line lift columns in from the
-// indentation of the node enclosing it.
+// lifted renders n on a line that starts lift columns in from the indentation of the enclosing node.
 //
-// It differs from render in one respect, and only for a block scalar that
-// states its own indentation. That width is counted from the indentation of
-// the enclosing node, not from the line the header stands on. The two agree
-// for "k: |2", where the header shares its key's line. They differ at the
-// document root, which is lifted by one, and for a header written on a line
-// below its key: "k: # c" over "  |2-" counts from the mapping in column 0, so
-// the content written four columns in states four.
+// It differs from render only for a block scalar whose header states its indentation.
+// That width counts from the indentation of the enclosing node, and not from the line of the header.
+// The two agree for "k: |2", where the header shares its key's line.
+// They differ at the document root, which is lifted by one, and for a header on a line below its key:
+// "k: # c" over "  |2-" counts from the mapping in column 0, so content written four columns in states four.
 //
-// A property may stand between the enclosing node and the scalar -- "&a |2"
-// is still the node its header counts from -- so those are unwrapped rather
-// than handed to render.
+// lifted looks through a property between the enclosing node and the scalar, and does not pass it to render.
+// In "&a |2", the width still counts from the enclosing node.
 func (r *Renderer) lifted(n Node, lift int) rendered {
 	if lit, group := r.unhoisted(n); lit != nil {
 		return join(sepBreak, leaf(r.commentGroup(group)), r.hoisting(lit).lifted(n, lift))
@@ -1440,8 +1380,7 @@ func (r *Renderer) lifted(n Node, lift int) rendered {
 	case *LiteralNode:
 		return r.withHeadComment(n, leaf(r.literalAt(node, lift)))
 	case *AnchorNode:
-		// The name without its comment, as Renderer.anchor does and for the
-		// same reason.
+		// Render the name without its comment, for the same reason as Renderer.anchor.
 		own := firstComment(node.Comment, node.Name.GetComment())
 
 		return r.withHeadComment(n,
@@ -1456,7 +1395,7 @@ func (r *Renderer) lifted(n Node, lift int) rendered {
 		return r.withHeadComment(n,
 			leaf(r.withOwnComment(node.Comment, r.prefixedAt(node.Start.Value, node.Value, node.Comment, lift))))
 	default:
-		// render wraps it already.
+		// render already adds the head comment.
 		return r.render(n)
 	}
 }
@@ -1464,7 +1403,7 @@ func (r *Renderer) lifted(n Node, lift int) rendered {
 // liftedFrom returns what lifted returns, for a caller that holds piece, the rendering of n.
 //
 // It renders n again only for a block scalar that states its width, which holds no other node.
-// Rendering a collection again doubles the cost for each level of nesting.
+// Rendering a collection again would double the cost for each level of nesting.
 func (r *Renderer) liftedFrom(n Node, piece rendered, lift int) rendered {
 	if !statesWidth(n) {
 		return piece
@@ -1473,8 +1412,7 @@ func (r *Renderer) liftedFrom(n Node, piece rendered, lift int) rendered {
 	return r.lifted(n, lift)
 }
 
-// statesWidth reports whether n is a block scalar whose header states its
-// indentation, looking through the properties in front of it.
+// statesWidth reports whether n is a block scalar whose header states its indentation, after any anchors and tags.
 func statesWidth(n Node) bool {
 	for range maxPropertyDepth {
 		switch node := n.(type) {
@@ -1492,16 +1430,15 @@ func statesWidth(n Node) bool {
 	return false
 }
 
-// unhoisted returns the block scalar standing at n, looking through the
-// properties in front of it, when its comment runs over more than one line and
-// nothing has written the comment yet.
+// unhoisted returns the block scalar at n, after any anchors and tags, and its comment group.
+// It returns nil unless the group has more than one line and is not written yet.
 //
-// A block scalar's header has room for one comment: the content starts on the
-// next line, and a second comment line there ends the scalar before it. "k: |2-
-// #c" over "#d" over "  x" does not parse. The whole group goes above the line
-// the header stands on instead, written by whatever opens that line -- the
-// mapping entry, the "- " of a sequence entry, the "?" of an explicit key, or
-// the scalar itself.
+// The header of a block scalar has room for one comment.
+// The content starts on the next line, and a second comment line there ends the scalar before its content:
+// "k: |2- #c" over "#d" over "  x" does not parse.
+// So the whole group goes above the line of the header.
+// The node that starts that line writes it:
+// the mapping entry, the "- " of a sequence entry, the "?" of an explicit key, or the scalar itself.
 func (r *Renderer) unhoisted(n Node) (*LiteralNode, *CommentGroupNode) {
 	if !r.comments {
 		return nil, nil
@@ -1528,8 +1465,7 @@ func (r *Renderer) unhoisted(n Node) (*LiteralNode, *CommentGroupNode) {
 	return nil, nil
 }
 
-// hoisting returns a Renderer that leaves lit's comment out, the caller having
-// written it above the line.
+// hoisting returns a Renderer that does not write lit's comment, because the caller writes it above the line.
 func (r *Renderer) hoisting(lit *LiteralNode) *Renderer {
 	hoisting := *r
 	hoisting.hoisted = lit
@@ -1560,17 +1496,16 @@ func (r *Renderer) literal(n *LiteralNode) string {
 func (r *Renderer) literalAt(n *LiteralNode, lift int) string {
 	header := n.Start.Value
 
-	// A header that states a width keeps it, and the content is written at that
-	// width instead of the renderer's own: "a: |1" over "  x" comes back as
-	// written, holding " x". The width counts from the enclosing node, and the
-	// document root is lifted by one, so "|2-" at the root writes its content one
-	// column in. A header that states none takes the renderer's width.
+	// A header that states a width keeps it, and the content is written at that width and not at the renderer's:
+	// "a: |1" over "  x" renders as written, and holds " x".
+	// The width counts from the enclosing node, and the document root is lifted by one,
+	// so "|2-" at the root writes its content one column in.
+	// A header that states no width takes the renderer's.
 	//
-	// The content goes out relative to the line the header stands on, which lift
-	// columns separate from the enclosing node. Where the stated width is less
-	// than lift -- "k: # c" over "  !!str |1", whose header the renderer writes
-	// two columns in -- the content would stand left of that line, so the header
-	// states the renderer's width instead.
+	// The content is indented from the line of the header, which is lift columns in from the enclosing node.
+	// With a stated width below lift, the content would be to the left of that line:
+	// in "k: # c" over "  !!str |1", the renderer writes the header two columns in.
+	// The header then states the renderer's width instead.
 	indent := r.indent
 	if stated := statedIndent(header); stated >= lift && stated > 0 {
 		indent = stated - lift
@@ -1584,39 +1519,32 @@ func (r *Renderer) literalAt(n *LiteralNode, lift int) string {
 
 	value := n.Value.Value
 	if value == "" {
-		// An empty block scalar is its header. Writing the line break that
-		// would introduce content leaves a blank line the parser reads as
-		// content indented differently from what the header announced.
+		// Write only the header for an empty block scalar.
+		// A line break after it would leave a blank line,
+		// which the parser reads as content with another indentation than the header states.
 		//
-		// '+' comes off: it keeps every trailing break, and the break that ends
-		// the header line is one. A document written with a final line break --
-		// every document is -- would read "|+" back as "\n" instead of as the
-		// empty value written here. Clipping an empty value leaves it empty, so
-		// dropping the indicator keeps the value and gains a document that
-		// survives being read back.
+		// Remove the '+', which keeps every trailing break, including the one that ends the header's line.
+		// In a document that ends with a line break, "|+" would read back as "\n" and not as "".
+		// Clipping an empty value leaves it empty, so the value does not change.
 		return withoutKeepChomping(header)
 	}
 
 	if isFolded(n.Start) {
-		// A folded scalar's value has lost its line structure -- that is what
-		// folding is -- so it can only be written from the text it was read
-		// from.
+		// Folding removes the line structure from the value, so write a folded scalar from its source text.
 		return header + r.foldedFromSource(n, indent)
 	}
 
-	// A literal scalar's value is its content exactly, and the header sets how
-	// to write it: each line indented and closed by a break, with the last
-	// break left to whatever follows the node. The chomping indicator needs no
-	// arithmetic here: it already set how many trailing breaks the value has,
-	// and writing them all back keeps the blank lines of "|+".
+	// The value of a literal scalar is its exact content.
+	// Write each line indented and ended by a break, except the last break, which the caller writes after the node.
+	// The value already holds the trailing breaks that the chomping indicator kept,
+	// so writing them all keeps the blank lines of "|+".
 	lbc := token.DetectLineBreakCharacter(value)
 	body := blockScalarBody(value, indent, lbc)
 
 	return header + lbc + strings.TrimSuffix(body, lbc)
 }
 
-// withoutKeepChomping returns header with its '+' removed, leaving any width
-// indicator where it stands.
+// withoutKeepChomping returns header without its '+', and keeps any width indicator.
 func withoutKeepChomping(header string) string {
 	return strings.ReplaceAll(header, "+", "")
 }
@@ -1625,33 +1553,28 @@ func isFolded(tk *token.Token) bool {
 	return tk.Type == token.FoldedType
 }
 
-// foldedFromSource writes a folded scalar's content back from the source text,
-// stripping the indentation that introduced it by the width the decoder
-// stripped -- not by the least indented line. The two differ exactly when the
-// header states a width and every content line starts with spaces of its own,
-// and those spaces are part of the value.
+// foldedFromSource writes a folded scalar's content from the source text.
+// It removes the indentation that the decoder removed, and not the indentation of the least indented line.
+// The two differ when the header states a width and every content line starts with spaces of its own:
+// those spaces are part of the value.
 //
-// The blank lines the source ends on are not read back from it. The chomping
-// indicator sets them, and the value already holds its result: the source ends
-// the same way whether the header reads ">", ">-" or ">+", so writing its tail back would keep blank lines for the two
-// styles that discard them.
+// It takes the trailing blank lines from the value and not from the source.
+// The source ends the same way under ">", ">-" and ">+", and the value already reflects the chomping indicator.
+// Copying the end of the source would keep blank lines that ">" and ">-" discard.
 func (r *Renderer) foldedFromSource(n *LiteralNode, indent int) string {
 	value := n.Value.Value
 
-	// foldedFromSource reads the origin with every line break turned into
-	// "\n", and writes "\n" whatever the document used, as the renderer does
-	// everywhere else. Copying the source's break would render a CRLF document
-	// to a mixture of both, so it would never settle. A source may also mix
-	// breaks, as in ">3-\r\n  1.5\r\n\n\r": reading it with any one of them
-	// leaves the others inside the lines, and the content drifts right.
+	// Turn every line break of the source into "\n", and write "\n", as the renderer does everywhere else.
+	// Copying the source's breaks would render a CRLF document with a mix of both,
+	// and the text would change on every render.
+	// A source may also mix breaks, as in ">3-\r\n  1.5\r\n\n\r".
+	// Splitting on only one of them would leave the others inside the lines, and the content would drift right.
 	origin := strings.ReplaceAll(strings.ReplaceAll(n.Source, "\r\n", "\n"), "\r", "\n")
 	const srcBreak = "\n"
 
 	var content string
 	if strings.Trim(value, "\r\n") != "" {
-		// A value that is nothing but line breaks has no content lines to write
-		// back, whatever the source looks like: every one of its lines was
-		// blank, and the tail below is the whole of it.
+		// A value of line breaks only has no content line to write, and the trailing blanks below cover all of it.
 		lead := introducedIndent(origin, value, srcBreak)
 		content = trimTrailingBlankLines(origin, srcBreak, lead)
 		content = dedentBy(content, lead)
@@ -1659,8 +1582,7 @@ func (r *Renderer) foldedFromSource(n *LiteralNode, indent int) string {
 
 	blanks := trailingBreaks(value, token.DetectLineBreakCharacter(value))
 	if content != "" {
-		// One of the value's trailing breaks ends its last line of content
-		// instead of standing for a blank line of its own.
+		// The first trailing break of the value ends its last line of content, and is not a blank line.
 		blanks--
 	}
 
@@ -1673,18 +1595,16 @@ func (r *Renderer) foldedFromSource(n *LiteralNode, indent int) string {
 		body.WriteString("\n")
 	}
 
-	// The last break belongs to whatever follows the node, the same way the
-	// literal spelling leaves it.
+	// The caller writes the last break after the node, as for a literal scalar.
 	return "\n" + strings.TrimSuffix(body.String(), "\n")
 }
 
-// trimTrailingBlankLines removes the lines with nothing on them that a block
-// scalar's source ends on, and the break closing its last line of content.
+// trimTrailingBlankLines removes the blank lines at the end of a block scalar's source,
+// and the break that ends its last line of content.
 //
-// A line of spaces is blank only up to the width that introduced the block.
-// Past that width the spaces are content -- a folded scalar treats a line
-// indented further than its neighbors literally, so those are the one kind of
-// trailing whitespace that has to be written back.
+// A line of spaces is blank only up to lead, the width of the block's indentation.
+// Past that width the spaces are content and must be written back,
+// because a folded scalar keeps a line indented further than its neighbors as it is.
 func trimTrailingBlankLines(text, lbc string, lead int) string {
 	lines := strings.Split(text, lbc)
 
@@ -1696,7 +1616,7 @@ func trimTrailingBlankLines(text, lbc string, lead int) string {
 	return strings.Join(lines[:end], lbc)
 }
 
-// trailingBreaks counts the line breaks a value ends on.
+// trailingBreaks counts the line breaks at the end of value.
 func trailingBreaks(value, lbc string) int {
 	count := 0
 	for strings.HasSuffix(value, lbc) {
@@ -1707,14 +1627,12 @@ func trailingBreaks(value, lbc string) int {
 	return count
 }
 
-// blockScalarBody writes a block scalar's content: every line indented and
-// closed by a line break. A line with nothing on it stays empty -- indenting it
-// would leave trailing spaces on a blank line.
+// blockScalarBody returns a block scalar's content, with every line indented and ended by a line break.
+// It does not indent an empty line, which would leave trailing spaces on it.
 func blockScalarBody(value string, indent int, lbc string) string {
 	lines := strings.Split(value, lbc)
 	if strings.HasSuffix(value, lbc) {
-		// The split leaves an empty element past the final break, which is not
-		// a line of the content.
+		// Split leaves an empty element after the final break, which is not a line of the content.
 		lines = lines[:len(lines)-1]
 	}
 
@@ -1744,9 +1662,8 @@ func statedIndent(header string) int {
 	return 0
 }
 
-// restateIndent rewrites the width a block scalar header states, leaving the
-// style and the chomping indicator around it alone. YAML allows one digit, so a
-// width outside that range cannot be written and the header is left as it was.
+// restateIndent replaces the width in a block scalar header, and keeps the style and the chomping indicator.
+// YAML allows one digit, so it returns the header unchanged for a width outside 1 to 9.
 func restateIndent(header string, width int) string {
 	if width < 1 || width > 9 {
 		return header
@@ -1767,26 +1684,24 @@ func restateIndent(header string, width int) string {
 
 // stringNode renders a scalar string.
 //
-// A string holding line breaks has no one-line form: it comes out as a block
-// scalar, and that makes it the one scalar whose rendering spans lines and so
-// needs the same relative treatment as a block. The node's own String would lay
-// it out from the column it was recorded at.
+// A string with line breaks becomes a block scalar.
+// It is the only string rendering that spans lines, so it needs the same relative indentation as a block.
+// The node's own String would indent it from the column recorded in its token.
 func (r *Renderer) stringNode(n *StringNode) string {
 	header := blockScalarHeader(n)
 	if header == "" {
 		return r.oneLineString(n)
 	}
 
-	// One trailing break belongs to the block structure, not to the content:
-	// it is the break that ends the last line. The header sets what happens to
-	// the rest -- "|" clips them, "|-" strips them, "|+" keeps them.
+	// The first trailing break ends the last line of the block, and is not content.
+	// The header handles the others: "|" clips them, "|-" strips them, "|+" keeps them.
 	lbc := token.DetectLineBreakCharacter(n.Value)
 	content := strings.TrimSuffix(n.Value, lbc)
 
 	return header + lbc + indentLinesWith(content, r.indent, lbc)
 }
 
-// oneLineString writes a string that needs no block scalar.
+// oneLineString returns the text of a string that needs no block scalar.
 func (r *Renderer) oneLineString(n *StringNode) string {
 	if r.atMargin && readsAsMarker(n) {
 		return quotedMarker(n, r.comments)
@@ -1806,14 +1721,15 @@ func (r *Renderer) oneLineString(n *StringNode) string {
 	return n.plainString()
 }
 
-// endsFlowScalar reports whether n is a plain scalar holding a flow indicator, which ends it or opens a collection
-// inside a flow collection: "a, b" written plain in "[...]" reads back as two values.
+// endsFlowScalar reports whether n is a plain scalar that holds a flow indicator.
+// Inside a flow collection, the indicator ends the scalar or opens a collection:
+// "a, b" written plain in "[...]" reads back as two values.
 //
-// A plain scalar read from a block, or one built by [Text], may hold one: Text quotes for a block context, and cannot
-// know that the node goes into a flow collection.
+// A plain scalar read from a block may hold one, and so may one built by [Text]:
+// Text quotes for a block context, and has no information about where the node goes.
 //
-// Text keeps the quotes it adds in the token's text, with the token's type left plain, so a value opening on a quote
-// is already a quoted spelling: no plain scalar starts with '"' or '\”.
+// Text puts the quotes it adds in the token's text, and leaves the token's type plain.
+// So a value that starts with '"' or "'" is already quoted, since no plain scalar starts with either.
 func endsFlowScalar(n *StringNode) bool {
 	if n.Token != nil && (n.Token.Type == token.SingleQuoteType || n.Token.Type == token.DoubleQuoteType) {
 		return false
@@ -1825,8 +1741,8 @@ func endsFlowScalar(n *StringNode) bool {
 	return strings.ContainsAny(n.Value, ",[]{}")
 }
 
-// blockScalarHeader returns the block header a string needs, or "" when the
-// string fits on one line or is quoted -- a quoted scalar keeps its quotes.
+// blockScalarHeader returns the block header a string needs.
+// It returns "" when the string fits on one line, or is quoted and keeps its quotes.
 func blockScalarHeader(n *StringNode) string {
 	if n.Token == nil {
 		return token.LiteralBlockHeader(n.Value)
@@ -1840,13 +1756,12 @@ func blockScalarHeader(n *StringNode) string {
 	}
 }
 
-// carriesOwnIndent reports whether a node already indents its own continuation
-// lines relative to the start of the line it begins on.
+// carriesOwnIndent reports whether a node already indents its later lines from the start of its first line.
 //
-// A block scalar does: its header shares a line with whatever introduces it --
-// "key:" or "- " -- and its content is indented from that line's start, not
-// from where the header happens to sit. Indenting it again would push the
-// content one level too deep for every level of nesting.
+// A block scalar does.
+// Its header shares a line with the "key:" or "- " before it,
+// and its content is indented from the start of that line, and not from the header's column.
+// Indenting it again would put the content one level too deep for every level of nesting.
 func carriesOwnIndent(n Node) bool {
 	switch node := n.(type) {
 	case *LiteralNode:
@@ -1854,8 +1769,7 @@ func carriesOwnIndent(n Node) bool {
 	case *StringNode:
 		return blockScalarHeader(node) != ""
 	case *AnchorNode:
-		// A property stays on the line the header ends, so what it names is
-		// still indented from the start of that line and not from the property.
+		// A property is on the header's line, so its value is still indented from the start of that line.
 		return carriesOwnIndent(node.Value)
 	case *TagNode:
 		return carriesOwnIndent(node.Value)
@@ -1864,12 +1778,10 @@ func carriesOwnIndent(n Node) bool {
 	}
 }
 
-// directive renders a directive and its comment lines, on the side of the
-// directive where the document wrote them.
+// directive renders a directive and its comment lines, above or below it as in the document.
 //
-// Comments written after the directive go between it and the '---' below: a
-// directive is one line, so there is nothing to append them to. Comments written
-// above it, by their line number, go above it.
+// A directive takes one line, so the comments after it go between it and the '---' below.
+// Comments whose line number comes before the directive go above it.
 func (r *Renderer) directive(n *DirectiveNode) string {
 	if !r.comments || n.Comment.Blank() {
 		return n.String()
@@ -1878,7 +1790,7 @@ func (r *Renderer) directive(n *DirectiveNode) string {
 	comment := r.text(n.Comment)
 	if commentTk := n.Comment.GetToken(); commentTk != nil && commentTk.Position.Line != 0 &&
 		n.Start != nil && commentTk.Position.Line < n.Start.Position.Line {
-		// Written above the directive, not below it.
+		// The document wrote the comment above the directive.
 		return comment + "\n" + n.String()
 	}
 
@@ -1933,17 +1845,15 @@ func splitLeadingBlank(text string) (string, string) {
 }
 */
 
-// flowComments gathers the comment slots a flow collection carries outside its
-// entries: the one on the opening bracket's line, the ones written above an
-// element, and the one on the line before the closing bracket.
+// flowComments holds the comments of a flow collection that are outside its entries:
+// the one on the opening bracket's line, those above an element, and the one on the line before the closing bracket.
 type flowComments struct {
 	start *CommentGroupNode
 	heads []*CommentGroupNode
 	foot  *CommentGroupNode
 }
 
-// flowCarriesComments reports whether anything in a flow collection has a
-// comment on it. A comment keeps the collection from fitting on one line.
+// flowCarriesComments reports whether a flow collection holds a comment, which keeps it from fitting on one line.
 func (r *Renderer) flowCarriesComments(values []Node, comments flowComments) bool {
 	if !r.comments {
 		return false
@@ -1967,10 +1877,9 @@ func (r *Renderer) flowCarriesComments(values []Node, comments flowComments) boo
 
 // flowBlock writes a flow collection across lines, one entry to a line.
 //
-// A flow collection is normally written on one line, but a comment cannot go
-// there: everything after it is commented out, including the bracket that
-// closes the collection. Several lines is the only layout that holds both, and
-// it is still a flow collection.
+// A flow collection normally takes one line,
+// but a comment there would comment out the rest of it, including the closing bracket.
+// Written on several lines, it is still a flow collection.
 func (r *Renderer) flowBlock(open, closing string, values []Node, comments flowComments) string {
 	lines := make([]string, 0, len(values)+2)
 	if !comments.start.Blank() {
@@ -1988,8 +1897,7 @@ func (r *Renderer) flowBlock(open, closing string, values []Node, comments flowC
 			lines = append(lines, r.indented(r.text(head)))
 		}
 
-		// The ',' separates the entries, so it goes before the comment: after
-		// it, it would be commented out along with the rest of the line.
+		// Write the ',' before the comment, which would comment it out otherwise.
 		entry := bare.flowEntry(value, open == "[" || strings.HasPrefix(open, "[ "))
 		if i < len(values)-1 {
 			entry += ","
@@ -2015,8 +1923,8 @@ func headCommentOf(n Node) *CommentGroupNode {
 	return nil
 }
 
-// lineCommentOf returns the comment written at the end of an entry's line, or
-// nil. For a mapping entry that is a comment on its value or on its key.
+// lineCommentOf returns the comment written at the end of an entry's line, or nil.
+// For a mapping entry, it is the comment on its value, or else the one on its key.
 func lineCommentOf(n Node) *CommentGroupNode {
 	entry, ok := n.(*MappingValueNode)
 	if !ok {
@@ -2031,8 +1939,8 @@ func lineCommentOf(n Node) *CommentGroupNode {
 	return present(entry.Key.GetComment())
 }
 
-// present returns c, or nil where it writes nothing. A caller testing a group
-// against nil sees one emptied by [CommentNode.Remove] as still there.
+// present returns c, or nil when c writes nothing.
+// A group emptied by [CommentNode.Remove] is not nil, so a plain nil test does not detect it.
 func present(c *CommentGroupNode) *CommentGroupNode {
 	if c.Blank() {
 		return nil
@@ -2041,13 +1949,13 @@ func present(c *CommentGroupNode) *CommentGroupNode {
 	return c
 }
 
-// inline renders a node for a context that cannot hold a line break.
-// flowEntry writes n as an entry of a flow collection, on one line.
+// flowEntry renders n as an entry of a flow collection, on one line.
 //
-// An entry built in block style, such as a node an edit put there, is written in flow: inside "[...]" or "{...}" a
-// line break would end the collection. Its comments are dropped, since one would comment out the rest of the line,
-// a block scalar is written double-quoted, and an implicit null "null". A mapping of one entry standing in a flow sequence keeps the form
-// "[a: 1]" it was parsed from, with its value in flow.
+// It writes an entry built in block style, such as a node an edit inserted, in flow style:
+// inside "[...]" or "{...}" a line break would end the collection.
+// It drops the entry's comments, since one would comment out the rest of the line.
+// It writes a block scalar double-quoted, and an implicit null as "null".
+// A mapping of one entry in a flow sequence keeps the form "[a: 1]" it was parsed from, with its value in flow style.
 func (r *Renderer) flowEntry(n Node, inSequence bool) string {
 	if null, ok := n.(*NullNode); ok && null.Token != nil && null.Token.Type == token.ImplicitNullType {
 		// "[a, , b]" does not parse, so no parse leaves an implicit null here; an edit can.
@@ -2062,6 +1970,7 @@ func (r *Renderer) flowEntry(n Node, inSequence bool) string {
 	return flow.inline(n)
 }
 
+// inline renders n for a context that cannot hold a line break: each break becomes a space.
 func (r *Renderer) inline(n Node) string {
 	return strings.TrimLeft(strings.ReplaceAll(r.text(n), "\n", " "), " ")
 }
@@ -2083,9 +1992,8 @@ func indentLines(text string, spaces int) string {
 	return indentLinesWith(text, spaces, "\n")
 }
 
-// indentLinesWith indents text whose lines are separated by lbc. A block scalar
-// keeps whatever line break its content was written with, which is not always
-// the "\n" the rest of the document is laid out in.
+// indentLinesWith indents text whose lines are separated by lbc.
+// A block scalar keeps the line break of its content, which is not always the "\n" of the rest of the output.
 func indentLinesWith(text string, spaces int, lbc string) string {
 	if spaces <= 0 || text == "" {
 		return text
@@ -2103,12 +2011,11 @@ func indentLinesWith(text string, spaces int, lbc string) string {
 	return strings.Join(lines, lbc)
 }
 
-// introducedIndent returns how much indentation the source text carries that
-// the value does not: the width that introduced the block.
+// introducedIndent returns the width of the indentation that the source text has and the value does not.
 //
-// It is measured on the first line that has content, by comparing the two.
-// Falling back to the least indented line is right whenever the value cannot
-// answer, and wrong only for the case this exists for.
+// It compares the first line of the source with the first line of the value.
+// When the two do not match, it returns the indentation of the least indented line.
+// That fallback is wrong only when every content line starts with spaces of its own.
 func introducedIndent(origin, value, lbc string) int {
 	first, _, _ := strings.Cut(origin, lbc)
 	valueFirst, _, _ := strings.Cut(value, lbc)
@@ -2141,8 +2048,7 @@ func commonIndent(text, lbc string) int {
 	return common
 }
 
-// dedentBy removes n columns of indentation from every line, leaving the
-// relative shape that is part of a block scalar's value.
+// dedentBy removes n columns of indentation from every line, and keeps the rest, which is part of the scalar's value.
 func dedentBy(text string, n int) string {
 	if n <= 0 {
 		return text

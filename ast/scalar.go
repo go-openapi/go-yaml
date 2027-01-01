@@ -50,7 +50,7 @@ func (n *NullNode) GetValue() any {
 	return nil
 }
 
-// String returns the null as the document spelled it.
+// String returns the null as the document wrote it.
 func (n *NullNode) String() string {
 	if n.Token.Type == token.ImplicitNullType {
 		if n.Comment != nil {
@@ -77,11 +77,9 @@ func (n *NullNode) stringWithoutComment() string {
 		return ""
 	}
 
-	// The spelling the document used, not the canonical one. YAML resolves
-	// "Null", "NULL", "null" and "~" to the same node, so writing "null" for
-	// all four kept the value and lost the document -- and under a "!!str" the
-	// value went too, since the tag names the characters and "Null" is not
-	// "null".
+	// Return the text the document wrote, and not the canonical "null".
+	// YAML resolves "Null", "NULL", "null" and "~" to the same node, but under a "!!str" tag the text is the value:
+	// "!!str Null" is the string "Null", and not "null".
 	//
 	// Every other scalar node already renders from its token: "!!str True"
 	// keeps its capital T and "!!str .INF" its capitals.
@@ -162,14 +160,14 @@ func (n *FloatNode) GetToken() *token.Token {
 	return n.Token
 }
 
-// GetValue reads the float and returns it as a float64, as a [big.Float] where
-// the number reaches past what a float64 holds, or 0 where the text is not a
-// float after all. A float whose decimal exponent is past ±1000 is an infinity
-// of its sign, or zero: see [token.FloatPastRange].
+// GetValue returns the float as a float64, or as a [big.Float] when a float64 cannot hold it.
 //
-// The parser types the scalar without converting it, so the conversion happens
-// here, each time it is asked for. Use [FloatNode.Text] to read the number as
-// the document wrote it.
+// It returns 0 when the text is not a float.
+// It returns an infinity of the same sign, or zero,
+// when the decimal exponent is above 1000 or below -1000: see [token.FloatPastRange].
+//
+// The parser does not convert the scalar, so each call to GetValue converts it again.
+// Use [FloatNode.Text] to read the number as the document wrote it.
 func (n *FloatNode) GetValue() any {
 	if n.Token == nil {
 		return float64(0)
@@ -181,7 +179,8 @@ func (n *FloatNode) GetValue() any {
 		return v
 	}
 
-	// Past what a float64 reaches. See [IntegerNode.GetValue].
+	// The number is outside the range of a float64.
+	// See [IntegerNode.GetValue].
 	if v, ok := token.ParseBigFloat(n.Token.Value, n.Token.Type); ok {
 		return v
 	}
@@ -249,11 +248,10 @@ func escapeSingleQuote(s string) string {
 // quotedString writes a quoted scalar so that reading it back gives the same
 // value.
 //
-// A single-quoted scalar has no escapes: its value is the text it spells, and a
-// line break written inside one is folded away -- one break becomes a space,
-// and n+1 breaks become n breaks, with the whitespace around them dropped. Most
-// values holding a break therefore have no single-quoted spelling at all, so
-// they are written double-quoted, where a break is an escape and survives.
+// A single-quoted scalar has no escapes, and folds the line breaks inside it:
+// one break becomes a space, n+1 breaks become n breaks, and the whitespace around them is dropped.
+// Most values that hold a break therefore have no single-quoted form.
+// quotedString writes them double-quoted, with each break as an escape.
 func quotedString(n *StringNode) string {
 	if n.Token.Type == token.DoubleQuoteType || strings.ContainsAny(n.Value, "\n\r") {
 		return strconv.Quote(n.Value)
@@ -575,11 +573,10 @@ func BlockSource(src string, header, content *token.Token) string {
 		return ""
 	}
 
-	// A header carrying a comment -- ">1 # indentation indicator" -- ends at
-	// the comment rather than at the break, the comment standing as a token of
-	// its own. The block begins on the next line either way, so a header that
-	// did not end one is walked to the end of its line first. Without it the
-	// block was read back with the comment text at the front of it.
+	// A header with a comment, such as ">1 # indentation indicator", ends at the comment and not at the break,
+	// because the comment is a token of its own.
+	// The block starts on the next line, so skip to the end of the header's line.
+	// Without this, the block's text would start with the comment.
 	if start > 0 && !isLineBreak(src[start-1]) {
 		for start < end && !isLineBreak(src[start]) {
 			start++

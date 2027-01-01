@@ -9,10 +9,10 @@ import (
 	"github.com/go-openapi/go-yaml/internal/testcorpus"
 )
 
-// WorkloadDoc is one of the workload documents, under the name of the file it was read from.
+// WorkloadDoc is a workload document.
+// Name is the name of its file.
 //
-// A benchmark reports that name and not an index, so a number quoted in a commit names the document it was measured
-// on.
+// Benchmarks report that name and not an index, so a number quoted in a commit identifies the document measured.
 type WorkloadDoc struct {
 	Name string
 	Text string
@@ -22,9 +22,10 @@ func (w WorkloadDoc) Bytes() []byte {
 	return []byte(w.Text)
 }
 
-// WorkloadDocs reads the workloads, which are large enough to hold the shapes a handwritten case does not think of.
+// WorkloadDocs returns the workload documents.
+// They are large enough to hold constructs that handwritten cases miss.
 //
-// The reading is [testcorpus.Docs]. This keeps the string-valued shape the scanner's tests were written against.
+// It calls [testcorpus.Docs], and converts each document to a string for the scanner's tests.
 func WorkloadDocs(t testing.TB) []WorkloadDoc {
 	t.Helper()
 

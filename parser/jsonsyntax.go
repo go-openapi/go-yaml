@@ -10,7 +10,8 @@ import (
 	"github.com/go-openapi/go-yaml/token"
 )
 
-// jsonState is what a JSON text accepts next, in the grammar of RFC 8259.
+// jsonState is a state of the JSON grammar of RFC 8259.
+// It determines which tokens may come next.
 type jsonState uint8
 
 const (
@@ -24,7 +25,7 @@ const (
 	jsonKey
 	// jsonColon expects the ':' after a member name.
 	jsonColon
-	// jsonAfterValue expects a ',' or the end of the array or object the value stands in.
+	// jsonAfterValue expects a ',' or the end of the enclosing array or object.
 	jsonAfterValue
 	// jsonDone has read the text's value, and expects nothing more.
 	jsonDone
@@ -32,15 +33,16 @@ const (
 
 // jsonSyntax checks the scanner's tokens against the grammar of JSON as they are cut, under [WithJSONSyntax].
 //
-// JSON's grammar needs one token to decide each step, so the check keeps a state and the brackets open around it,
-// and nothing else. A YAML scanner cuts every JSON text into tokens that map one to one onto JSON's own:
+// JSON's grammar needs one token to decide each step, so jsonSyntax keeps only a state and the open brackets.
+// A YAML scanner cuts every JSON text into tokens that map one to one onto JSON's own:
 // '{', '}', '[', ']', ',', ':', a double-quoted string, and a plain scalar for a number, true, false or null.
 // Any other token is YAML that JSON does not have.
 type jsonSyntax struct {
 	src   string
 	open  []token.Type
 	state jsonState
-	// last is the last token read, for the error at the end of the text, and read says there is one.
+	// last is the last token read, for the error at the end of the text.
+	// read is true once there is one.
 	last token.Token
 	read bool
 }
@@ -70,7 +72,7 @@ func (j *jsonSyntax) next(tk token.Token) error {
 		return j.close(tk)
 
 	case token.InvalidType:
-		// The scanner failed here and reports why, which names the fault better than JSON's grammar can.
+		// The scanner failed here, and its error is more precise than a JSON grammar error.
 		return nil
 
 	case token.CollectEntryType:
@@ -141,7 +143,7 @@ func (j *jsonSyntax) expectsValue() bool {
 	return j.state == jsonValue || j.state == jsonValueOrClose
 }
 
-// inside returns the bracket the next token stands in.
+// inside returns the innermost open bracket, or token.UnknownType when none is open.
 func (j *jsonSyntax) inside() token.Type {
 	if len(j.open) == 0 {
 		return token.UnknownType
@@ -191,7 +193,7 @@ func notJSON(msg string, tk token.Token) error {
 	return yamlerrors.NewNotJSONSyntax(msg, &at)
 }
 
-// expected names what the state accepts, for an error.
+// expected returns the text that describes, in an error, the tokens the state accepts.
 func (j *jsonSyntax) expected() string {
 	switch j.state {
 	case jsonValue:
@@ -215,7 +217,7 @@ func (j *jsonSyntax) expected() string {
 	}
 }
 
-// describeJSONToken names tk for an error, by the YAML it is when JSON has nothing like it.
+// describeJSONToken returns the text that describes tk in an error, such as "an anchor" for a token JSON does not have.
 func describeJSONToken(tk token.Token) string {
 	switch tk.Type {
 	case token.CommentType:

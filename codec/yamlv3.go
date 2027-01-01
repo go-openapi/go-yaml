@@ -16,11 +16,11 @@ import (
 	"github.com/go-openapi/go-yaml/token"
 )
 
-// v3Packages are the import paths go.yaml.in/yaml/v3 is published under.
+// v3Packages lists the import paths of go.yaml.in/yaml/v3.
 //
-// The decoder recognises that library's Node type by its package path and name, and builds one through reflection.
-// So a type written for v3 keeps working, and this module does not depend on v3: a program holding such a type
-// already links v3 itself.
+// The decoder recognizes v3's Node type by its package path and name, and builds one by reflection.
+// A type written for v3 therefore works here, and this module does not depend on v3:
+// a program with such a type already links v3.
 var v3Packages = []string{"go.yaml.in/yaml/v3", "gopkg.in/yaml.v3"}
 
 // The values of v3's Kind and Style, both declared there as 1 << iota.
@@ -55,7 +55,7 @@ var (
 
 // v3NodeLayoutOf returns the layout of t when t is go.yaml.in/yaml/v3's Node, and nil otherwise.
 //
-// A struct named Node in one of [v3Packages] whose fields do not have the expected kinds is not taken for v3's.
+// It also returns nil for a struct named Node in one of [v3Packages] whose fields do not have the expected kinds.
 func v3NodeLayoutOf(t reflect.Type) *v3NodeLayout {
 	if t.Kind() != reflect.Struct || t.Name() != "Node" || !slices.Contains(v3Packages, t.PkgPath()) {
 		return nil
@@ -132,7 +132,7 @@ func readV3NodeHook(ptr reflect.Type) *v3NodeLayout {
 
 // callV3NodeHook builds the yaml.Node of src and passes it to the UnmarshalYAML method of the value ptr points to.
 //
-// v3 does not call the method for a null, and leaves the value as it was. So neither does this.
+// It does not call the method for a null, and leaves the value as it was, as v3 does.
 func (d *Decoder) callV3NodeHook(ptr reflect.Value, layout *v3NodeLayout, src ast.Node) error {
 	if ast.IsNull(src) {
 		return nil
@@ -199,7 +199,8 @@ func (b *v3NodeBuilder) build(n ast.Node) reflect.Value {
 		if target != nil {
 			to := b.build(target)
 			if to.Elem().Field(b.layout.anchor).String() == "" {
-				// The anchor stands outside the node handed over, and the build reached its value directly.
+				// target is the anchored value,
+				// and the AnchorNode that holds the name is outside it, so set the name here.
 				b.set(to, b.layout.anchor, name)
 			}
 			ptr.Elem().Field(b.layout.alias).Set(to)
@@ -240,7 +241,7 @@ func (b *v3NodeBuilder) build(n ast.Node) reflect.Value {
 	return ptr
 }
 
-// tagged builds the node a tag stands on, with the tag v3 gives it.
+// tagged builds the node under a tag, with the tag v3 gives it.
 //
 // v3 writes a tag in its short form, "!!int" for tag:yaml.org,2002:int, and marks the node TaggedStyle. A tag the
 // parser added to a plain timestamp under YAML 1.1 is implicit: v3 resolves that tag and does not mark the style.
@@ -282,7 +283,7 @@ func (b *v3NodeBuilder) collection(n ast.Node, kind uint64, tag string, flow boo
 
 // entry appends a mapping entry's key and value to the Node of its mapping.
 //
-// An implicit null, the value of "a:" with nothing after it, stands just after the ":" in v3.
+// v3 places an implicit null, the value of "a:" with nothing after it, just after the ":".
 func (b *v3NodeBuilder) entry(mapping reflect.Value, entry *ast.MappingValueNode) {
 	b.append(mapping, b.build(entry.Key))
 	value := b.build(entry.Value)
@@ -294,7 +295,7 @@ func (b *v3NodeBuilder) entry(mapping reflect.Value, entry *ast.MappingValueNode
 	b.append(mapping, value)
 }
 
-// scalar builds the Node of a scalar: its tag is the one this library resolves the scalar to.
+// scalar builds the Node of a scalar, with the tag this library resolves the scalar to.
 func (b *v3NodeBuilder) scalar(n ast.Node) reflect.Value {
 	switch n := n.(type) {
 	case *ast.StringNode:
@@ -413,8 +414,8 @@ func (b *v3NodeBuilder) append(parent, child reflect.Value) {
 	content.Set(reflect.Append(content, child))
 }
 
-// v3NodeValue returns the yaml.Node v holds, directly or behind one pointer, with its layout. A nil *yaml.Node holds
-// none, and encodes as a nil pointer does.
+// v3NodeValue returns the yaml.Node in v, or behind one pointer, with its layout.
+// It returns a nil layout for a nil *yaml.Node, which encodes as any nil pointer.
 func v3NodeValue(v reflect.Value) (reflect.Value, *v3NodeLayout) {
 	if v.Kind() == reflect.Interface && !v.IsNil() {
 		v = v.Elem()
@@ -520,7 +521,7 @@ func (e *Encoder) encodeV3Child(ptr reflect.Value, layout *v3NodeLayout, column 
 	return e.encodeV3Node(ptr.Elem(), layout, column)
 }
 
-// encodeV3Scalar writes a scalar Node, and returns the tag left to write in front of it.
+// encodeV3Scalar writes a scalar Node, and returns the tag to write in front of it, if any.
 //
 // It follows v3's encoder. A tag the Node did not mark TaggedStyle is dropped where the scalar reads back with that
 // tag anyway: a quoted or block string for !!str, and a plain scalar that resolves to the tag, as "12" does to !!int.
@@ -557,7 +558,7 @@ func (e *Encoder) encodeV3Scalar(text, tag string, style uint64, explicit bool, 
 	case style&(v3LiteralStyle|v3FoldedStyle) != 0 && !e.isFlowStyle && v3BlockSafe(text):
 		return e.encodeV3Block(text, style&v3FoldedStyle != 0, column), tag
 	case block || tag == "" && v3PlainTag(text) == "!!str":
-		// A string: the encoder quotes it where its plain spelling would read as something else.
+		// A string: the encoder quotes it when its plain text would read as another type.
 		return e.encodeString(text, column), tag
 	}
 
@@ -577,7 +578,8 @@ func v3BlockSafe(text string) bool {
 // takes one more break when written. A line starting with a space or a tab is read with its breaks kept, so a text
 // holding one stays literal.
 //
-// The header carries the chomping indicator text needs: none for one final line break, "-" for none, "+" for more.
+// The header carries a chomping indicator:
+// "-" when text ends with no line break, "+" when it ends with several, and nothing when it ends with one.
 func (e *Encoder) encodeV3Block(text string, folded bool, column int) ast.Node {
 	body := strings.TrimRight(text, "\n")
 	trailing := text[len(body):]

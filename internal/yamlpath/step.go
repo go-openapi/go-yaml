@@ -10,8 +10,9 @@ import (
 	"github.com/go-openapi/go-yaml/ast"
 )
 
-// pathNode is one step of a path. filter returns the node the step and the steps after it address, and
-// replace puts target there.
+// pathNode is one step of a path.
+// filter returns the node that this step and the steps after it match.
+// replace puts target in its place.
 type pathNode interface {
 	fmt.Stringer
 	chain(node pathNode) pathNode
@@ -19,12 +20,12 @@ type pathNode interface {
 	replace(node ast.Node, target ast.Node) error
 }
 
-// basePathNode holds the step after this one, nil for the last.
+// basePathNode holds the next step, or nil for the last one.
 type basePathNode struct {
 	child pathNode
 }
 
-// chain sets node as the step after this one, and returns it.
+// chain sets node as the next step, and returns it.
 func (n *basePathNode) chain(node pathNode) pathNode {
 	n.child = node
 	return node
@@ -115,7 +116,7 @@ func (n *selectorNode) filter(node ast.Node) (ast.Node, error) {
 	return nil, nil
 }
 
-// selectorKey returns the text of a key's token without its quotes, which the selector is compared to.
+// selectorKey returns the text of a key's token without its quotes, to compare with the selector.
 func selectorKey(key string) (string, error) {
 	if len(key) == 0 {
 		return key, nil
@@ -132,8 +133,8 @@ func selectorKey(key string) (string, error) {
 	return key, nil
 }
 
-// errNotAMapping, errNotASequence and errOutOfRange return the [ErrInvalidQuery] a step gives a node it cannot
-// read. The tree filter, the replace methods and the walk share them.
+// errNotAMapping, errNotASequence and errOutOfRange return the [ErrInvalidQuery] for a node that a step cannot read.
+// The tree filter, the replace methods and the walk share them.
 func errNotAMapping(got ast.NodeType) error {
 	return fmt.Errorf("expected node type is map or map value. but got %s: %w", got, ErrInvalidQuery)
 }
@@ -146,7 +147,7 @@ func errOutOfRange(index uint, length int) error {
 	return fmt.Errorf("expected index is %d. but got sequences has %d items: %w", index, length, ErrInvalidQuery)
 }
 
-// name returns the key the selector matches, without the quotes a reserved character needs.
+// name returns the key to match, without the quotes around a name with reserved characters.
 func (n *selectorNode) name() string {
 	selector := n.selector
 	if len(selector) > 1 && selector[0] == '\'' && selector[len(selector)-1] == '\'' {
@@ -280,9 +281,8 @@ func (n *indexAllNode) filter(node ast.Node) (ast.Node, error) {
 			return nil, err
 		}
 		if filtered == nil {
-			// The element does not match. It contributes nothing: keeping a hole
-			// for it would put a null in the result where the query found
-			// nothing at all.
+			// The element does not match.
+			// Skip it: a hole for it would put a null in the result.
 			continue
 		}
 		out.Values = append(out.Values, filtered)

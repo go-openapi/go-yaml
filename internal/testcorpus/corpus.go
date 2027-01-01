@@ -1,17 +1,13 @@
 // SPDX-FileCopyrightText: Copyright 2026 go-swagger maintainers
 // SPDX-License-Identifier: Apache-2.0
 
-// Package testcorpus reads the workload documents the measurements across this
-// repository run against.
+// Package testcorpus reads the workload documents that the tests and benchmarks of this repository run on.
 //
-// The documents live under internal/analysis/workloads/testdata, gzipped, and
-// four packages read them: parser, token, internal/scanner through its
-// testscanner helper, and internal/analysis itself. The first three had a copy
-// of this loader apiece, each with its own relative path to the same directory.
+// The documents are gzipped files in internal/analysis/workloads/testdata.
+// The tests of token, parser, ast, internal/yamlpath and internal/scanner read them through this package.
 //
-// internal/analysis is a separate module and keeps its own reader, because it
-// embeds the files with go:embed and an embed pattern cannot leave the package
-// directory.
+// internal/analysis is a separate module with its own reader:
+// it embeds the files with go:embed, and an embed pattern cannot leave the package directory.
 package testcorpus
 
 import (
@@ -24,14 +20,13 @@ import (
 	"testing"
 )
 
-// suffix marks a workload document. gen writes them gzipped, so a checkout
-// carries 800 KB where the documents themselves are 12 MB.
+// suffix is the extension of a workload document.
+// gen writes them gzipped: a checkout carries about 860 KB for 11 MB of documents.
 const suffix = ".yaml.gz"
 
-// Doc is one workload document, under the name of the file it was read from.
+// Doc is one workload document, with the name of the file it was read from.
 //
-// A benchmark reports that name and not an index, so a number quoted in a
-// commit names the document it was measured on.
+// Benchmarks report that name and not an index, so a number quoted in a commit identifies its document.
 type Doc struct {
 	Name string
 	Data []byte
@@ -42,10 +37,9 @@ func (d Doc) Text() string { return string(d.Data) }
 
 // Dir returns the directory holding the workloads.
 //
-// It is resolved from this file's own compiled-in path, so a caller does not
-// count directories up to the repository root -- which is what gave the three
-// copies of this loader three different relative paths. Use [Docs] to read a
-// subdirectory of it, as the stress documents need.
+// It is computed from the compiled-in path of this file,
+// so a caller does not count directories up to the repository root.
+// To read a subdirectory, such as the stress documents, pass its path to [Docs].
 func Dir() string {
 	_, self, _, ok := runtime.Caller(0)
 	if !ok {
@@ -55,11 +49,10 @@ func Dir() string {
 	return filepath.Join(filepath.Dir(self), "..", "analysis", "workloads", "testdata")
 }
 
-// Docs returns every workload document directly under dir, and skips t where
-// the checkout does not carry them.
+// Docs returns every workload document directly under dir.
+// It skips t when the directory is unreadable or holds no document.
 //
-// A checkout without the workloads is not a failure: they are large, and a test
-// that reads them is measuring shapes a handwritten case does not think of.
+// The documents are large, so a checkout without them is not a failure.
 func Docs(t testing.TB, dir string) []Doc {
 	t.Helper()
 

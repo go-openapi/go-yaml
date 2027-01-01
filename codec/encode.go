@@ -63,8 +63,8 @@ type Encoder struct {
 	skipDuplicateMapKey        bool
 	commentMap                 map[nodeFilter][]*Comment
 	written                    bool
-	// layout is set by [KYAML] and [KYAMLCompact]. Under it every document opens with "---", and the indentation and
-	// style options are refused.
+	// layout is set by [KYAML] and [KYAMLCompact].
+	// Under it, every document opens with "---", and the indentation and style options are an error.
 	layout ast.Layout
 
 	line           int
@@ -102,8 +102,8 @@ func (e *Encoder) Encode(v any) error {
 	if err := e.prepare(); err != nil {
 		return err
 	}
-	// Lay the document out from the tree, not from the positions held by the
-	// nodes. The encoder's indentation options take effect here.
+	// Indent the document from the tree, and ignore the positions of its nodes.
+	// The encoder's indentation options take effect here.
 	renderer := ast.NewRenderer(
 		ast.WithIndent(e.indentNum),
 		ast.WithIndentSequence(e.indentSequence),
@@ -184,8 +184,8 @@ func (e *Encoder) prepare() error {
 	return nil
 }
 
-// checkLayout refuses an option KYAML fixes for itself: the indentation, flow or JSON style, the quote style and
-// block scalars.
+// checkLayout returns an error for an option KYAML sets itself:
+// the indentation, flow or JSON style, the quote style and block scalars.
 func (e *Encoder) checkLayout() error {
 	if e.layout == ast.LayoutDefault {
 		return nil
@@ -201,8 +201,8 @@ func (e *Encoder) checkLayout() error {
 
 // encodeTree builds the node tree of v.
 //
-// The root is v's interface slot, as an element of a []any or a value of a map[string]any is: a time.Time there
-// takes its "!!timestamp" tag, so a reader into any gets a time back and not a string.
+// It encodes the interface holding v, like an element of a []any or a value of a map[string]any.
+// A time.Time at the root then takes its "!!timestamp" tag, and decodes into an any as a time and not a string.
 func (e *Encoder) encodeTree(v any) (ast.Node, error) {
 	root := reflect.ValueOf(&v).Elem()
 	if e.enableSmartAnchor {
@@ -324,7 +324,7 @@ func (e *Encoder) marshalerFromCustomMarshalerMap(t reflect.Type) (func(any) ([]
 
 // heldNode returns the node held by v, for a caller encoding a parsed or built tree.
 //
-// The encoder writes the node as it stands, so a document keeps its comments, its anchors and its tags.
+// The encoder writes the node as it is, so a document keeps its comments, its anchors and its tags.
 func (e *Encoder) heldNode(v reflect.Value) (ast.Node, bool) {
 	if !v.CanInterface() {
 		return nil, false
@@ -373,14 +373,14 @@ var marshalerKinds sync.Map // reflect.Type -> marshalerKind
 
 // marshalerKindOf returns how the encoder writes a value of type t.
 //
-// It decides from the type, so that a value is not boxed into an interface only to be asked which interfaces it
-// implements: on a document of strings, that boxing made one allocation in ten. The checks run in the order of the
-// type switch they replace, and the first match wins.
+// It checks the type, because checking the value would box it into an interface:
+// on a document of strings, that boxing made one allocation in ten.
+// The checks run in order, and the first match wins.
 func marshalerKindOf(t reflect.Type) marshalerKind {
 	if t.NumMethod() == 0 {
-		// A type without methods implements none of the interfaces below, and
-		// none of the exact types has an empty method set. This skips the map
-		// for a float64 or a string, the values a document holds most.
+		// A type without methods implements none of the interfaces below,
+		// and none of the exact types has an empty method set.
+		// This skips the map for a float64 or a string, the most common values.
 		return encodedByTheEncoder
 	}
 	if kind, ok := marshalerKinds.Load(t); ok {
@@ -390,18 +390,15 @@ func marshalerKindOf(t reflect.Type) marshalerKind {
 	kind := encodedByTheEncoder
 	switch {
 	case t.Implements(reflect.TypeFor[ast.Node]()):
-		// encodeNode writes a parsed node as it stands. Through a marshaler,
-		// the node went out as its own text and was parsed again. That cost
-		// a round trip, and the node's comments had to be read back from the
-		// rendered text.
+		// encodeNode writes a parsed node as it is.
+		// A marshaler would render the node to text and parse it again,
+		// and would have to read the node's comments back from that text.
 	case t == reflect.TypeFor[MapSlice]() || t == reflect.TypeFor[MapSliceSeq]() ||
 		t == reflect.TypeFor[MapItem]() || t == reflect.TypeFor[Base64]():
-		// The encoder writes these four itself, ahead of any interface they
-		// satisfy. [UseJSONMarshaler] is a last resort, for a type the encoder
-		// cannot otherwise write. The encoder writes a MapSlice as a mapping, a
-		// MapSliceSeq as an "!!omap", and a Base64 as a "!!binary". When the
-		// interface came first, a Base64 went out through FromJSON as a plain
-		// string without its tag, whenever the option was set.
+		// The encoder writes these four itself, before it checks any interface they implement:
+		// a MapSlice as a mapping, a MapSliceSeq as an "!!omap", and a Base64 as a "!!binary".
+		// [UseJSONMarshaler] is a last resort, for a type the encoder cannot otherwise write.
+		// Under that option, a Base64 that went through FromJSON would be a plain string without its tag.
 	case t.Implements(reflect.TypeFor[Marshaler]()),
 		t.Implements(reflect.TypeFor[GoYAMLMarshaler]()),
 		t == reflect.TypeFor[time.Time](), t == reflect.TypeFor[*time.Time](),
@@ -416,11 +413,10 @@ func marshalerKindOf(t reflect.Type) marshalerKind {
 	return kind
 }
 
-// encodeBinary writes a [Base64] as the "!!binary" scalar it came from.
+// encodeBinary writes a [Base64] as a "!!binary" scalar.
 //
-// It writes the text in canonical form, without the line breaks permitted by
-// RFC 2045. A value carried through Go therefore comes back on one line,
-// whatever the layout of the document it was read from.
+// It writes the text in canonical form, without the line breaks RFC 2045 permits.
+// A value decoded and encoded again is therefore on one line, whatever the layout of its source.
 func (e *Encoder) encodeBinary(b Base64, column int) ast.Node {
 	value := e.encodeString(b.Canonical(), column)
 	node := ast.Tag(token.New("!!binary", "!!binary", value.GetToken().Position))
@@ -476,10 +472,9 @@ func (e *Encoder) encodeByMarshaler(v reflect.Value, column int) (ast.Node, erro
 		return e.encodeDuration(t, column), nil
 	}
 
-	// A number keeps its type. *big.Int and *big.Float both carry MarshalText,
-	// so the branch below wrote them as quoted text, and a round trip turned a
-	// number into a string. The decoder builds these for a value too wide for a
-	// machine word, and codec.ToJSON writes them as numbers.
+	// Check *big.Int and *big.Float before TextMarshaler:
+	// both have a MarshalText method, which would write them as quoted text and turn a number into a string.
+	// The decoder builds them for a value too wide for a machine word, and codec.ToJSON writes them as numbers.
 	if n, ok := iface.(*big.Int); ok && n != nil {
 		value := n.String()
 
@@ -545,15 +540,13 @@ func (e *Encoder) encodeValue(v reflect.Value, column int) (ast.Node, error) {
 		}
 		return node, nil
 	}
-	// Compare the value's type instead of reading it through
-	// reflect.Value.Interface. Interface panics on an unexported field, and the
-	// encoder writes a struct holding one like any other.
+	// Compare the value's type, and do not call reflect.Value.Interface, which panics on an unexported field.
+	// The encoder accepts a struct that has one.
 	if b, binary := binaryOf(v); binary {
-		// The tag goes back on, so a document read and written again keeps its
-		// "!!binary". A plain string cannot carry the tag, and that is half the
-		// reason the decoder builds a [Base64]. JSON has no tags and no binary
-		// type, so JSON output holds the base64 string alone, as ToJSON writes
-		// for the same document. KYAML writes no tags either.
+		// Write the tag, so that a document read and written again keeps its "!!binary".
+		// The decoder builds a [Base64] for this reason: a plain string cannot record the tag.
+		// JSON has no tags and no binary type, so JSON output holds the base64 string alone, as ToJSON writes it.
+		// KYAML writes no tags either.
 		if e.isJSONStyle || e.layout != ast.LayoutDefault {
 			return e.encodeString(b.Canonical(), column), nil
 		}
@@ -583,8 +576,10 @@ func isByteSlice(t reflect.Type) bool {
 	return t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.Uint8
 }
 
-// encodeKind writes v by its kind, once encodeValue has ruled out a null, a tagged time, a node, a go.yaml.in/yaml/v3
-// Node, a marshaler, a Base64 and a byte slice. A streamed encode calls it for a scalar it has run those checks on.
+// encodeKind writes v by its kind.
+// encodeValue calls it after its checks for a null, a tagged time, a node,
+// a go.yaml.in/yaml/v3 Node, a marshaler, a Base64 and a byte slice.
+// A streamed encode calls it for a scalar that passed the same checks.
 func (e *Encoder) encodeKind(v reflect.Value, column int) (ast.Node, error) {
 	switch v.Type().Kind() {
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
@@ -690,9 +685,8 @@ func (e *Encoder) encodeFloat(v float64, bitSize int) ast.Node {
 	}
 }
 
-// encodeBigFloat writes a float too wide for a float64, as [Encoder.encodeFloat]
-// writes one that fits. A bare number reads back as an integer, so the ".0"
-// keeps the float.
+// encodeBigFloat writes a float too wide for a float64, as [Encoder.encodeFloat] writes one that fits.
+// It adds ".0" to a bare number, which would read back as an integer.
 func (e *Encoder) encodeBigFloat(v *big.Float, column int) ast.Node {
 	if v.IsInf() {
 		value := ".inf"
@@ -716,8 +710,8 @@ func (e *Encoder) encodeBigFloat(v *big.Float, column int) ast.Node {
 
 func (e *Encoder) isNeedQuoted(v string) bool {
 	if e.layout != ast.LayoutDefault {
-		// The KYAML layout quotes every string value and decides each key itself, from the string. Quoted here,
-		// the node's Value would hold the quotes.
+		// The KYAML layout quotes every string value, and decides for each key, from the string.
+		// Quoting here would put the quotes in the node's Value.
 		return false
 	}
 	if e.isJSONStyle {
@@ -725,16 +719,15 @@ func (e *Encoder) isNeedQuoted(v string) bool {
 	}
 
 	if e.isFlowStyle && strings.ContainsAny(v, "[]{},'\"\n") {
-		// A plain scalar inside a flow collection holds no flow indicator: "[" or "{" opens a collection there, as
-		// "]", "}" and "," close one or part its entries. A block scalar cannot stand inside a flow collection
-		// either, so a line break takes quotes there, whatever UseLiteralStyleIfMultiline asks.
+		// A plain scalar inside a flow collection cannot hold a flow indicator: "[", "{", "]", "}" or ",".
+		// A block scalar cannot be inside a flow collection either,
+		// so a string with a line break takes quotes there, even under UseLiteralStyleIfMultiline.
 		return true
 	}
 
 	if e.useLiteralStyleIfMultiline && strings.Contains(v, "\n") && !token.NeedsQuotedSpelling(v) {
-		// A value holding a carriage return or a byte order mark has no block
-		// scalar spelling, so it never gets the literal style, whatever the
-		// option.
+		// A block scalar cannot hold a carriage return or a byte order mark,
+		// so such a value never gets the literal style, whatever the option.
 		return false
 	}
 
@@ -759,8 +752,9 @@ func (e *Encoder) isNeedQuoted(v string) bool {
 
 func (e *Encoder) encodeString(v string, column int) *ast.StringNode {
 	if e.isNeedQuoted(v) {
-		// A single-quoted scalar has no escapes. A character that needs an escape takes double quotes even under
-		// UseSingleQuote: written single-quoted, "\r" read back as a backslash and an "r".
+		// A single-quoted scalar has no escapes.
+		// A string that needs one takes double quotes even under UseSingleQuote:
+		// in single quotes, "\r" reads back as a backslash and an "r".
 		if e.singleQuote && !token.NeedsQuotedSpelling(v) {
 			v = codecutils.QuoteWith(v, '\'')
 		} else {
@@ -810,15 +804,14 @@ func (e *Encoder) encodeArray(value reflect.Value) (*ast.SequenceNode, error) {
 
 // encodeMapItem writes one entry of a [MapSlice].
 //
-// encodeMapItem encodes the key as a value, as [Encoder.encodeMap] encodes a
-// Go map's key. When that gives no node usable as a key, it falls back to the
-// key's text. MapItem.Key is an interface{}, and a decode fills it with the
-// resolved value of the key: an int for "1:", a float for "1.0:" and nil for
-// "null:". Asserting a string here panicked on every one of those, and on a
-// MapSlice built by hand with any key but a string.
+// It encodes the key as a value, as [Encoder.encodeMap] does for a Go map's key.
+// When that gives no node usable as a key, it writes the key's text.
+//
+// Do not assert that the key is a string.
+// MapItem.Key is an interface{}, and a decode sets it to the resolved value of the key:
+// an int for "1:", a float for "1.0:" and nil for "null:".
 func (e *Encoder) encodeMapItem(item MapItem, column int) (*ast.MappingValueNode, error) {
-	// Both fields are interface slots and reach encodeValue as such, so a
-	// time.Time in either takes its tag.
+	// Pass both fields to encodeValue as interfaces, so that a time.Time in either takes its tag.
 	value, err := e.encodeValue(reflect.ValueOf(&item.Value).Elem(), column)
 	if err != nil {
 		return nil, err
@@ -841,12 +834,12 @@ func (e *Encoder) encodeMapItem(item MapItem, column int) (*ast.MappingValueNode
 // encodeOrderedMapSeq writes a [MapSliceSeq] as an "!!omap": a flow sequence of
 // one-entry mappings, "!!omap [{x: 1}, {y: 2}]".
 //
-// The tag goes back on, so a document read and written again keeps it. A
-// MapSlice writes a plain mapping instead. The two types stay separate so that
-// the destination declared by a caller decides the spelling.
+// It writes the tag, so a document read and written again keeps it.
+// A MapSlice writes a plain mapping instead.
+// With two types, the caller's destination selects one form or the other.
 func (e *Encoder) encodeOrderedMapSeq(value MapSliceSeq, column int) (ast.Node, error) {
 	// The sequence and its mappings are flow collections, so every value inside them is written in flow style
-	// too: a block mapping or sequence cannot stand inside a flow collection.
+	// too: a flow collection cannot hold a block mapping or sequence.
 	flow := e
 	if !e.isFlowStyle {
 		flow = &Encoder{}
@@ -890,14 +883,11 @@ func (e *Encoder) encodeMapSlice(value MapSlice, column int) (*ast.MappingNode, 
 
 // jsonKeyNode returns key as a JSON member name, when the encoder writes JSON.
 //
-// A JSON member name is a string, and every other spelling is a YAML key, so
-// "1: a" writes {"1":"a"} and not {1: "a"}. The encoder used to write the
-// second form for every key that is not a string, and that is not JSON.
+// A JSON member name is a string, so "1: a" writes {"1":"a"}, and not {1: "a"}, which is not valid JSON.
 //
-// The text comes from [ast.KeyName], which [ToJSON] also reads through
-// astutils.KeyText. The one rule applies to the node encoded from the key, not
-// to the Go value, so an integer writes in decimal and a float with a decimal
-// point.
+// The name comes from [ast.KeyName], which [ToJSON] also reads through astutils.KeyText.
+// It names the node encoded from the key, and not the Go value,
+// so an integer is written in decimal and a float with a decimal point.
 func (e *Encoder) jsonKeyNode(key ast.MapKeyNode, column int) ast.MapKeyNode {
 	if !e.isJSONStyle {
 		return key
@@ -953,16 +943,15 @@ func (e *Encoder) encodeMap(value reflect.Value, column int) (ast.Node, error) {
 // fmt.Sprint prints it. The returned order lists the indexes to write, sorted by name, without the repeats
 // SkipDuplicateMapKey drops.
 //
-// The caller makes names and order, value.Len() long each, and keeps them in variables of their own: escape analysis
-// treats a struct as one value, and a struct holding them beside a reflect.Value moved a small map's slices off the
-// caller's stack.
+// The caller makes names and order, value.Len() long each, and must keep them in separate variables.
+// Escape analysis treats a struct as one value:
+// in a struct beside a reflect.Value, the slices of a small map would move from the caller's stack to the heap.
 func (e *Encoder) mapEntries(value reflect.Value, names []string, order []int) (keys, values reflect.Value, _ []int, _ error) {
 	n := value.Len()
 
-	// MapKeys and MapIndex allocate a copy per key and per value; two slices
-	// take one allocation each. Each key keeps its reflect.Value: a nil key in
-	// a map[any]any does not come back from reflect.ValueOf(nil), which returns
-	// the zero Value.
+	// MapKeys and MapIndex allocate a copy per key and per value; two slices take one allocation each.
+	// Keep the reflect.Value of each key:
+	// reflect.ValueOf(nil) returns the zero Value, and cannot rebuild the nil key of a map[any]any.
 	keyType := value.Type().Key()
 	keys = reflect.MakeSlice(reflect.SliceOf(keyType), n, n)
 	values = reflect.MakeSlice(reflect.SliceOf(value.Type().Elem()), n, n)
@@ -972,8 +961,7 @@ func (e *Encoder) mapEntries(value reflect.Value, names []string, order []int) (
 		values.Index(i).SetIterValue(iter)
 	}
 
-	// Each key is printed once: the sort compares the names n log n times,
-	// and the entry writes them as the anchor name.
+	// Print each key once: the sort compares the names n log n times, and the entry uses them as anchor names.
 	plain := isPlainString(keyType)
 	for i := range names {
 		if plain {
@@ -985,7 +973,8 @@ func (e *Encoder) mapEntries(value reflect.Value, names []string, order []int) (
 	for i := range order {
 		order[i] = i
 	}
-	// slices.SortFunc takes order as a slice. sort.Slice took it as an any, which moved it to the heap.
+	// Use slices.SortFunc, which takes order as a slice.
+	// sort.Slice takes an any, which moves order to the heap.
 	slices.SortFunc(order, func(i, j int) int {
 		if c := strings.Compare(names[i], names[j]); c != 0 {
 			return c
@@ -1018,8 +1007,9 @@ func (e *Encoder) mapEntries(value reflect.Value, names []string, order []int) (
 
 // mapKeyNode returns the node of a map key named name.
 //
-// The key has the map's key type, so a map[any]any key reaches encodeValue in an interface slot: a time.Time there
-// takes its tag. A key that gives no node usable as a key is written as its name.
+// The key has the map's key type, so encodeValue receives the key of a map[any]any as an interface,
+// and a time.Time there takes its tag.
+// A key that gives no node usable as a key is written as its name.
 func (e *Encoder) mapKeyNode(key reflect.Value, name string, column int) ast.MapKeyNode {
 	kn, err := e.encodeValue(key, column)
 	keyNode, ok := kn.(ast.MapKeyNode)
@@ -1030,8 +1020,8 @@ func (e *Encoder) mapKeyNode(key reflect.Value, name string, column int) ast.Map
 	return e.jsonKeyNode(keyNode, column)
 }
 
-// isPlainString reports whether fmt.Sprint prints a value of t as its string
-// contents: a string kind with no String, Error or Format method.
+// isPlainString reports whether fmt.Sprint prints a value of t as the string itself:
+// t has a string kind, and no String, Error or Format method.
 func isPlainString(t reflect.Type) bool {
 	return t.Kind() == reflect.String &&
 		!t.Implements(reflect.TypeFor[fmt.Stringer]()) &&
@@ -1053,9 +1043,9 @@ type keyIdentity struct {
 // Go keys that are one YAML key. It returns nil when == already tells the keys
 // apart the way YAML does.
 //
-// An interface holds int(1) beside uint64(1); a float, one NaN beside another;
-// a time.Time, one instant in two zones. A string, integer or bool key type
-// holds one Go key per YAML key, and costs nothing.
+// A map keyed by an interface can hold both int(1) and uint64(1), one keyed by a float several NaN,
+// and one keyed by a time.Time the same instant in two zones.
+// A string, integer or bool key type holds one Go key per YAML key, and needs no set.
 func repeatableKeys(t reflect.Type) keySet {
 	switch t.Kind() {
 	case reflect.String, reflect.Bool,
@@ -1148,8 +1138,9 @@ func (e *Encoder) isOmittedByOmitEmptyOption(v reflect.Value) bool {
 // isOmittedByOmitEmptyTag reports whether the omitempty flag of a `yaml` tag omits v. The flag of a `json` tag
 // follows encoding/json/v2 instead: see encodesEmpty.
 //
-// The rule is go.yaml.in/yaml/v3's isZero, line for line, and it stays so for compatibility with v3. It differs from
-// both versions of encoding/json:
+// The rule copies isZero of go.yaml.in/yaml/v3 line for line.
+// Keep it so, for compatibility with v3.
+// It differs from both versions of encoding/json:
 //
 //   - Like json v1's omitempty, it omits false and 0, which json/v2's omitempty keeps.
 //   - Like omitzero, it calls IsZero when the type implements it.
@@ -1202,8 +1193,8 @@ func (e *Encoder) encodeTime(v time.Time, column int) *ast.StringNode {
 	return ast.String(token.New(value, value, e.pos(column)))
 }
 
-// heldTime returns the time.Time held by an interface slot, and reports whether
-// the encoder writes it itself. A custom marshaler registered for the type wins.
+// heldTime returns the time.Time in an interface, and reports whether the encoder writes it itself.
+// It reports false when a custom marshaler is registered for the type.
 func (e *Encoder) heldTime(v reflect.Value) (time.Time, bool) {
 	if !v.IsValid() || !v.CanInterface() || e.existsTypeInCustomMarshalerMap(v.Type()) {
 		return time.Time{}, false
@@ -1222,15 +1213,13 @@ func (e *Encoder) heldTime(v reflect.Value) (time.Time, bool) {
 	}
 }
 
-// encodeTaggedTime writes a time.Time held in an interface slot (a value in an
-// any, a map[any]any key, a MapSlice entry, the value handed to Marshal) as a
-// "!!timestamp".
+// encodeTaggedTime writes a time.Time held in an interface as a "!!timestamp":
+// a value in an any, a map[any]any key, a MapSlice entry, or the value passed to Marshal.
 //
-// The core schema resolves no timestamp, so the plain spelling reads back as a
-// string wherever the destination is not a time.Time. A round trip through an
-// any used to turn the value into text. A field or a map key typed time.Time
-// stays plain, because its destination sets the type. JSON has no tags, so
-// JSON output holds the RFC 3339 string alone, as ToJSON writes it.
+// The core schema resolves no timestamp,
+// so without the tag, the text decodes as a string into any destination but a time.Time.
+// A field or a map key typed time.Time stays plain, because its destination sets the type.
+// JSON has no tags, so JSON output holds the RFC 3339 string alone, as ToJSON writes it.
 func (e *Encoder) encodeTaggedTime(t time.Time, column int) ast.Node {
 	value := e.encodeTime(t, column)
 	if e.isJSONStyle {
@@ -1268,9 +1257,9 @@ func (e *Encoder) encodeAnchor(anchorName string, value ast.Node, fieldValue ref
 	return anchorNode, nil
 }
 
-// tagMode returns the encoding/json rules that this encoder adds to the `yaml`
-// tag. With neither option set, it follows go.yaml.in/yaml/v3 exactly. The pair
-// mirrors [UseJSONTags] and [UseInferredNames] on the decoder.
+// tagMode returns the encoding/json rules that this encoder adds to the `yaml` tag.
+// With neither [WriteJSONTags] nor [WriteInferredNames], it follows go.yaml.in/yaml/v3 exactly.
+// The two options mirror [UseJSONTags] and [UseInferredNames] on the decoder.
 func (e *Encoder) tagMode() structfields.Mode {
 	mode := structfields.YAMLTags
 	if e.writeJSONTags {
@@ -1347,7 +1336,7 @@ func encodesEmpty(n ast.Node) bool {
 	}
 }
 
-// fieldKey returns the key node a field is written under.
+// fieldKey returns the key node of a field.
 func (e *Encoder) fieldKey(fp fieldPlan, column int) ast.MapKeyNode {
 	if fp.plainKey && !e.isJSONStyle {
 		// isNeedQuoted returns false for this name under every option but JSON.
@@ -1357,9 +1346,9 @@ func (e *Encoder) fieldKey(fp fieldPlan, column int) ast.MapKeyNode {
 	return e.encodeString(fp.info.RenderName, column)
 }
 
-// structField encodes a field that is not omitted, and appends the entries it writes to out: one entry, none for an
-// inline field that is null, or the entries an inline field brings. inlineAnchor reports an inline field tagged as
-// an anchor, which anchors the whole mapping.
+// structField encodes a field that is not omitted, and appends its entries to out:
+// one entry, none for an inline field that is null, or the entries of an inline field.
+// inlineAnchor reports an inline field tagged as an anchor, which anchors the whole mapping.
 func (e *Encoder) structField(
 	fields *structfields.Fields, fp fieldPlan, fieldValue reflect.Value, column int, out []*ast.MappingValueNode,
 ) (_ []*ast.MappingValueNode, inlineAnchor bool, _ error) {
@@ -1407,9 +1396,8 @@ func (e *Encoder) structField(
 			}
 			return out, false, errors.New("inline value is must be map or struct type")
 		}
-		// A map holds the document's own keys, so the encoder only checks
-		// whether a field already writes the name. A struct holds fields,
-		// and flat records the field reached by each name.
+		// A map holds the document's own keys, so the encoder only checks whether a field already writes the name.
+		// A struct holds fields, and flat records which field each name selects.
 		fromMap := structfields.InlineTakesUnclaimedEntries(fieldValue.Type())
 		for _, entry := range astutils.EntriesOf(mapNode) {
 			mapKey, mapValue := entry.Key, entry.Value

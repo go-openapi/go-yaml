@@ -5,12 +5,13 @@ package codecutils
 
 import "github.com/go-openapi/go-yaml/token"
 
-// indexFrom is the number of keys from which [KeyIndex] and [NameIndex] look a key up in a Go map.
+// indexFrom is the number of keys from which [KeyIndex] and [NameIndex] use a Go map.
 //
 // Below it they scan the keys, which allocates nothing.
 const indexFrom = 32
 
-// KeyIndex finds a decoded key among the keys of an ordered mapping, where [SameMapKey] decides that two keys are one.
+// KeyIndex finds a decoded key among the keys of an ordered mapping.
+// It compares keys as [SameMapKey] does.
 //
 // The caller holds the keys in a slice, and only appends to it. The zero value is ready to use.
 type KeyIndex struct {
@@ -36,7 +37,7 @@ func (x *KeyIndex) Find(n int, keyAt func(int) any, key any) int {
 				return i
 			}
 
-			// A key with a name never equals one without, so the keys missing from the index cannot match.
+			// A named key never equals an unnamed one, so the keys missing from the index cannot match.
 			return -1
 		}
 	}
@@ -75,7 +76,7 @@ func (x *NameIndex) Holds(n int, nameAt func(int) string, name string) bool {
 	return x.Index(n, nameAt, name) >= 0
 }
 
-// Index returns the index of the first of the n names that nameAt returns to equal name, or -1.
+// Index returns the index of the first of the n names of nameAt that equals name, or -1.
 func (x *NameIndex) Index(n int, nameAt func(int) string, name string) int {
 	if n < indexFrom {
 		for i := range n {
@@ -102,7 +103,8 @@ func (x *NameIndex) Index(n int, nameAt func(int) string, name string) int {
 	return -1
 }
 
-// holds reports whether names has an entry for name. Index keeps the first entry for a name a slice repeats.
+// holds reports whether names has an entry for name.
+// Index calls it to keep the first entry of a repeated name.
 func (x *NameIndex) holds(name string) bool {
 	_, held := x.names[name]
 

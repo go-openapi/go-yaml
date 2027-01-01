@@ -64,8 +64,9 @@ const kyamlIndent = "  "
 // kyamlFold ends a line inside a double-quoted string: the backslash escapes the line break, so a reader drops it.
 const kyamlFold = "\\\n"
 
-// kyamlWriter writes a tree as KYAML. It follows sigs.k8s.io/yaml/kyaml rule for rule, including where that encoder
-// indents an alias's target one level further than the node would stand.
+// kyamlWriter writes a tree as KYAML.
+// It follows every rule of sigs.k8s.io/yaml/kyaml,
+// and indents an alias's target one level further than the node itself, as that encoder does.
 type kyamlWriter struct {
 	buf       bytes.Buffer
 	compact   bool
@@ -222,8 +223,8 @@ func (kw *kyamlWriter) comments(text string, level int) {
 	}
 }
 
-// lineComment returns the comment after n on its own line: a scalar's comment, or a flow collection's. A block
-// collection's own comment stands above its first entry, and that entry writes it.
+// lineComment returns the comment after n on its own line: a scalar's comment, or a flow collection's.
+// It returns nil for a block collection: the first entry writes that comment, above itself.
 func lineComment(n Node) *CommentGroupNode {
 	switch node := n.(type) {
 	case nil:
@@ -307,7 +308,7 @@ func isImplicitNull(n Node) bool {
 	return ok && null.Token != nil && null.Token.Type == token.ImplicitNullType
 }
 
-// plainText returns a scalar as the document spelled it.
+// plainText returns a scalar as the document wrote it.
 func plainText(n Node) string {
 	if tk := n.GetToken(); tk != nil {
 		return tk.Value
@@ -349,7 +350,7 @@ func (kw *kyamlWriter) tagged(n *TagNode, level int, compact bool) error {
 	}
 }
 
-// scalarText returns the text of a scalar: a string's value, or the spelling of any other scalar.
+// scalarText returns the text of a scalar: a string's value, or any other scalar as written.
 func scalarText(n Node) (string, error) {
 	switch node := n.(type) {
 	case nil:
@@ -709,9 +710,9 @@ func kyamlNeedsQuotes(s string) bool {
 
 var kyamlSexagesimal = regexp.MustCompile(`^[+-]?[1-9][0-9_]*(:[0-5]?[0-9])+(\.[0-9_]*)?$`)
 
-// kyamlAmbiguous reports whether s, written plain, could read as a null, a boolean, a number or a timestamp. It
-// follows sigs.k8s.io/yaml/kyaml, which asks Go's strconv as well as YAML: "t", "f", "1" and "0" are booleans to
-// strconv.ParseBool, so a key spelled that way is quoted.
+// kyamlAmbiguous reports whether s, written plain, could read as a null, a boolean, a number or a timestamp.
+// It follows sigs.k8s.io/yaml/kyaml, which tries Go's strconv as well as YAML:
+// strconv.ParseBool reads "t", "f", "1" and "0" as booleans, so those keys are quoted.
 func kyamlAmbiguous(s string) bool {
 	const shortWord = 5
 	if len(s) <= shortWord {

@@ -74,8 +74,7 @@ func LookupMerged(node Node, name string) *MappingValueNode {
 // errFound stops the fold of [LookupMerged].
 var errFound = errors.New("found")
 
-// mappingOf is the mapping node stands on, through the properties a document may write in front of it, and
-// nil where node is not a mapping.
+// mappingOf returns the mapping that [Unwrap] finds under node, and nil when there is none.
 func mappingOf(node Node) MapNode {
 	switch n := Unwrap(node).(type) {
 	case *MappingNode:

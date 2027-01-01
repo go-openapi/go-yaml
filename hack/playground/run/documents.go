@@ -34,8 +34,7 @@ type Document struct {
 	Name string `json:"name"`
 	// Line is the line of the opening backquote in the Go file.
 	Line int `json:"line"`
-	// From is where the document starts in the Go file: just past the
-	// backquote.
+	// From is the offset of the document in the Go file, just past the backquote.
 	From int `json:"from"`
 
 	Tokens []Token `json:"tokens"`
@@ -49,7 +48,7 @@ type Document struct {
 	JSON      string   `json:"json,omitempty"`
 	JSONError *Problem `json:"jsonError,omitempty"`
 
-	// Spans hold the classes transform/colorize gives the source.
+	// Spans holds the class that transform/colorize gives to each part of the source.
 	Spans []Span `json:"spans,omitempty"`
 
 	// Error is the parse error, with the source window drawn by
@@ -57,7 +56,7 @@ type Document struct {
 	Error *Problem `json:"error,omitempty"`
 }
 
-// Token is one token as the scanner cut it.
+// Token is one token of the scanner.
 type Token struct {
 	Type  string `json:"type"`
 	Value string `json:"value"`
@@ -80,7 +79,7 @@ type Node struct {
 	Children []*Node `json:"children,omitempty"`
 }
 
-// Span is one stretch of source with the class colorize gives it.
+// Span is a part of the source with its colorize class.
 type Span struct {
 	Class string `json:"class"`
 	From  int    `json:"from"`
@@ -232,8 +231,8 @@ func (b builder) Visit(n ast.Node) ast.Visitor {
 	return builder{parent: node, at: b.at}
 }
 
-// The marks colorize writes round each stretch. A Go raw string cannot hold a
-// NUL byte, so they never collide with the document's own text.
+// colorize writes these marks around each span.
+// A Go raw string cannot hold a NUL byte, so the marks never collide with the document's own text.
 const (
 	markOpen  = '\x00'
 	markClose = '\x01'

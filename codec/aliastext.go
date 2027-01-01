@@ -11,7 +11,8 @@ import (
 	"github.com/go-openapi/go-yaml/token"
 )
 
-// aliasText counts the bytes of text that a stream copies once an alias has been read. See limits.Text.
+// aliasText counts the bytes of text a stream copies after its first alias.
+// See limits.Text.
 //
 // An alias to a string shares the string, and costs nothing here. A []byte, a RawMessage and the argument of an
 // unmarshaler belong to the caller, so each alias needs a copy.
@@ -27,7 +28,7 @@ type aliasText struct {
 	followed bool
 }
 
-// follow records that the decode reads the node named by the alias at tk.
+// follow records that the decode reads through the alias at tk.
 func (a *aliasText) follow(tk *token.Token) {
 	if a == nil {
 		return

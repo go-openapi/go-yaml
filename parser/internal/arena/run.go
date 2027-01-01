@@ -10,57 +10,52 @@ const (
 	MaxGroupBlock = 256
 )
 
-// Run hands out cells of one type and takes a chunk back once nothing
-// reads the tokens its cells stand for.
+// Run allocates cells of one type in chunks, and reuses a chunk once nothing reads the tokens of its cells.
 //
-// The grouper mints a cell per mapping entry -- the leaf keyBefore displaces,
-// and the group built over it -- and holds one or two at once: on citm_catalog
-// it made 25,869 of each and never had more than two standing. Handing them out
-// of blocks that were never looked at again cost 4.75 bytes per byte of source,
-// three quarters of everything a conversion allocated.
+// The grouper takes a cell per mapping entry for the leaf that keyBefore displaces,
+// and another for the group built over it.
+// It needs one or two of them at once: on citm_catalog it takes 25,869 of each and never uses more than two at a time.
+// Allocating them without reuse costs 4.75 bytes per byte of source,
+// three quarters of all the memory a conversion allocates.
 //
-// A cell is taken with the sequence of the token it stands for, and those only
-// increase, so a chunk covers a run of the stream and goes back whole. The
-// chunks are kept and filled again rather than freed: a cell handed out stays
-// where it is, so nothing pointing at one moves under it.
+// Take receives the sequence of the cell's token.
+// Sequences only increase, so a chunk covers a run of the stream and is released whole.
+// Run keeps released chunks and fills them again instead of freeing them.
+// A cell never moves, so pointers to it stay valid until its chunk is released.
 //
-// ⚠️ Only a walk releases. A parse that gathers a tree holds every node it
-// builds, and a key node built through keyBefore points into a cell.
+// Call Release on a walk only.
+// A parse that builds a tree keeps every node, and a key node built through keyBefore points into a cell.
 type Run[T any] struct {
-	// filling is the chunk being handed out of, full the chunks behind it in
-	// the order they were filled, and free what release took back.
+	// filling is the chunk that Take allocates from.
+	// full holds the earlier chunks in the order they were filled, and free the chunks that Release took back.
 	filling *runChunk[T]
 	full    []*runChunk[T]
 	free    []*runChunk[T]
 	Size    int
 }
 
-// runChunk is one allocation of cells, and the newest token any of them stands
-// for.
+// runChunk is one allocation of cells, with the sequence of the token each cell belongs to.
 type runChunk[T any] struct {
 	cells []T
 	used  int
-	// seqs is the token each cell stands for, and checked how many of them are
-	// known finished with. Every cell has to be dead before the chunk may be
-	// filled again, and they do not die in the order they were taken: an outer
-	// mapping's first key is read for the length of the mapping, while the
-	// inner ones that filled the rest of the chunk are long done. A chunk keyed
-	// on its newest cell went back under the mapping still reading its oldest,
-	// and on its oldest and newest together it still did, 2,990 times over the
-	// workloads.
+	// seqs holds the sequence of each cell's token.
+	// checked counts the cells, from the first, known to be dead.
+	// Every cell must be dead before the chunk is filled again, and cells do not die in the order they were taken:
+	// an outer mapping's first key is read for the length of the mapping,
+	// long after the inner keys that filled the rest of the chunk.
+	// Testing only the newest cell releases the chunk while the outer mapping still reads the oldest.
+	// Testing the oldest and the newest together still did so, 2,990 times over the workloads.
 	//
-	// checked only moves forward, so the chunk costs one walk of its cells over
-	// its whole life rather than one per sweep.
+	// checked only moves forward, so each cell is found dead once, whatever the number of calls to Release.
 	seqs    []int
 	checked int
-	// unknown says a cell here stands for a token whose sequence could not be
-	// read. tapeToken.Seq answers 0 both for the first token of a document and
-	// for a token that was never given a sequence, so a cell keyed 0 says
-	// nothing about when it may go and the chunk holding it stays.
+	// unknown is true when a cell was taken with sequence 0.
+	// TapeToken.Seq returns 0 both for the first token of a document and for a token that was never given a sequence,
+	// so Release cannot tell when such a cell is dead, and keeps its chunk.
 	unknown bool
 }
 
-// Take returns a cell for the token standing at seq.
+// Take returns a zeroed cell for the token at sequence seq.
 func (a *Run[T]) Take(seq int) *T {
 	if a.filling == nil || a.filling.used == len(a.filling.cells) {
 		a.advance()
@@ -80,17 +75,17 @@ func (a *Run[T]) Take(seq int) *T {
 	return v
 }
 
-// advance retires the chunk in hand and takes the next, filling one release
-// gave back before allocating.
+// advance moves the current chunk to full and takes the next, from free if it holds one, or newly allocated.
 func (a *Run[T]) advance() {
 	if a.filling != nil {
 		a.full = append(a.full, a.filling)
 	}
-	// probe.ReuseReleased is a constant: true in a normal build, so a chunk
-	// Release gave back is filled again, and false under yamlprobe, where a
-	// released chunk is kept aside so a cell read after it went back still
-	// carries the stamp poisonLeaves put there. parser/internal/probe holds both, and
-	// parser/internal/probe/poison_test.go pins each to its build.
+	// probe.ReuseReleased is a constant.
+	// It is true in a normal build, so a released chunk is filled again.
+	// It is false under yamlprobe, where a released chunk is set aside,
+	// so that a cell read after its release still carries the stamp written by poisonLeaves.
+	// parser/internal/probe defines both values,
+	// and parser/internal/probe/poison_test.go and poison_on_test.go check them.
 	if n := len(a.free); n > 0 && probe.ReuseReleased {
 		a.filling = a.free[n-1]
 		a.free = a.free[:n-1]
@@ -113,13 +108,13 @@ func (a *Run[T]) blockSize() int {
 	return a.Size
 }
 
-// Release takes back every chunk at the front that dead reports finished with,
-// poisoning its cells where the build asks for it.
+// Release takes back every full chunk whose cells are all dead, as reported by dead for the sequence of each cell.
 //
-// Every retired chunk is looked at rather than only the front: deadness is a
-// property of a chunk on its own, and the one chunk holding a cell whose
-// sequence could not be read would otherwise keep every chunk behind it. The
-// list is short once this is working, which is the point of it.
+// It calls poison, unless nil, on the used cells of each chunk it takes back.
+//
+// Release tests every full chunk and not only the oldest:
+// a chunk holding a cell of unknown sequence is never released, and would otherwise keep every chunk behind it.
+// The list stays short because chunks are released as the walk goes.
 func (a *Run[T]) Release(dead func(seq int) bool, poison func([]T)) {
 	var kept int
 	for _, c := range a.full {
@@ -145,8 +140,8 @@ func (a *Run[T]) Reset() {
 
 // ResetWithPoison takes back every chunk, the one being filled included, and poisons its cells as Release does.
 //
-// Every cell Take handed out before the reset is invalid afterwards. Under yamlprobe a chunk taken back is set aside
-// and never filled again, as with Release.
+// Every cell that Take returned before the reset is invalid afterwards.
+// Under yamlprobe a chunk taken back is set aside and never filled again, as with Release.
 func (a *Run[T]) ResetWithPoison(poison func([]T)) {
 	if a.filling != nil {
 		a.full = append(a.full, a.filling)
@@ -163,8 +158,7 @@ func (a *Run[T]) ResetWithPoison(poison func([]T)) {
 	a.full = a.full[:0]
 }
 
-// finished reports whether every cell of the chunk is done with, moving the
-// cursor over the ones that are.
+// finished reports whether every cell of the chunk is dead, and moves checked past the dead ones.
 func (c *runChunk[T]) finished(dead func(seq int) bool) bool {
 	for c.checked < c.used && dead(c.seqs[c.checked]) {
 		c.checked++

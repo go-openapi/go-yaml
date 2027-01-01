@@ -202,8 +202,9 @@ func KeyNameOfDecimal(text string) (string, bool) {
 	return name, true
 }
 
-// decimalPoint returns where the decimal point stands in the significant digits once the written exponent
-// moves it: point + exponent, as decimal text. The exponent may be too long for an int64.
+// decimalPoint returns the position of the decimal point in the significant digits
+// after applying the written exponent: point + exponent.
+// It returns a big.Int because the exponent may not fit an int64.
 func decimalPoint(point int, exponent string) (*big.Int, bool) {
 	exponent = strings.ReplaceAll(exponent, "_", "")
 	e := new(big.Int)
@@ -345,8 +346,8 @@ func CanonicalBase64(text string) string {
 	return out.String()
 }
 
-// withDecimalPoint appends ".0" to a number written without one, so that a
-// float never spells an integer.
+// withDecimalPoint appends ".0" to a number written without a point or an exponent,
+// so that a float never has the name of an integer.
 func withDecimalPoint(s string) string {
 	if s == "" || strings.ContainsAny(s, ".eE") {
 		return s

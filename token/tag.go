@@ -61,7 +61,7 @@ const (
 // reservedTags holds the tags YAML 1.2 reserves, keyed by the name after the "!!". A tag outside it belongs to the
 // document, and a scalar carrying one keeps the type of its text.
 //
-// [ReservedTagOf] looks the name up without building the "!!" spelling, and returns the constant stored here.
+// [ReservedTagOf] looks the name up without building the "!!" form, and returns the constant stored here.
 var reservedTags = map[string]ReservedTagKeyword{
 	"int":       IntegerTag,
 	"float":     FloatTag,

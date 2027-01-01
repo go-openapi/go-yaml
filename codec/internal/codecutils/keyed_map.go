@@ -8,16 +8,15 @@ package codecutils
 // It holds a map[string]any while every key is a string, as in nearly every mapping.
 // The first key that resolves to anything else widens it to a map[any]any:
 // an integer, a float, a null, a Base64, a time.Time.
-// Each key keeps the value it resolves to, not its text, so "1: a" and "\"1\": b" stay two entries.
-// Naming both keys "1" kept only one of them.
+// Each key keeps its resolved value, and not its text, so "1: a" and "\"1\": b" stay two entries.
 //
-// The codec's valueBuilder.buildFrame does the same on the walk.
+// The codec's buildFrame does the same on the walk.
 // The two must agree, so that a document decodes to the same value on either path.
 type KeyedMap struct {
 	byName map[string]any
 	byKey  map[any]any
-	// Floats records the name of each float64 an own key decoded to, and FloatErr the first collision. See
-	// [FloatNames].
+	// Floats records the name of each own key that decoded to a float64, and FloatErr the first collision.
+	// See [FloatNames].
 	Floats   FloatNames
 	FloatErr error
 }
@@ -27,11 +26,11 @@ func NewKeyedMap(size int) *KeyedMap {
 	return &KeyedMap{byName: make(map[string]any, size)}
 }
 
-// Holds reports whether the mapping already writes key.
+// Holds reports whether the mapping already has an entry for key.
 //
-// A mapping's own entries are written before the merged ones, so Holds gives an own key precedence over a merged one.
+// The decoder writes a mapping's own entries before the merged ones, and skips a merged key that Holds reports.
 // A timestamp key matches its instant in any zone, and a wide number matches its value.
-// A Go map lookup finds neither, so Holds also asks SameKeyIn.
+// A Go map lookup finds neither, so Holds also calls SameKeyIn.
 func (k *KeyedMap) Holds(key any) bool {
 	if k.byKey != nil {
 		if _, stands := k.byKey[key]; stands {
@@ -50,8 +49,8 @@ func (k *KeyedMap) Holds(key any) bool {
 	return stands
 }
 
-// Put writes value under key, widening the mapping where the key is not a
-// string.
+// Put writes value under key.
+// It widens the mapping when the key is not a string.
 func (k *KeyedMap) Put(key any, value any) {
 	if name, isString := key.(string); isString && k.byKey == nil {
 		k.byName[name] = value
@@ -73,8 +72,8 @@ func (k *KeyedMap) Value() any {
 	return k.byName
 }
 
-// widen moves the mapping to map[any]any. The keys already written are strings
-// and go over as they stand.
+// widen copies the mapping to a map[any]any.
+// The keys already written are strings, and keep their value.
 func (k *KeyedMap) widen() {
 	k.byKey = make(map[any]any, len(k.byName)+1)
 	for name, value := range k.byName {

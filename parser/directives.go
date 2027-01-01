@@ -17,9 +17,10 @@ const tagDirectiveLen = 3
 
 func (p *Parser) parseDirective(ctx context, g *group.TokenGroup) (*ast.DirectiveNode, error) {
 	// Section 6.8 puts a directive outside the node graph, so its name and arguments are not nodes of the document.
-	// Nothing built here goes to a walk: the caller hands over the DirectiveNode, and a walk skips it.
-	// "%&AML 1.2" cuts "&AML" as an anchor group, and parseScalarValue builds an anchor from it,
-	// which a walk would otherwise take for the document's root.
+	// Keep the walk quiet here.
+	// The caller passes the DirectiveNode, and a walk skips it.
+	// In "%&AML 1.2" the scanner cuts "&AML" as an anchor, and parseScalarValue builds an anchor node from it,
+	// which a walk would otherwise pass as the document's root.
 	defer p.quiet()()
 
 	directiveNameGroup := g.First().Group
@@ -46,8 +47,8 @@ func (p *Parser) parseDirective(ctx context, g *group.TokenGroup) (*ast.Directiv
 		p.yamlVersion = ver
 
 		// The scanner resolves plain scalars, and a schema applies from the next scalar it cuts.
-		// The directive stands before the document's body, so setting the schema here covers the body,
-		// and retypeAhead reads again the scalars already cut past the directive.
+		// The directive comes before the document's body, so the schema set here applies to the body,
+		// and retypeAhead retypes the scalars already cut past the directive.
 		p.scan.SetSchema(ver.Schema())
 		p.retypeAhead(ver.Schema(), valueTk.Seq())
 
@@ -76,8 +77,9 @@ func (p *Parser) parseDirective(ctx context, g *group.TokenGroup) (*ast.Directiv
 			p.tagHandles = make(map[string]string)
 		}
 		if _, declared := p.tagHandles[tagKey.Value]; declared {
-			// Section 6.8.2.2: "It is an error to specify more than one '%TAG' directive
-			// for the same handle in the same document." The "%YAML" case above applies the same rule to the version.
+			// Section 6.8.2.2:
+			// "It is an error to specify more than one '%TAG' directive for the same handle in the same document."
+			// The "%YAML" case above applies the same rule to the version.
 			return nil, yamlerrors.NewSyntax(
 				fmt.Sprintf("tag handle %s has already been declared by a TAG directive", tagKey.Value),
 				g.At(1).RawToken())
@@ -101,8 +103,9 @@ func (p *Parser) parseDirective(ctx context, g *group.TokenGroup) (*ast.Directiv
 
 // parseBareDirective parses a directive written with no parameters.
 //
-// A reserved directive may have none, but "%YAML" takes a version and "%TAG" a handle and a prefix, so either one
-// alone is refused, as parseDirective refuses them with the wrong number of parameters.
+// A reserved directive may have none.
+// "%YAML" takes a version, and "%TAG" a handle and a prefix, so parseBareDirective rejects both,
+// as parseDirective rejects them with the wrong number of parameters.
 func (p *Parser) parseBareDirective(ctx context) (*ast.DirectiveNode, error) {
 	directive, err := p.parseDirectiveName(ctx)
 	if err != nil {
@@ -119,11 +122,12 @@ func (p *Parser) parseBareDirective(ctx context) (*ast.DirectiveNode, error) {
 	}
 }
 
-// directiveNameOf returns the name a directive was written with, "YAML" for "%YAML 1.2".
+// directiveNameOf returns the name written in a directive, "YAML" for "%YAML 1.2".
 //
-// It reads the name's token, not [ast.Node.String], which writes the comment closing the line too:
-// "%YAML #1.1" has no version, and its name read as "YAML #1.1" matched neither "YAML" nor "TAG",
-// so the directive passed as one the parser does not know.
+// It reads the name's token and not [ast.Node.String], which also writes the comment closing the line.
+// "%YAML #1.1" has no version.
+// With String its name is "YAML #1.1", which matches neither "YAML" nor "TAG",
+// and the parser accepts it as a reserved directive.
 func directiveNameOf(directive *ast.DirectiveNode) string {
 	if directive.Name == nil || directive.Name.GetToken() == nil {
 		return ""
@@ -135,8 +139,9 @@ func directiveNameOf(directive *ast.DirectiveNode) string {
 func (p *Parser) parseDirectiveName(ctx context) (*ast.DirectiveNode, error) {
 	// emitDirective wraps a group.TokenGroupDirective only around a directive with values of its own.
 	// A directive without them arrives as a bare group.TokenGroupDirectiveName and skips parseDirective,
-	// so the walk is quieted here as well.
-	// "%&AML 1.2" is one: stageProperties runs before stageDirectives and folds the "1.2" into the anchor group.
+	// so keep the walk quiet here as well.
+	// "%&AML 1.2" is such a directive:
+	// stageProperties runs before stageDirectives and puts the "1.2" into the anchor group.
 	defer p.quiet()()
 
 	directive, err := newDirectiveNode(ctx, ctx.currentToken())
@@ -145,8 +150,8 @@ func (p *Parser) parseDirectiveName(ctx context) (*ast.DirectiveNode, error) {
 	}
 	ctx.goNext()
 	if ctx.isTokenNotFound() {
-		// A sanity guard between the grouper and the parser, normally unreachable: group2 pairs the '%' with its name,
-		// and the scanner refuses a '%' with no name.
+		// A sanity guard between the grouper and the parser, normally unreachable:
+		// group2 pairs the '%' with its name, and the scanner rejects a '%' with no name.
 		return nil, yamlerrors.NewSyntax("a directive must be named right after its '%'", directive.GetToken())
 	}
 

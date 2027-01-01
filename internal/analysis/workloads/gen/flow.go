@@ -13,13 +13,14 @@ import (
 	v3 "go.yaml.in/yaml/v3"
 )
 
-// flowFrom is the workload the flow-style one is written over, and flowName is what the result is stored as.
+// flowFrom is the source workload, and flowName is the name of its flow-style version.
 const (
 	flowFrom = "citm_catalog"
 	flowName = "citm_catalog_flow"
 )
 
-// flowWidth is the column a flow collection may reach on one line. A wider collection writes one entry a line.
+// flowWidth is the last column a flow collection may reach on one line.
+// A wider collection puts each entry on its own line.
 const flowWidth = 80
 
 // flowIndent is the number of spaces each open collection adds to the lines of its entries.
@@ -48,12 +49,13 @@ func rewriteFlow(dir string) error {
 
 // toFlow returns src with every collection written in flow style, the top-level mapping included.
 //
-// A collection that fits on its line is written there whole, "{id: 1, name: x}", and a longer one opens a line for
-// each entry, with a ',' after every entry but the last.
+// A collection that fits on its line stays on it, as in "{id: 1, name: x}".
+// A longer one puts each entry on its own line, with a ',' after every entry but the last.
 //
-// The top-level mapping is a flow mapping too. Under a block mapping, a flow value's closing bracket at column 0 is
-// not valid YAML: every line of a flow collection in a block value must be indented past the block. yaml.v3 and
-// goccy/go-yaml accept it anyway, and this library and the YAML reference parser reject it.
+// The top-level mapping must be a flow mapping too.
+// Under a block mapping, the closing bracket of a flow value cannot stand at column 0:
+// every line of the value must be indented past the block.
+// yaml.v3 and goccy/go-yaml accept it anyway, and this library and the YAML reference parser reject it.
 func toFlow(src []byte) ([]byte, error) {
 	var doc v3.Node
 	if err := v3.Unmarshal(src, &doc); err != nil {
@@ -72,7 +74,7 @@ func toFlow(src []byte) ([]byte, error) {
 	return []byte(b.String()), nil
 }
 
-// writeFlow writes n at the column after a prefix of width used, on a line indented by indent.
+// writeFlow writes n on a line indented by indent, after a prefix of used characters.
 func writeFlow(b *strings.Builder, n *v3.Node, indent, used int) error {
 	if n.Kind == v3.ScalarNode {
 		text, err := scalarText(n)
@@ -129,7 +131,7 @@ func writeFlow(b *strings.Builder, n *v3.Node, indent, used int) error {
 	return nil
 }
 
-// inlineFlow returns n written whole on one line.
+// inlineFlow returns n written on one line.
 func inlineFlow(n *v3.Node) (string, error) {
 	if n.Kind == v3.ScalarNode {
 		return scalarText(n)
@@ -159,8 +161,8 @@ func inlineFlow(n *v3.Node) (string, error) {
 	return open + strings.Join(parts, ", ") + closing, nil
 }
 
-// scalarText returns a scalar as go.yaml.in/yaml/v3 writes it inside a flow sequence, so it is quoted wherever a
-// plain scalar would end at a flow indicator or read as another type.
+// scalarText returns a scalar as go.yaml.in/yaml/v3 writes it inside a flow sequence.
+// v3 quotes it when a plain scalar would end at a flow indicator or read as another type.
 func scalarText(n *v3.Node) (string, error) {
 	if n.Kind != v3.ScalarNode {
 		return "", fmt.Errorf("a key of kind %v, not a scalar", n.Kind)

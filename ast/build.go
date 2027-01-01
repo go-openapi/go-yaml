@@ -11,11 +11,11 @@ import (
 	"github.com/go-openapi/go-yaml/token"
 )
 
-// The builders here write a document from nothing, without the tokens a parsed node carries.
+// The builders in this file make nodes without a source document.
 //
-// A node read from a document stands on the token the scanner cut, which records where it was written and
-// how. A node built here has no place in a source, so its token holds its spelling and nothing else, and a
-// collection takes none at all: [Renderer] lays a built node out from its place in the tree.
+// A parsed node holds the token the scanner cut, which records where and how the document wrote it.
+// The token of a built node holds only its text, and a built collection has no token.
+// [Renderer] lays a built node out from its place in the tree.
 
 // Text builds a string node holding s, quoting it where its text would read back as something else.
 //
@@ -106,8 +106,8 @@ func (n *FloatNode) Fill(tk *token.Token) {
 
 // Infinity returns an [InfinityNode] for tk, an infinity of either sign.
 //
-// The float production of the YAML 1.2 core schema is [-+]?
-// ( \.inf | \.Inf | \.INF ), so "+.inf" and ".inf" are the same value.
+// The float production of the YAML 1.2 core schema is [-+]? ( \.inf | \.Inf | \.INF ),
+// so "+.inf" and ".inf" are the same value.
 // Infinity reads the sign instead of matching all nine spellings, which the scanner's reservedInfKeywords lists.
 func Infinity(tk *token.Token) *InfinityNode {
 	n := new(InfinityNode)

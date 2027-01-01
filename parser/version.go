@@ -46,8 +46,8 @@ func (v YAMLVersion) Schema() token.Schema {
 	}
 }
 
-// schemaInForce returns the schema of the document being read:
-// the version its "%YAML" line declares, or the option where it declares none.
+// schemaInForce returns the schema of the document being read, from its "%YAML" line,
+// or from [WithYAMLVersion] without one.
 //
 // A directive applies to one document, and endVersionScope clears yamlVersion at each document's end.
 // Call schemaInForce instead of opts.version.Schema(), which ignores the directive.
@@ -59,15 +59,16 @@ func (p *Parser) schemaInForce() token.Schema {
 	return p.opts.version.Schema()
 }
 
-// endVersionScope takes the declared version out of scope, so the next document resolves under the option.
+// endVersionScope clears the declared version, so the next document resolves under [WithYAMLVersion].
 //
 // Resetting the scanner's schema is not enough, because the scanner runs ahead of the descent.
 // After a "..." marker the grouping has already read the next document, and its plain scalars are cut:
 // in "%YAML 1.1" over "---" over "a: yes" over "..." over "b: yes", the second "yes" is cut as a bool.
-// retypeAhead types them again under the option's schema.
+// retypeAhead retypes them under the option's schema.
 //
-// retypeAhead starts one past the sequence it is given,
-// so the first token the descent has not taken, reader.out[reader.at], is passed one lower.
+// retypeAhead starts one past the sequence it receives,
+// so endVersionScope passes one less than the sequence of reader.out[reader.at],
+// the first token the descent has not taken.
 func (p *Parser) endVersionScope() {
 	if p.yamlVersion == "" {
 		return
@@ -83,16 +84,16 @@ func (p *Parser) endVersionScope() {
 	p.retypeAhead(schema, from)
 }
 
-// retypeAhead types again, under schema, the plain scalars the scanner has already cut after from.
+// retypeAhead retypes, under schema, the plain scalars that the scanner has already cut after from.
 //
-// A new schema applies only to what the scanner cuts after it is set,
+// A new schema applies only to the scalars cut after it is set,
 // and the grouping reads one token past a directive to find where the directive's document ends.
 // When the document's body is a bare scalar, that token is the body:
 // in "%YAML 1.1" over "---" over "N", N is cut under 1.2 before the directive is parsed.
 //
 // token.ScalarType depends only on the text and the schema, so the cut tokens are retyped and not scanned again.
 //
-// A quoted or folded scalar is a string whatever it spells.
+// A quoted or folded scalar is a string whatever its text.
 // The scanner gives it a type of its own, which resolvedByAnySchema excludes, so it keeps its type.
 func (p *Parser) retypeAhead(schema token.Schema, from int) {
 	if p.tokens == nil {
@@ -112,14 +113,14 @@ func (p *Parser) retypeAhead(schema token.Schema, from int) {
 			continue
 		}
 		if content {
-			// A block scalar's content is a string whatever it spells, but the scanner cuts it as a plain String.
+			// A block scalar's content is a string whatever its text, but the scanner cuts it as a plain String.
 			// Retyped, " null" under ">-" would become a null, and parseLiteral would reject the document.
 			content = false
 
 			continue
 		}
 		if raw.Type == token.LiteralType || raw.Type == token.FoldedType {
-			// The token after the header is its content, as stageBlockScalars reads it.
+			// The token after the header is its content, as in stageBlockScalars.
 			// The tape is not grouped yet, so the header and its content are still two tokens.
 			content = true
 

@@ -15,7 +15,7 @@ func (e *InvalidTokenError) Error() string {
 	return e.Message
 }
 
-// ErrInvalidToken builds an [InvalidTokenError] reporting an error message msg against the token tk.
+// ErrInvalidToken returns an [InvalidTokenError] with the message msg for the token tk.
 func ErrInvalidToken(msg string, tk *token.Token) *InvalidTokenError {
 	return &InvalidTokenError{
 		Token:   tk,

@@ -212,8 +212,7 @@ func (b *PathBuilder) Build() *Path {
 	return &Path{engine: b.builder().Build()}
 }
 
-// builder returns the engine's builder, starting one where the zero value is
-// still in hand.
+// builder returns the engine's builder, and creates it for a zero PathBuilder.
 func (b *PathBuilder) builder() *yamlpath.PathBuilder {
 	if b.inner == nil {
 		b.inner = &yamlpath.PathBuilder{}

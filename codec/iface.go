@@ -89,14 +89,13 @@ type fieldError interface {
 	StructField() string
 }
 
-// nodeFilter picks one node out of a tree.
+// nodeFilter finds one node in a tree.
 //
-// The encoder writes a comment at the value addressed by a [CommentMap] key, and
-// needs only this of the key: pass it the document, and take back the node, or
-// nil when the key addresses nothing here. The caller writes a YAML path, and
-// [Path] resolves it. The encoder never inspects the path, so it does not depend
-// on the query language. A caller with another way to reach a node can pass that
-// instead.
+// The encoder calls it to find the value a [CommentMap] key addresses.
+// It receives the document, and returns the node, or nil when the key addresses no node there.
+// [Path] implements it for a YAML path.
+// The encoder reads nothing else of the key, so it does not depend on the query language,
+// and a caller can pass any other implementation.
 type nodeFilter interface {
 	FilterNode(node ast.Node) (ast.Node, error)
 }

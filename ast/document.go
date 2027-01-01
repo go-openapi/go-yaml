@@ -14,9 +14,9 @@ import (
 type File struct {
 	Name string
 	Docs []*DocumentNode
-	// text and read hold what Read is handing out. They belong to the file
-	// instead of each node: a cursor on every node would cost 8 bytes of every
-	// node in the document, and no caller needs a reader on a single node.
+	// text holds the rendered file while Read returns it, and read counts the bytes returned so far.
+	// They belong to the file because a cursor on every node would cost 8 bytes per node,
+	// and no caller needs a reader on a single node.
 	text []byte
 	read int
 }
@@ -89,7 +89,7 @@ func (d *DocumentNode) Type() NodeType { return DocumentType }
 
 // GetToken returns the token of the document's body.
 //
-// It returns nil for a document with no body, such as the one an empty source gives.
+// It returns nil for a document with no body, such as the document of an empty source.
 func (d *DocumentNode) GetToken() *token.Token {
 	if d.Body == nil {
 		return nil
@@ -131,12 +131,12 @@ func (n *DirectiveNode) String() string {
 	return strings.Join(append([]string{"%" + directiveWord(n.Name)}, values...), " ")
 }
 
-// directiveWord returns the text of a directive's name or parameter, as written, with the comment closing the line
-// when the word is the last one.
+// directiveWord returns the text of a directive's name or parameter, as written.
+// It adds the comment that ends the line when the word is the last one.
 //
-// 6.8 reads each as ns-char+ and has no quoting, so the word is written as its token holds it. Rendered as a
-// scalar, it was quoted wherever it opened with an indicator, and "%{YAML 1.2" came back as "%'{YAML' 1.2", a
-// directive with another name.
+// YAML 1.2.2 section 6.8 reads each word as ns-char+ and has no quoting, so the word is written as its token holds it.
+// Rendering it as a scalar would quote a word that starts with an indicator:
+// "%{YAML 1.2" would give "%'{YAML' 1.2", a directive with another name.
 func directiveWord(n Node) string {
 	tk := n.GetToken()
 	if tk == nil {

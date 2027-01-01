@@ -16,16 +16,13 @@ type CommentNode struct {
 	BaseNode
 
 	Token *token.Token
-	// edit records the change a caller asked for on this comment, and text holds
-	// the words to put in its place. The zero value leaves the document's own text alone,
-	// so a parsed tree nobody has touched carries no edit at all.
+	// edit records the change a caller made to this comment, and text holds the new words.
+	// The zero value keeps the document's own text, so an unchanged parsed tree carries no edit.
 	//
-	// It is kept beside the token instead of written over it: the token records
-	// which bytes of the source this comment stands on, and
-	// [Renderer.VerbatimFile] needs them to take the old text out of the copy.
-	// Assigning over a node's comment throws them away, which is why a comment
-	// the document wrote is edited through [CommentNode.Replace] and
-	// [CommentNode.Remove] and not by putting another group in its place.
+	// The edit does not overwrite the token, which records the bytes of the source this comment covers:
+	// [Renderer.VerbatimFile] needs them to remove the old text from the copy.
+	// Assigning another group to a node's comment would lose them.
+	// To edit a comment the document wrote, call [CommentNode.Replace] or [CommentNode.Remove].
 	edit commentEdit
 	text string
 }
@@ -34,12 +31,11 @@ type CommentNode struct {
 type commentEdit uint8
 
 const (
-	// commentAsWritten writes the comment the document wrote.
+	// commentAsWritten writes the comment as the document wrote it.
 	commentAsWritten commentEdit = iota
 	// commentReplaced writes CommentNode.text in its place.
 	commentReplaced
-	// commentRemoved writes nothing, and takes the line the comment stood on
-	// with it where the comment was alone on it.
+	// commentRemoved writes nothing, and removes the comment's line when nothing else is on it.
 	commentRemoved
 )
 

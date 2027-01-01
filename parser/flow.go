@@ -16,9 +16,11 @@ func (p *Parser) parseFlowMap(ctx context) (*ast.MappingNode, error) {
 	defer p.keys.Close(base)
 	ctx = ctx.withMapping(base)
 
-	// The '{' is the node's token, which leave hands to the visitor again once every entry is read. A walk moves the
-	// tape's tail past it as entries are handed over, so the chunk holding it is kept until the mapping closes: on a
-	// flow mapping long enough to refill that chunk, the root's leave read the ',' of an entry deep inside it.
+	// The '{' is the node's token, and leave passes the node to the visitor again once every entry is read.
+	// A walk moves the tape's tail past the '{' as it passes the entries,
+	// so holdRun keeps its chunk until the mapping closes.
+	// Without it, in a flow mapping long enough to refill that chunk,
+	// the root's leave reads the ',' of an entry deep inside it.
 	runSeq := ctx.currentToken().Seq()
 	p.holdRun(runSeq)
 	defer p.releaseRun(runSeq)
@@ -35,10 +37,12 @@ func (p *Parser) parseFlowMap(ctx context) (*ast.MappingNode, error) {
 	p.enter(ctx, node, KindMapping)
 	defer p.leave(ctx, node)
 
-	// The comment closing the "{" line hangs off the "{", and the loop below reads only comments in front of a token.
+	// The comment closing the "{" line is recorded against the "{",
+	// and the loop below reads only comments in front of a token.
 	node.StartComment = openerComment(ctx, ctx.currentToken())
 
-	// The entries gather on the stack parseMap uses, so Values is taken once, at its length, when the '}' closes it.
+	// The entries are gathered on the same stack as in parseMap,
+	// so Values is allocated once, at its length, when the '}' closes the mapping.
 	// entryBase marks the start of this mapping's run on that stack.
 	entryBase := p.descent.entryBase()
 	defer p.descent.dropEntries(entryBase)
@@ -64,7 +68,7 @@ func (p *Parser) parseFlowMap(ctx context) (*ast.MappingNode, error) {
 
 		var entryTk *group.TapeToken
 		if tk.Type() == token.CollectEntryType {
-			// ns-s-flow-map-entries opens on an entry, so a ',' cannot stand first: "{,}" is not a mapping.
+			// ns-s-flow-map-entries starts with an entry, so a ',' cannot come first: "{,}" is not a mapping.
 			if isFirst {
 				return nil, yamlerrors.NewSyntax("a flow mapping entry is missing before ','", tk.RawToken())
 			}
@@ -88,15 +92,17 @@ func (p *Parser) parseFlowMap(ctx context) (*ast.MappingNode, error) {
 		}
 
 		if ctx.isTokenNotFound() {
-			// The tape ends after the ',': the input does, or the scanner stopped on a token it could not read.
-			// unclosed returns the scanner's error where there is one.
+			// The tape ends after the ',' because the input ends,
+			// or because the scanner stopped on a token it could not read.
+			// unclosed returns the scanner's error if there is one.
 			break
 		}
 
 		mapKeyTk := ctx.currentToken()
 		entered := len(p.descent.entriesFrom(entryBase))
-		// The comment closing the key's line is staged against the group the key opens, not against the key's token,
-		// so the key's constructor finds nothing. It is taken here and put on the key below.
+		// The comment closing the key's line is recorded against the key's group and not its token,
+		// so the key's constructor does not find it.
+		// Take it here, and put it on the key below.
 		keyComment := ctx.takeLineComment(mapKeyTk)
 		p.markNodes(ctx)
 		keyComment, err := p.parseFlowMapEntryWithKeyComment(ctx, tk, mapKeyTk, entryTk, keyComment)
@@ -124,8 +130,10 @@ func (p *Parser) parseFlowMap(ctx context) (*ast.MappingNode, error) {
 	return node, nil
 }
 
-// parseFlowMapEntryAt reads the entry of a flow mapping that mapKeyTk opens, after the ',' entryTk where there is one,
-// and holds it for the mapping: a key with its value grouped, a key a ':' follows, or a key standing alone.
+// parseFlowMapEntryAt reads the entry of a flow mapping that starts at mapKeyTk, and holds it for the mapping.
+//
+// entryTk is the ',' before the entry, or nil.
+// The entry is a key grouped with its value, a key followed by a ':', or a key alone.
 func (p *Parser) parseFlowMapEntryAt(ctx context, tk, mapKeyTk, entryTk *group.TapeToken) error {
 	switch mapKeyTk.GroupType() {
 	case group.TokenGroupMapKeyValue:
@@ -152,9 +160,9 @@ func (p *Parser) parseFlowMapEntryAt(ctx context, tk, mapKeyTk, entryTk *group.T
 	return nil
 }
 
-// parseFlowMapPair reads the entry of a flow mapping whose key a ':' follows, as in "{a: b}" or "{a:}".
+// parseFlowMapPair reads a flow mapping entry whose key is followed by a ':', as in "{a: b}" or "{a:}".
 //
-// The cursor ends on the value's last token, or past the ':' where the value is left out.
+// The cursor ends on the value's last token, or past the ':' when the value is left out.
 func (p *Parser) parseFlowMapPair(ctx context, mapKeyTk, entryTk *group.TapeToken) (*ast.MappingValueNode, error) {
 	p.markKey()
 	key, err := p.parseMapKey(ctx.withGroup(p, mapKeyTk.Group), mapKeyTk.Group)
@@ -182,21 +190,20 @@ func (p *Parser) parseFlowMapPair(ctx context, mapKeyTk, entryTk *group.TapeToke
 	return mapValue, nil
 }
 
-// parseFlowMapBareKey reads the entry of a flow mapping written as a key alone, as in "{a}", "{&a}" or "{[a, b]}".
-// The value is a null the walk hands over, and tk is the token the loop stood on, for the error position.
+// parseFlowMapBareKey reads a flow mapping entry written as a key alone, as in "{a}", "{&a}" or "{[a, b]}".
+//
+// The value is a null, which the walk passes to the visitor.
+// tk is the current token of the caller's loop, for the error position.
 func (p *Parser) parseFlowMapBareKey(ctx context, tk, mapKeyTk, entryTk *group.TapeToken) (*ast.MappingValueNode, error) {
 	if opensAFlowCollection(mapKeyTk) || ctx.propertiesOpenAFlowCollection() {
-		// A collection written as an entry of a flow mapping is a key
-		// with no value: "{[a, b]}" holds the one entry [a, b]: null,
-		// as "{a}" holds a: null. It takes more than one token, so the
-		// ',' or '}' follows its closer and not the token that opens
-		// it, and the branch below -- which reads a key of one token --
-		// cannot reach it.
+		// A collection written as an entry of a flow mapping is a key with no value:
+		// "{[a, b]}" holds the one entry [a, b]: null, as "{a}" holds a: null.
+		// The ',' or '}' follows the collection's closer and not its first token,
+		// so the branch below, which reads a key of one token, does not apply.
 		//
-		// Properties in front of the collection, as in "{&a {x: 1}}" or
-		// "{!!seq [1]}", belong to the key. The grouper joins a property only
-		// to a scalar, so the entry opens on the property and the collection
-		// comes after it.
+		// Properties in front of the collection, as in "{&a {x: 1}}" or "{!!seq [1]}", belong to the key.
+		// The grouper joins a property only to a scalar,
+		// so the entry starts at the property and the collection comes after it.
 		return p.flowCollectionKeyAlone(ctx, mapKeyTk, entryTk)
 	}
 	if !p.isFlowMapDelim(ctx.nextToken()) {
@@ -206,18 +213,20 @@ func (p *Parser) parseFlowMapBareKey(ctx context, tk, mapKeyTk, entryTk *group.T
 		}
 		return nil, yamlerrors.NewSyntax("a flow mapping entry must be followed by ':', ',' or '}'", errTk.RawToken())
 	}
-	// The key is read aloud, so its anchors and tags are handed over as they open, as for "{&a x: 1}", and markKey
-	// marks the outermost one a key. Read quietly and handed over once built, "{&a x}" gave the anchor without the
-	// "x", and "{!!str &a x}" the tag without its anchor. A plain scalar is not handed over by parseScalarValue,
-	// and handKey hands it over below.
+	// Do not read the key under quiet:
+	// the walk then passes its anchors and tags as they open,
+	// as for "{&a x: 1}", and markKey marks the outermost one as a key.
+	// Read under quiet and passed once built, "{&a x}" gives the anchor without the "x",
+	// and "{!!str &a x}" the tag without its anchor.
+	// parseScalarValue does not pass a plain scalar, so handKey passes it below.
 	p.markKey()
 	scalar, err := p.parseScalarValue(ctx, mapKeyTk)
 	if err != nil {
 		return nil, err
 	}
-	// A plain key that spells a timestamp under %YAML 1.1 resolves to a timestamp,
-	// as parseMapKeyValueNode reads it in a block mapping.
-	// resolveTimestamp then hands the tag over as the key, so handKey has nothing left to hand over.
+	// A plain key written as a timestamp resolves to one under %YAML 1.1,
+	// as parseMapKeyValueNode does in a block mapping.
+	// resolveTimestamp then passes the tag as the key, so handKey has nothing left to pass.
 	key, _ := p.resolveTimestamp(ctx, mapKeyTk, scalar).(ast.MapKeyNode)
 	p.handKey(ctx, key)
 
@@ -228,7 +237,7 @@ func (p *Parser) parseFlowMapBareKey(ctx context, tk, mapKeyTk, entryTk *group.T
 	name, kind := p.mapKeyIdentity(key)
 	p.recordKeyOnce(ctx, key.GetToken(), name, kind)
 
-	// "{p}" leaves the value out, and the walk hands over the null that stands for it.
+	// "{p}" leaves the value out, and the walk passes a null in its place.
 	value, err := p.handNull(ctx, ctx.insertNullToken(mapKeyTk))
 	if err != nil {
 		return nil, err
@@ -240,15 +249,17 @@ func (p *Parser) parseFlowMapBareKey(ctx context, tk, mapKeyTk, entryTk *group.T
 	if ctx.currentToken() == mapKeyTk {
 		// A plain scalar key is still the current token, so skip it.
 		// parseScalarValue already moved past a property group key, the "&a" of "{&a}",
-		// and advancing again would step over the '}'.
+		// and another goNext would skip the '}'.
 		ctx.goNext()
 	}
 
 	return mapValue, nil
 }
 
-// attachEntryComments puts the comment closing the key's line on the key, and the comment above the entry on the
-// entry read at index entered. A walk gathers no entries, so the length checks skip both there.
+// attachEntryComments puts keyComment, which closes the key's line, on the key of the entry at index entered,
+// and headComment, written above the entry, on the entry itself.
+//
+// A walk gathers no entries, so the length checks skip both there.
 func attachEntryComments(
 	entries []*ast.MappingValueNode, entered int, keyComment *token.Token, headComment *ast.CommentGroupNode,
 ) error {
@@ -272,9 +283,10 @@ func attachEntryComments(
 	return nil
 }
 
-// parseFlowMapEntryWithKeyComment reads the entry at mapKeyTk, and returns keyComment for attachEntryComments to put
-// on the key, or nil where a walk has put it there already: the walk hands the key over before attachEntryComments
-// runs, so the key takes the comment at its Leave.
+// parseFlowMapEntryWithKeyComment reads the entry at mapKeyTk, and returns the comment left for attachEntryComments.
+//
+// It returns keyComment, or nil when a walk has already put the comment on the key.
+// A walk passes the key before attachEntryComments runs, so the key takes the comment at its Leave.
 func (p *Parser) parseFlowMapEntryWithKeyComment(
 	ctx context, tk, mapKeyTk, entryTk *group.TapeToken, keyComment *token.Token,
 ) (*token.Token, error) {
@@ -299,8 +311,8 @@ func (p *Parser) parseFlowMapEntryWithKeyComment(
 
 // flowMapValue reads the value of a flow mapping entry whose ':' is colonTk.
 //
-// Where omitted, a null stands for the value "{p: , q: 2}" leaves out, and the walk hands it over like any other
-// value. Otherwise the cursor moves onto the value and reads it.
+// When omitted is true, as for p in "{p: , q: 2}", it returns a null, which the walk passes like any other value.
+// Otherwise it moves the cursor onto the value and reads it.
 func (p *Parser) flowMapValue(ctx context, colonTk *group.TapeToken, omitted bool) (ast.Node, error) {
 	if omitted {
 		return p.handNull(ctx, ctx.insertNullToken(colonTk))
@@ -311,12 +323,11 @@ func (p *Parser) flowMapValue(ctx context, colonTk *group.TapeToken, omitted boo
 	}
 	if tk := ctx.currentToken(); tk.GroupType() == group.TokenGroupMapKey || tk.GroupType() == group.TokenGroupMapKeyValue {
 		// "{a: b: c}": a flow mapping entry holds one pair, and its value is a node, not another pair.
-		// parseMapValue refuses the same in block context, where the pair has to stand on the key's line;
-		// in a flow collection the value may run onto the next line, so the line is not asked.
+		// parseMapValue rejects the same in block context, but only for a pair on the key's line.
+		// In a flow collection the value may be on the next line, so there is no such test here.
 		//
-		// The entry ends where the second ':' stands, and a comma left out between two entries is the usual cause:
-		// "foo: 1" over "bar: 2" reads "1 bar" as foo's value. The message is the one the loop gives for a missing
-		// comma, and the caret goes on that ':'.
+		// The usual cause is a missing comma between two entries: "foo: 1" over "bar: 2" reads "1 bar" as foo's value.
+		// So the message is the same as for a missing comma in the loop, and the caret goes on the second ':'.
 		return nil, yamlerrors.NewSyntax("a flow mapping needs ',' or '}' after an entry", pairColon(tk).RawToken())
 	}
 
@@ -331,9 +342,11 @@ func (p *Parser) flowMapValue(ctx context, colonTk *group.TapeToken, omitted boo
 
 // pendTrailingComment pends the comment after the ',' that follows the scalar at ctx on its line, for the scalar.
 //
-// attachTrailingComment gives it to the scalar once the ',' is read, and a walk has handed the scalar over by then.
-// The grouper stages the comment only once the token past it is drawn, so this draws it first. It covers a scalar of
-// one token: a collection or a node with properties still reaches its Leave without the comment.
+// attachTrailingComment gives it to the scalar once the ',' is read, which is too late for a walk:
+// the scalar has already gone to the visitor.
+// The grouper records the comment only once the token past it is read, so pendTrailingComment reads that token first.
+// It covers a scalar of one token only:
+// a collection or a node with properties still reaches its Leave without the comment.
 func (p *Parser) pendTrailingComment(ctx context) (pending, prev pendingComment) {
 	if !p.walking() {
 		return pendingComment{}, pendingComment{}
@@ -352,7 +365,7 @@ func (p *Parser) pendTrailingComment(ctx context) (pending, prev pendingComment)
 	return pending, p.pendComment(pending)
 }
 
-// pairColon returns the ':' of the pair tk opens, or tk itself where the grouping holds none.
+// pairColon returns the ':' of the pair grouped in tk, or tk itself when it holds no pair.
 // A key-value group holds its key group first, and a key group ends on its ':'.
 func pairColon(tk *group.TapeToken) *group.TapeToken {
 	g := tk.Group
@@ -366,13 +379,13 @@ func pairColon(tk *group.TapeToken) *group.TapeToken {
 	return g.Last()
 }
 
-// unclosed names why a flow collection ran out of tokens before its closer.
+// unclosed returns the error for a flow collection that ran out of tokens before its closer.
 //
-// The scanner refuses a continuation line that is not indented past the line the
-// collection opened on, and the reader keeps that error where the descent's pull
-// cannot return it. The descent sees only that no token followed, so without
-// this the document is reported as a missing "]" or "}" at the opener, where
-// libfyaml and this scanner both name the badly indented line instead.
+// The scanner rejects a continuation line that is not indented past the line the collection opened on,
+// and the reader keeps that error in err, because the descent's pull cannot return it.
+// The descent sees only the end of the tokens.
+// So unclosed returns the reader's error if there is one, which names the badly indented line, as libfyaml does.
+// Otherwise it reports the missing "]" or "}" at the opener, with the message fallback.
 func (p *Parser) unclosed(fallback string, at *token.Token) error {
 	if p.reader != nil && p.reader.err != nil {
 		return p.reader.err
@@ -391,13 +404,11 @@ func opensAFlowCollection(tk *group.TapeToken) bool {
 	}
 }
 
-// flowCollectionKeyAlone reads a flow collection standing as an entry of a flow
-// mapping, and gives it the null value the entry leaves out.
+// flowCollectionKeyAlone reads a flow mapping entry written as a collection with no value, and gives it a null value.
 //
-// The reference parser reads "{[a, b]}" as one entry keyed on the sequence,
-// and "{[a," over " b]}" as the same: an entry of a flow mapping is a key
-// whether a ':' follows it or not, so it carries neither the single-line
-// restriction nor the character bound an implicit key carries elsewhere.
+// The reference parser reads "{[a, b]}" as one entry keyed on the sequence, and "{[a," over " b]}" as the same.
+// An entry of a flow mapping is a key, with or without a ':' after it,
+// so it is not limited to one line or to a number of characters, as an implicit key is elsewhere.
 func (p *Parser) flowCollectionKeyAlone(ctx context, keyTk, entryTk *group.TapeToken) (*ast.MappingValueNode, error) {
 	p.markKey()
 	collection, err := p.parseToken(ctx, keyTk)
@@ -414,15 +425,17 @@ func (p *Parser) flowCollectionKeyAlone(ctx context, keyTk, entryTk *group.TapeT
 	name, kind := p.mapKeyIdentity(key)
 	p.recordKeyOnce(ctx, key.GetToken(), name, kind)
 
-	// The entry and its null stand where the value would be written, after the
-	// collection's closer, as an entry with a value stands on its ':'. Standing
-	// them on the '[' puts them in front of the key's own tokens, and the
-	// verbatim descent then reads a document that goes backwards.
+	// Give the entry and its null the position after the collection's closer,
+	// where the value would be written, as an entry with a value takes the position of its ':'.
+	// At the '[' they would come before the key's own tokens,
+	// and the verbatim descent would read a document that goes backwards.
 	at := ctx.currentToken()
 	if at == nil {
 		at = keyTk
 	}
-	// newMappingValueNode gives the null the comment closing the line of at, once the walk has handed it over.
+	// newMappingValueNode gives the null the comment closing the line of at,
+	// but only after the walk has passed the null.
+	// So pend the comment first.
 	pending := pendingComment{colon: at}
 	prev := p.pendComment(pending)
 	value, err := p.handNull(ctx, ctx.insertNullToken(at))
@@ -440,8 +453,9 @@ func (p *Parser) flowCollectionKeyAlone(ctx context, keyTk, entryTk *group.TapeT
 // propertiesOpenAFlowCollection reports whether the current token is an anchor or a tag, and the first token after
 // the run of anchors and tags opens a flow collection, as "&a !!map {" does.
 //
-// The collection must stand ungrouped. A key group opening on '{', as "{x: 1}:" makes when a comment keeps the
-// property off it, belongs to the ':' path.
+// The collection must not be grouped.
+// "{x: 1}:" makes a key group that starts with '{' when a comment separates the property from it,
+// and parseFlowMapPair reads that group.
 func (c context) propertiesOpenAFlowCollection() bool {
 	i := c.tokenRef.idx
 	for isProperty(c.tokenRef.at(i)) {
@@ -455,7 +469,7 @@ func (c context) propertiesOpenAFlowCollection() bool {
 	return tk.GroupType() == group.TokenGroupNone && opensAFlowCollection(tk)
 }
 
-// isProperty reports whether tk is an anchor or a tag standing on its own, before the node it belongs to.
+// isProperty reports whether tk is an anchor or a tag not grouped with the node after it.
 func isProperty(tk *group.TapeToken) bool {
 	if tk == nil {
 		return false
@@ -482,7 +496,7 @@ func closesFlowEntry(tk *group.TapeToken) bool {
 }
 
 func (p *Parser) parseFlowSequence(ctx context) (*ast.SequenceNode, error) {
-	// The '[' is kept for the sequence's leave, as parseFlowMap keeps its '{'.
+	// Keep the '[' for the sequence's leave, as parseFlowMap keeps its '{'.
 	runSeq := ctx.currentToken().Seq()
 	p.holdRun(runSeq)
 	defer p.releaseRun(runSeq)
@@ -501,13 +515,15 @@ func (p *Parser) parseFlowSequence(ctx context) (*ast.SequenceNode, error) {
 	if orderedMap {
 		defer p.keys.OpenOrderedMap(node)()
 	}
-	// A sequence a "<<" in an "!!omap" entry names: each of its mappings is a source of the entry's key.
+	// When this sequence is the value of a "<<" in an "!!omap" entry,
+	// each of its mappings is a source of the entry's key.
 	mergeMark, mergeSeq := p.keys.MergeSequence()
 	p.keys.UnmarkEntry()
 	marks := entryMarks{orderedMap: orderedMap, merge: mergeMark, mergeSeq: mergeSeq}
 
-	// The elements gather on the stack parseSequence uses, so fillSequence allocates each slice once, when the ']'
-	// closes it. base indexes the start of this sequence's elements on the stack.
+	// The elements are gathered on the same stack as in parseSequence,
+	// so fillSequence allocates each slice once, when the ']' closes the sequence.
+	// base indexes the start of this sequence's elements on the stack.
 	base := p.descent.seqBase()
 	defer p.descent.dropSeqEntries(base)
 
@@ -517,7 +533,7 @@ func (p *Parser) parseFlowSequence(ctx context) (*ast.SequenceNode, error) {
 	var index uint
 	isFirst := true
 	for ctx.next() {
-		// A comment may stand anywhere separation may, including before the ',' after an element.
+		// A comment may come anywhere a separation may, including before the ',' after an element.
 		// Collect it here, and read the token after it to find what comes next.
 		headComment := p.parseHeadComment(ctx)
 		if ctx.isTokenNotFound() {
@@ -583,17 +599,20 @@ func (p *Parser) parseFlowSequence(ctx context) (*ast.SequenceNode, error) {
 	return node, nil
 }
 
-// entryMarks says how the elements of a flow sequence are recorded: as the entries of an "!!omap", or as sources of
-// the key of the "!!omap" entry whose "<<" names the sequence.
+// entryMarks records how the key ledger takes the elements of a flow sequence:
+// as the entries of an "!!omap",
+// or as sources of the key of the "!!omap" entry whose "<<" has the sequence as its value.
 type entryMarks struct {
 	orderedMap bool
 	merge      key.Mark
 	mergeSeq   bool
 }
 
-// parseFlowSequenceElement reads the element of a flow sequence at index, and the sequenceEntry node holding the ','
-// before it and its comments, nil when the parse drops comments. Under an ordered map, the element is marked as an
-// entry while it is read.
+// parseFlowSequenceElement reads the element at index of a flow sequence.
+//
+// It also returns the sequenceEntry node, which holds the ',' before the element and its comments,
+// and is nil when the parse drops comments.
+// Under an ordered map, it marks the element as an entry while reading it.
 func (p *Parser) parseFlowSequenceElement(
 	ctx context, index uint, marks entryMarks, entryTk *group.TapeToken, headComment *ast.CommentGroupNode,
 ) (ast.Node, *ast.SequenceEntryNode, error) {
@@ -626,8 +645,9 @@ func (p *Parser) parseFlowSequenceElement(
 
 // holdFlowElement keeps an element for the flow sequence being read.
 //
-// A walk that keeps nothing holds nothing: it has seen the element, so its node cells go back to the arena for the
-// next one. Inside a key the elements are kept, so the key can be named by what it holds.
+// When keepsNothing is true on a walk, the visitor has received the element,
+// so holdFlowElement drops it and returns its node cells to the arena for the next one.
+// Inside a key it keeps the elements, because they name the key.
 func (p *Parser) holdFlowElement(ctx context, elem pendingEntry) {
 	if p.walking() && p.keepsNothing() {
 		p.rewindNodes(ctx)
@@ -646,7 +666,7 @@ func lastValue(entries []pendingEntry) ast.Node {
 	return entries[len(entries)-1].value
 }
 
-// rawOf returns the token tk reads, or nil where there is no tk.
+// rawOf returns the raw token of tk, or nil when tk is nil.
 func rawOf(tk *group.TapeToken) *token.Token {
 	if tk == nil {
 		return nil

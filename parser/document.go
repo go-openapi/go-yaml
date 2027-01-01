@@ -23,7 +23,7 @@ func (p *Parser) begin(src []byte) {
 	switch size := p.opts.chunkSize; {
 	case p.tokens == nil:
 		if size == 0 {
-			// Sized from the document, so a short document does not pay for a chunk it barely uses.
+			// Size the chunks from the document, so that a short document does not allocate a large one.
 			size = tokenarena.SizeFor(len(src))
 		}
 		p.tokens = tokenarena.New[group.TapeToken](size)
@@ -36,7 +36,8 @@ func (p *Parser) begin(src []byte) {
 	p.keys.UseJSONNames(p.opts.jsonCompatible)
 	p.keys.AllowRepeats(p.opts.allowDuplicateMapKey)
 
-	// A full scan holds every token it reads. The pin is set once, here, and [Parser.Walk] releases it.
+	// Parse keeps every token it reads, so pin the arena here.
+	// [Parser.Walk] releases the pin.
 	p.tokens.Pin()
 
 	p.src = nocopy.String(src)
@@ -65,10 +66,11 @@ func (p *Parser) begin(src []byte) {
 
 // groupingHeld returns the most tokens a grouping pass held at once while reading the last document.
 //
-// The grouping runs ahead of the descent and keeps what it cannot settle yet,
+// The grouping runs ahead of the descent and keeps the tokens it cannot group yet,
 // so the tape holds at least this many tokens however far the tail has moved.
-// groupMapKeysByValue can hold the most: its window reaches back to the start of any flow collection still open,
-// because that collection may still close and stand as a key.
+// groupMapKeysByValue can hold the most:
+// its window reaches back to the start of any flow collection still open,
+// because that collection may still turn out to be a key.
 func (p *Parser) groupingHeld() int {
 	if p.reader == nil {
 		return 0
@@ -122,7 +124,7 @@ func (p *Parser) parse(ctx context) (*ast.File, error) {
 		p.openWalkDocument(len(file.Docs))
 		doc, ok, err := p.parseDocument(ctx)
 		if err != nil {
-			// The documents read before this one are complete, and Parse hands them back with the error.
+			// The documents read before this one are complete, and Parse returns them with the error.
 			return file, err
 		}
 		if !ok {
@@ -172,7 +174,7 @@ func (p *Parser) parseDocument(ctx context) (*ast.DocumentNode, bool, error) {
 		return nil, false, err
 	}
 	end := endTk.RawToken()
-	// Read before the scope below ends, which takes the document's own "%YAML" with it.
+	// Read the schema before endVersionScope, below, clears the document's "%YAML" version.
 	schema := p.schemaInForce()
 	// A TAG or "%YAML" directive applies to the one document after it,
 	// so a document holding only directives opens their scope instead of ending it.
@@ -186,9 +188,9 @@ func (p *Parser) parseDocument(ctx context) (*ast.DocumentNode, bool, error) {
 	node := ast.Document(start, body)
 	node.FootComment = foot
 	node.Schema = schema
-	// The comment on the marker's own line. A "---" is not a node, so nothing else collects it.
+	// Collect the comment on the marker's own line here: a "---" is not a node, so nothing else does.
 	node.StartComment = markerComment(ctx, startTk)
-	// An anchor belongs to its document, so the table moves to the node and the next document starts with an empty one.
+	// An anchor belongs to its document, so the map moves to the node and the next document starts with an empty one.
 	node.Anchors = p.anchors.take()
 	node.End = end
 	node.EndComment = markerComment(ctx, endTk)
@@ -200,8 +202,10 @@ func (p *Parser) parseDocument(ctx context) (*ast.DocumentNode, bool, error) {
 	return node, true, nil
 }
 
-// parseDocumentBody reads the document's node, and the comments written after it, which go to
-// [ast.DocumentNode.FootComment]: most often between a directive and the "---" below it, or under a root scalar.
+// parseDocumentBody reads the document's node and the comments written after it.
+//
+// The comments go to [ast.DocumentNode.FootComment].
+// Most often they are between a directive and the "---" below it, or under a root scalar.
 // They are not a second value.
 func (p *Parser) parseDocumentBody(ctx context) (ast.Node, *ast.CommentGroupNode, error) {
 	node, err := p.parseToken(ctx, ctx.currentToken())
@@ -215,10 +219,10 @@ func (p *Parser) parseDocumentBody(ctx context) (ast.Node, *ast.CommentGroupNode
 	return node, foot, nil
 }
 
-// parseToken builds the node tk opens, and passes it to the onComplete hook.
+// parseToken builds the node that starts at tk, and passes it to the onComplete hook.
 //
-// Every node the parser builds returns through here complete, so this is the post-order hook behind [WithOnComplete].
-// parseMapEntry reports its own entries, which do not return through here.
+// parseToken returns every node complete, so it calls the [WithOnComplete] hook in post-order.
+// parseMapEntry calls the hook for its own entries, which do not go through parseToken.
 func (p *Parser) parseToken(ctx context, tk *group.TapeToken) (ast.Node, error) {
 	n, err := p.parseTokenNode(ctx, tk)
 	if err != nil || n == nil {
@@ -228,8 +232,8 @@ func (p *Parser) parseToken(ctx context, tk *group.TapeToken) (ast.Node, error) 
 		p.opts.onComplete(n)
 	}
 
-	// A collection, an anchor and a tag enclose other nodes, so they are handed over as they open and close.
-	// Every other node is handed over here, once, when it is built.
+	// A collection, an anchor and a tag enclose other nodes, so the walk passes them as they open and close.
+	// It passes every other node here, once, when it is built.
 	switch n.(type) {
 	case *ast.MappingNode, *ast.SequenceNode, *ast.AnchorNode, *ast.TagNode:
 	default:

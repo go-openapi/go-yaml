@@ -13,70 +13,76 @@ import (
 	"github.com/go-openapi/go-yaml/token"
 )
 
-// Context holds the scan's location in the source and the tokens it has read but not yet handed over.
+// Context holds the scan's position in the source, and the tokens it has read and not yet returned.
 //
-// One [Scanner] owns one [Context], by value, for as long as it reads a source.
+// A [Scanner] owns one [Context], by value.
 type Context struct {
-	// cursor holds the state reading one byte costs, kept together and kept first. See [cursor].
+	// cursor holds the state used for every byte.
+	// Keep it first.
+	// See [cursor].
 	cursor
 
-	// pending holds the tokens read but not yet handed over, as values.
+	// pending holds, by value, the tokens read and not yet returned.
 	//
-	// One step of the scan reads one token, or the two of a key that turns out to be a key only once the ':' is read.
-	// NextToken drains a step's output before taking the next step, so pending holds two tokens at its fullest,
-	// whatever the document's length.
-	// TestBufferHoldsTwoTokens checks that bound.
+	// One step of the scan reads one token, or two when the ':' shows that the token before it is a key.
+	// NextToken returns the tokens of a step before it takes the next step,
+	// so pending holds at most two tokens, whatever the document's length.
+	// TestBufferHoldsTwoTokens checks that limit.
 	pending []token.Token
-	// yield takes each token as the scan reads it, for a caller reading through [Scanner.Tokens], and pending then
-	// stays empty.
-	// stopped records that yield asked to stop; the scan loop reads it and gives up.
+	// yield receives each token as the scan reads it, for a caller of [Scanner.Tokens].
+	// pending then stays empty.
+	// stopped records that yield returned false.
+	// It ends the scan loop.
 	yield func(token.Token) bool
-	// read is the index in pending of the next token to hand over.
+	// read is the index in pending of the next token to return.
 	read int
-	// lastTk copies the token emitted most recently.
-	// pending drains as the caller takes tokens, so pending cannot answer what came before.
+	// lastTk is a copy of the last token emitted, because pending no longer holds the tokens the caller has taken.
 	lastTk token.Token
-	// lastContentTk copies the last emitted token belonging to the document itself, skipping comments.
+	// lastContentTk is a copy of the last token emitted that is not a comment.
 	//
-	// A comment may stand between a key and its ':', on its own line, and the two remain adjacent.
+	// A comment on its own line between a key and its ':' does not separate them.
 	lastContentTk token.Token
-	// propRun describes the run of property tokens ending at lastTk, and prevPropRun the run ending at the token
-	// before it.
-	// keyStartColumn reads both to locate the start of a key built only from tokens already cut.
+	// propRun describes the run of property tokens that ends at lastTk,
+	// and prevPropRun the run that ends at the token before it.
+	// keyStartColumn reads both to find the start of a key made only of tokens already cut.
 	propRun     propertyRun
 	prevPropRun propertyRun
-	// mstate points at block, or is nil where no block scalar is open.
+	// mstate points to block, or is nil when no block scalar is open.
 	//
-	// A block scalar cannot stand inside another, its content being text and not nodes, so at most one is ever open
-	// and block supplies the room for it.
-	// Allocating a MultiLineState per header accounted for a third of everything the scanner allocated reading a
-	// document full of them.
+	// A block scalar holds text and no nodes, so it cannot hold another one:
+	// at most one is open, and block stores its state.
+	// Allocating a MultiLineState per header was a third of all the scanner's allocations
+	// on a document full of block scalars.
 	mstate *MultiLineState
 	block  MultiLineState
-	// lookback belongs to the Scanner and outlives the Context, so a token still reads what stands above it when the
-	// source is scanned in more than one pass.
+	// lookback points to the Scanner's own Lookback, which outlives the Context.
+	// A token still gets the lines above it when the source is scanned in more than one pass.
 	lookback *token.Lookback
-	// quotedOnly holds the byte offsets, ascending, of the characters c-printable leaves out and a quoted scalar may
-	// hold, which validateStream found and no quoted scalar has claimed yet. See [Context.holdQuotedOnly].
+	// quotedOnly holds the byte offsets, ascending, of the characters that are valid only in a quoted scalar.
+	// validateStream found them, and no quoted scalar has held them yet.
+	// See [Context.holdQuotedOnly].
 	quotedOnly []int
 
-	// The five fields below take one byte each and stand together, as in Scanner and MultiLineState. They cost the
-	// struct 32 bytes of padding scattered among the words above, and a Context lasts as long as its source.
+	// The five fields below take one byte each.
+	// Keep them together, as in Scanner and MultiLineState:
+	// scattered among the words above, they would cost the struct 32 bytes of padding for the whole scan.
 
 	// schema selects the tag resolution applied to plain scalars.
 	//
-	// The zero value selects YAML 1.2. [Scanner.SetSchema] changes it, and Scanner carries it across an Init.
+	// The zero value selects YAML 1.2.
+	// [Scanner.SetSchema] changes it, and [Scanner.Init] resets it to YAML 1.2.
 	schema           token.Schema
 	stopped          bool
 	hasLastTk        bool
 	hasLastContentTk bool
-	// strayQuotedOnly records that a token reached past the first of quotedOnly, which then stands outside every
-	// quoted scalar. The scan refuses the stream at its next step.
+	// strayQuotedOnly records that the scan passed the first offset of quotedOnly,
+	// whose character is then outside any quoted scalar.
+	// The next step of the scan returns the error.
 	strayQuotedOnly bool
 }
 
-// Reset clears the context of its source and of every state a scan left,
-// and keeps the room its buffers have grown: pending, and the cursor's buf and originCopy.
+// Reset clears the source and all the state of the last scan,
+// and keeps the capacity of pending and of the cursor's buf and originCopy.
 func (c *Context) Reset() {
 	clear(c.pending[:cap(c.pending)])
 	*c = Context{
@@ -100,7 +106,7 @@ func (c *Context) clear() {
 	c.mstate = nil
 }
 
-// lastContentToken returns the last emitted token belonging to the document itself, skipping comments.
+// lastContentToken returns the last token emitted that is not a comment, or nil.
 func (c *Context) lastContentToken() *token.Token {
 	if !c.hasLastContentTk {
 		return nil
@@ -109,12 +115,11 @@ func (c *Context) lastContentToken() *token.Token {
 	return &c.lastContentTk
 }
 
-// keyStartColumn reports the column a map key made only of already-cut tokens begins at, or 0 where the tokens do not
-// form such a key.
+// keyStartColumn returns the column of a map key made only of tokens already cut, or 0 if they do not form such a key.
 //
-// A quoted scalar is one token and starts where it stands.
-// An anchor, an alias or a tag may carry an empty scalar, and then the key is the run of them: the key of "&a : v"
-// begins at the '&', two tokens before the ':'.
+// A quoted scalar is one token, and the key starts there.
+// An anchor, an alias or a tag may have an empty scalar as its node, and then the key is that run of tokens:
+// the key of "&a : v" begins at the '&', two tokens before the ':'.
 func (c *Context) keyStartColumn() int {
 	if !c.hasLastTk {
 		return 0
@@ -124,7 +129,7 @@ func (c *Context) keyStartColumn() int {
 	column := int(last.Position.Column)
 	found := last.Type.Indicator() == token.QuotedScalarIndicator || isPropertyToken(last)
 
-	// The properties standing on the same line immediately before last are part of the same key.
+	// The properties right before last, on the same line, are part of the same key.
 	if c.prevPropRun.length > 0 && c.prevPropRun.line == int(last.Position.Line) {
 		column = c.prevPropRun.startColumn
 		found = true
@@ -137,18 +142,18 @@ func (c *Context) keyStartColumn() int {
 	return column
 }
 
-// keyPropertyColumnOn returns the column the run of properties in front of a key starts at, where that run stands
-// on line, and 0 otherwise.
+// keyPropertyColumnOn returns the start column of the properties before a key if they are on line, and 0 otherwise.
 //
-// The line matters. A property on the line above belongs to the node under it and not to an entry further down:
-// "!<tag:clarkevans.com,2002:invoice>" over "  invoice: 34843" keys that entry at its own column, and measuring it
-// from the tag put every line of the document one level out.
+// A property on the line above belongs to the node under it and not to an entry further down.
+// "!<tag:clarkevans.com,2002:invoice>" over "  invoice: 34843" starts that entry at its own column:
+// measured from the tag, every line of the document would be one level out.
 func (c *Context) keyPropertyColumnOn(line int) int {
 	if !c.hasLastTk || int(c.lastTk.Position.Line) != line {
 		return 0
 	}
-	// Both runs are read: the run ending at the token before the key holds an anchor and its name, and the run
-	// ending at the last token holds a tag, which is one token and carries no name.
+	// Read both runs.
+	// The run that ends at the token before the key holds an anchor and its name.
+	// The run that ends at the last token holds a tag, which is one token and has no name.
 	if c.prevPropRun.length > 0 && c.prevPropRun.line == line {
 		return c.prevPropRun.startColumn
 	}
@@ -159,12 +164,12 @@ func (c *Context) keyPropertyColumnOn(line int) int {
 	return 0
 }
 
-// reset points a context that Reset has cleared at src.
+// reset sets src as the source of a context that Reset has cleared.
 func (c *Context) reset(src string) {
 	c.size = len(src)
 	c.src = src
-	// The bytes Init was handed, taken back out of the string it made of them. Neither hop copies, and both views stay
-	// valid for as long as the caller leaves src alone.
+	// raw is the slice passed to Init, taken back out of the string Init made of it.
+	// Neither conversion copies, and both views stay valid as long as the caller does not write to src.
 	c.raw = unsafe.Slice(unsafe.StringData(src), len(src))
 }
 
@@ -176,9 +181,9 @@ func (c *Context) getMultiLineState() *MultiLineState {
 	return c.mstate
 }
 
-// setLiteral opens a block scalar that keeps its line structure, the "|" of [MultiLineState].
+// setLiteral opens a literal block scalar, "|", which keeps its line breaks.
 //
-// lastDelimColumn holds the column of whatever encloses the block.
+// lastDelimColumn is the column of the node that encloses the block.
 // The header's indentation indicator counts from there: "|2" under a key at column 3 puts content at column 5.
 func (c *Context) setLiteral(lastDelimColumn int, opt string) {
 	indent := firstLineIndentColumnByOpt(opt)
@@ -194,8 +199,8 @@ func (c *Context) setLiteral(lastDelimColumn int, opt string) {
 	c.mstate = &c.block
 }
 
-// setFolded opens a block scalar that folds its line breaks into spaces, the ">" of [MultiLineState]. lastDelimColumn
-// is read as in setLiteral.
+// setFolded opens a folded block scalar, ">", which folds its line breaks into spaces.
+// lastDelimColumn is the same as in setLiteral.
 func (c *Context) setFolded(lastDelimColumn int, opt string) {
 	indent := firstLineIndentColumnByOpt(opt)
 	c.block = MultiLineState{
@@ -217,23 +222,23 @@ func (c *Context) addToken(tk *token.Token) {
 	c.addTokenValue(*tk)
 }
 
-// addTokenValue hands over a token the caller holds by value.
+// addTokenValue emits a token that the caller holds by value:
+// it calls yield if set, or else appends the token to pending.
 //
-// Nothing here keeps the token itself: Lookback stores copies, recordToken copies into lastTk, and appendToken copies
-// into the block it fills.
-// A caller building a token only to hand it over should call [token.MakeLiteral] and its kind.
-// The [token.Literal] form puts the token on the heap for a value that is copied and dropped.
+// It keeps no pointer to the token: Lookback, recordToken and appendToken all store copies.
+// To build a token only to emit it, call [token.MakeLiteral] or a similar constructor.
+// [token.Literal] would allocate on the heap a value that is copied and dropped.
 func (c *Context) addTokenValue(tk token.Token) {
-	// A quoted scalar claims its characters before it is handed over, so one still waiting behind the scan lies outside
-	// it. The token holding it goes no further, and neither does anything after it.
+	// A quoted scalar removes its characters from quotedOnly before this call,
+	// so any offset left behind the cursor is outside one.
+	// Drop the token that holds it, and every token after it.
 	if len(c.quotedOnly) > 0 && (c.strayQuotedOnly || c.quotedOnly[0] < c.idx) {
 		c.strayQuotedOnly = true
 
 		return
 	}
 
-	// Every token the scanner reads passes through here, which is what makes
-	// this the one place the mark can be set without a path missing it.
+	// Every token the scanner reads passes through here, so this is the only place that sets the mark.
 	tk.MarkFromSource()
 	c.lookback.Derive(&tk)
 	c.recordToken(&tk)
@@ -250,9 +255,9 @@ func (c *Context) addTokenValue(tk token.Token) {
 	c.appendToken(tk)
 }
 
-// holdQuotedOnly drops from quotedOnly the offsets in [from, to), the text of the quoted scalar just read.
+// holdQuotedOnly removes from quotedOnly the offsets in [from, to), the text of the quoted scalar just read.
 //
-// An offset in front of from stands outside the scalar, and stays for addTokenValue to find.
+// An offset before from is outside the scalar, and stays for addTokenValue to find.
 func (c *Context) holdQuotedOnly(from, to int) {
 	n := 0
 	for n < len(c.quotedOnly) && c.quotedOnly[n] < to {
@@ -264,7 +269,7 @@ func (c *Context) holdQuotedOnly(from, to int) {
 	c.quotedOnly = c.quotedOnly[n:]
 }
 
-// recordToken keeps what the tokens already read say about the ones to come.
+// recordToken updates lastTk, lastContentTk and the property runs, which the scan reads for the next tokens.
 func (c *Context) recordToken(tk *token.Token) {
 	c.prevPropRun = c.propRun
 	switch {
@@ -284,10 +289,10 @@ func (c *Context) recordToken(tk *token.Token) {
 	}
 }
 
-// propertyRun describes a run of consecutive property tokens standing on one line: anchors, aliases and tags.
-// startColumn holds the column the first of them begins at.
-// tabLed records a tab in the blanks before the run where a block entry needs indentation, as
-// [Context.tabLeadsAnEntryAt] reads them.
+// propertyRun describes consecutive property tokens on one line: anchors, aliases and tags.
+// startColumn is the column of the first one.
+// tabLed records a tab in the blanks before the run, where a block entry needs indentation.
+// See [Context.tabLeadsAnEntryAt].
 type propertyRun struct {
 	startColumn int
 	line        int
@@ -295,10 +300,10 @@ type propertyRun struct {
 	tabLed      bool
 }
 
-// tabLeadsAnEntryAt reports whether a tab stands in the blanks before tk, where tk opens its line or follows a "-",
-// "?" or ":" on it.
+// tabLeadsAnEntryAt reports whether the blanks before tk hold a tab,
+// when tk is the first token of its line or follows a "-", "?" or ":" on it.
 //
-// It runs before tk is recorded, so the last token is the one in front of tk.
+// Call it before recording tk, so that lastTk is the token before tk.
 func (c *Context) tabLeadsAnEntryAt(tk *token.Token) bool {
 	from := int(0)
 	if c.hasLastTk && c.lastTk.Position.Line == tk.Position.Line {
@@ -320,10 +325,10 @@ func (c *Context) tabLeadsAnEntryAt(tk *token.Token) bool {
 	return false
 }
 
-// keyPropertiesLedByATab reports whether the properties cut last on line had a tab before them where a block entry
-// needs indentation.
+// keyPropertiesLedByATab reports whether the last properties on line come after a tab
+// where a block entry needs indentation.
 //
-// It reads the runs keyPropertyColumnOn reads, so it holds for an anchor followed by its name as for a lone tag.
+// It reads the same runs as keyPropertyColumnOn, so it works for an anchor followed by its name and for a tag alone.
 func (c *Context) keyPropertiesLedByATab(line int) bool {
 	if !c.hasLastTk || int(c.lastTk.Position.Line) != line {
 		return false
@@ -335,8 +340,8 @@ func (c *Context) keyPropertiesLedByATab(line int) bool {
 	return c.propRun.length > 0 && c.propRun.line == line && c.propRun.tabLed
 }
 
-// quotedKeyLedByATab reports whether the last token is a quoted scalar on line led by a tab, as [Context.ledByATab]
-// reads it.
+// quotedKeyLedByATab reports whether the last token is a quoted scalar on line that comes after a tab.
+// See [Context.ledByATab].
 func (c *Context) quotedKeyLedByATab(line int) bool {
 	if !c.hasLastTk || int(c.lastTk.Position.Line) != line || c.lastTk.Type.Indicator() != token.QuotedScalarIndicator {
 		return false
@@ -345,11 +350,10 @@ func (c *Context) quotedKeyLedByATab(line int) bool {
 	return c.ledByATab(c.lastTk.Position.Offset())
 }
 
-// ledByATab reports whether the node starting at offset stands after a block indicator with a tab among the blanks
-// between them.
+// ledByATab reports whether the node at offset follows a block indicator, with a tab among the blanks between them.
 //
-// A tab after a property or after another node separates, so only a '-', a '?' or a ':' in front of the blanks counts:
-// "- &a\t'k' : 1" reads.
+// A tab after a property or after another node is separation, so only a '-', a '?' or a ':' before the blanks counts:
+// "- &a\t'k' : 1" is valid.
 func (c *Context) ledByATab(offset int) bool {
 	i, tab := offset-1, false
 	for ; i >= 0 && (c.src[i] == ' ' || c.src[i] == '\t'); i-- {
@@ -359,11 +363,11 @@ func (c *Context) ledByATab(offset int) bool {
 	return tab && i >= 0 && (c.src[i] == '-' || c.src[i] == '?' || c.src[i] == ':')
 }
 
-// removeRightSpaceFromBuf cuts the spaces and tabs a line ends with from the token's text and from its value.
+// removeRightSpaceFromBuf removes the spaces and tabs at the end of a line from the token's text and from its value.
 //
-// While the text is still a window, this finds the run by reading back over the source.
-// Marking it while reading forward cost a compare and a store for every character of the document.
-// Reading back costs the length of the run, once, and only for a line that has one.
+// Before any cut, it finds the blanks by reading the source backwards.
+// That costs the length of the blanks, once, and only for a line that ends with some.
+// Marking them while reading forward would cost a compare and a store for every character of the document.
 func (c *Context) removeRightSpaceFromBuf() {
 	if c.originCut {
 		trimmed := len(c.originCopy)
@@ -394,30 +398,27 @@ func (c *Context) removeRightSpaceFromBuf() {
 	c.buf = c.bufferedSrc()
 }
 
-// trailingBlankColumns counts the columns the blanks a line ends with have advanced: the blanks the buffer holds
-// past its text.
+// trailingBlankColumns returns the number of blanks the buffer holds after its text.
+// Each of them has moved the column by one.
 //
-// scanNewLine calls it on the line a plain scalar starts on, with the cursor on the line break.
-// The scan loop puts a space or a tab that follows the scalar's text into the buffer and moves the column over it.
+// scanNewLine calls it on the first line of a plain scalar, with the cursor on the line break.
+// The scan loop adds a space or a tab that follows the scalar's text to the buffer, and moves the column over it.
 func (c *Context) trailingBlankColumns() int {
 	return len(c.buf) - c.notSpaceCharPos
 }
 
-// isOriginSpace reports whether c is whitespace a line may end with.
+// isOriginSpace reports whether c is a space or a tab.
 func isOriginSpace(c byte) bool { return c == ' ' || c == '\t' }
 
-// opensADocumentPrefix reports whether the cursor stands where
-// c-byte-order-mark may, which is at the head of a line with nothing but other
-// byte order marks in front of it.
+// opensADocumentPrefix reports whether c-byte-order-mark is allowed at the cursor:
+// only other byte order marks may come before it on its line.
 //
-// l-document-prefix is `c-byte-order-mark? l-comment*` and l-yaml-stream takes
-// those prefixes one after another, so a run of marks is a run of prefixes and
-// is admitted. Anything else in front is not: a space or a tab puts the mark
-// inside a line, where nb-char excludes it.
+// l-document-prefix is c-byte-order-mark? l-comment*,
+// and l-yaml-stream allows several prefixes in a row, so several marks in a row are valid.
+// Any other character before the mark is not: a space or a tab puts the mark inside a line, where nb-char excludes it.
 //
-// Reading the source asks the question the production asks: whether anything
-// but byte order marks stands between the line break and the cursor. The
-// column counts the characters in front and says nothing about what they are.
+// This reads the source and not the column.
+// The column counts the characters before the cursor, and does not record which ones they are.
 func (c *Context) opensADocumentPrefix() bool {
 	at := c.idx
 	for at > 0 && !isNewLineChar(rune(c.src[at-1])) {
@@ -431,13 +432,13 @@ func (c *Context) opensADocumentPrefix() bool {
 	return true
 }
 
-// leadingBlanksHoldATab reports whether a tab stands in the whitespace read since the last token was cut.
+// leadingBlanksHoldATab reports whether the whitespace read since the last token holds a tab.
 //
-// [cursor.origin] holds that whitespace and the token's text together, and the run in front of the text separates
-// this token from the one before it.
+// [cursor.origin] holds that whitespace followed by the token's text.
 //
-// This walks the whole run. strings.TrimPrefix(origin, " ") trims one space only, so " \ta: 1" and "  \ta: 1" would
-// break one rule and draw two different messages.
+// It reads all the leading blanks.
+// strings.TrimPrefix(origin, " ") would trim one space only, so " \ta: 1" and "  \ta: 1",
+// which break the same rule, would give two different messages.
 func (c *Context) leadingBlanksHoldATab() bool {
 	org := c.origin()
 	for i := range len(org) {
@@ -453,8 +454,9 @@ func (c *Context) leadingBlanksHoldATab() bool {
 	return false
 }
 
-// The cursor addresses c.src by byte and decodes UTF-8 to read a character.
-// c.idx and c.size count bytes. Every method below that deals in characters decodes one; none indexes for it.
+// The cursor indexes c.src by byte and decodes UTF-8 to read a character.
+// c.idx and c.size count bytes.
+// Every method below that reads a character decodes it, and none uses a character count as an index.
 
 func (c *Context) existsBuffer() bool {
 	return len(c.bufferedSrc()) != 0
@@ -466,16 +468,16 @@ func (c *Context) isMultiLine() bool {
 
 func (c *Context) bufferedSrc() []byte {
 	if probe.Enabled {
-		// Whether the mark is just "the length less the whitespace the buffer ends with", which a scan back over the buffer
-		// would give at the read instead of a compare and a store for every character written.
+		// Check whether the mark always equals the length of the buffer without its trailing whitespace.
+		// If so, reading the buffer backwards here could replace a compare and a store for every character written.
 		//
-		// addBuf marks past a space or a tab, and addBufWithTab only past a space.
-		// Whether a block scalar is open decides which of the two ran.
-		// Outside a block scalar the mark trails whitespace and the break scanNewLine appends to fold a line, neither of
-		// which belongs to the value.
+		// addBuf excludes a trailing space or tab from the mark, and addBufWithTab only a space.
+		// Block scalars use the second.
+		// Outside a block scalar the mark also excludes the break that scanNewLine appends to fold a line.
+		// None of these belong to the value.
 		//
-		// Inside one the mark is set outright at the two sites that rewrite the buffer, and no scan of the bytes could tell a
-		// break that folds from one the block keeps.
+		// Inside a block scalar, the two places that rewrite the buffer set the mark directly.
+		// Reading the bytes could not tell a break that folds from one the block keeps.
 		end := len(c.buf)
 		if !c.isMultiLine() {
 			for end > 0 && (c.buf[end-1] == ' ' || c.buf[end-1] == '\t' || c.buf[end-1] == '\n') {
@@ -486,7 +488,8 @@ func (c *Context) bufferedSrc() []byte {
 				end--
 			}
 		}
-		// The sharp one: a mark past the end of the buffer makes buf[:mark] a slice of what the last token left behind.
+		// This is the serious failure:
+		// with a mark past the end of the buffer, buf[:mark] holds bytes of the last token.
 		probe.Check("buf.notSpaceCharPos<=len(buf)", c.notSpaceCharPos <= len(c.buf), func() string {
 			return fmt.Sprintf("mark=%d len(buf)=%d cap=%d multiline=%v origin=%q",
 				c.notSpaceCharPos, len(c.buf), cap(c.buf), c.isMultiLine(),
@@ -520,107 +523,106 @@ func (c *Context) bufferedSrc() []byte {
 	return src
 }
 
-// chomp applies the block chomping indicator of mstate to src, the content of
-// a literal or folded scalar: it removes the end '\n' character and trailing
-// empty lines. https://yaml.org/spec/1.2.2/#8112-block-chomping-indicator.
+// chomp applies the block chomping indicator of mstate to src, the content of a literal or folded scalar:
+// it removes the final line break and the trailing empty lines as the indicator requires.
+// See https://yaml.org/spec/1.2.2/#8112-block-chomping-indicator.
 func chomp(src []byte, mstate *MultiLineState) []byte {
 	if mstate.hasTrimAllEndNewlineOpt() {
-		// If the '-' flag is specified, all trailing newline characters will be removed.
+		// '-' removes all the trailing line breaks.
 		src = bytes.TrimRight(src, "\n")
 	} else if !mstate.hasKeepAllEndNewlineOpt() {
-		// Normally, all but one of the trailing newline characters are removed.
+		// By default, keep one trailing line break.
 		if trimmed := bytes.TrimRight(src, "\n"); len(src)-len(trimmed) > 1 {
 			src = src[:len(trimmed)+1]
 		}
 	}
 
 	if string(src) == "\n" {
-		// If the content consists only of a newline, it can be considered as the document ending without any specified
-		// value, so it is treated as an empty string.
+		// Content that is only a line break counts as no content, so the value is an empty string.
 		src = nil
 	}
 	if mstate.hasKeepAllEndNewlineOpt() && len(src) == 0 && mstate.sawLineBreak {
-		// '+' keeps every trailing break, including the one the rule above just dropped.
-		// Only where the content had a break to begin with: "--- |1+" ends the source at the header and reads as "".
+		// '+' keeps every trailing break, including the one dropped just above.
+		// This applies only if the content had a break: "--- |1+" ends the source at the header and reads as "".
 		src = []byte{'\n'}
 	}
 
 	return src
 }
 
-// bufferedToken cuts the text read so far into a token, and reports false where there is nothing to cut.
+// bufferedToken cuts the text read so far into a token, and returns false when there is no text.
 //
-// The token is returned by value: a caller that hands it straight to addToken keeps it off the heap, since neither
-// addToken nor setTokenTypeByPrevTag holds on to it.
+// The token is returned by value, and addTokenValue keeps no pointer to it, so it stays off the heap.
 func (c *Context) bufferedToken(pos token.Position, endLine int) (token.Token, bool) {
 	if c.idx == 0 {
 		return token.Token{}, false
 	}
 	source := c.bufferedSrc()
 	if len(source) == 0 {
-		// The value's buffer only: the text of the token stands, and the caller goes on reading it.
+		// Reset the value's buffer only: the caller goes on reading the token's text.
 		//
-		// The mark goes with it.
-		// Left where it was, the mark outran the buffer, and bufferedSrc slices buf[:mark].
-		// On an empty buffer with room still in it, that byte is one the last token wrote.
-		// Three reads in 137,129 over the fuzz corpus, all of them after a block scalar whose content was whitespace.
+		// Reset the mark too, because bufferedSrc slices buf[:mark].
+		// On an empty buffer, a mark left above 0 would return bytes of the last token.
+		// That happened for 3 reads in 137,129 over the fuzz corpus, all after a block scalar
+		// whose content was whitespace.
 		c.buf = c.buf[:0]
 		c.notSpaceCharPos = 0
 
 		return token.Token{}, false
 	}
-	// The text the token was written as, and where it stands in the source.
-	// No searching for it: it is the window at originStart unless a cut took bytes out of the middle, and then it stands
-	// nowhere as a run.
+	// origin is the token's text as written.
+	// It is the slice of the source at originStart, unless a cut removed bytes from the middle:
+	// then the source does not hold it in one piece.
 	origin := c.origin()
-	// pos.Offset() gives where the value starts in the source; the cursor does not.
-	// The scan cuts a plain scalar only once it has established the scalar did not run on to the next line, and by then
-	// the cursor stands well past it.
+	// pos.Offset() gives the start of the value in the source, and the cursor does not.
+	// The scan cuts a plain scalar only after checking that the next line does not continue it,
+	// so the cursor is then well past the scalar.
 	//
-	// Where the value holds the source's own bytes, the token should carry the offset textAt found it at.
-	// The caller works its own offset out by counting back from the cursor, and that misses for any value folding has
-	// shortened.
+	// When the source holds the value's bytes, use the offset textAt returns.
+	// The caller computes its offset by counting back from the cursor,
+	// which is wrong for a value that folding has shortened.
 	value, at := c.textAt(source, pos.Offset())
 	switch {
 	case at >= 0:
 		pos.SetOffset(at)
 	default:
-		// Folding rewrote the value, so it is nowhere in the source to be found.
-		// The origin still holds the source's own bytes and records where it began, so the value starts that far in,
-		// past the whitespace indenting the line.
+		// Folding rewrote the value, so the source does not hold it.
+		// The origin still holds the source's own bytes,
+		// so the value starts at the origin's start, after the whitespace that indents the line.
 		pos.SetOffset(c.originStart + leadingSpace(origin))
 	}
 
-	// How far the token reaches.
+	// Compute the extent of the token.
 	//
-	// The scanner has read every byte of the origin to get here and need not read them again.
-	// Where the origin began, plus its length, closes the token, and endLine gives the line the text ends on.
+	// The scanner has already read every byte of the origin, so do not read them again.
+	// The start of the origin plus its length gives the end of the token, and endLine the line on which the text ends.
 	//
-	// endLine is 0 when the caller cannot supply it: a block scalar keeps its own line breaks, and a plain scalar cut
-	// at a remembered position may have run on since.
-	// A cut origin no longer stands in the source as one run.
-	// Both cases read the origin back through token.MeasureOrigin.
+	// endLine is 0 when the caller does not have it:
+	// a block scalar keeps its own line breaks, and a plain scalar cut at a saved position may span several lines.
+	// An origin with a cut is no longer one piece of the source.
+	// In both cases token.MeasureOrigin reads the origin again.
 	var ext token.Extent
 	if endLine == 0 || c.originCut {
 		ext = token.MeasureOrigin(origin, pos)
 	} else {
-		// Only the blanks the origin ends with are read.
-		// The caller supplies the line the text ends on, so nothing counts the breaks inside it.
-		// For the tokens reaching here there are none.
+		// Read only the blanks at the end of the origin.
+		// The caller gives the line on which the text ends, so nothing counts the breaks inside it.
+		// The tokens that get here have none.
 		ext.Trailing = token.TrailingBreaksIn(origin)
 		ext.EndLine = endLine
 	}
-	// The origin holds the source's own bytes, so where it was found plus how long it is closes the token exactly,
-	// whatever the offset points at inside it.
-	// Counting forward from the offset instead comes up short wherever a block scalar's indentation indicator leaves some
-	// of the leading spaces in the content.
+	// The origin holds the source's own bytes,
+	// so its start plus its length is the exact end of the token, whatever the value's offset.
+	// Counting forward from that offset would come up short
+	// when a block scalar's indentation indicator leaves some of the leading spaces in the content.
 	//
-	// originTrimmed puts back the blanks the cuts took off the end: they were read, so the next token
-	// begins after them, and leaving them out opened a hole between the two extents.
+	// originTrimmed adds back the blanks that were cut from the end.
+	// The scan has read them, so the next token begins after them,
+	// and without them there would be a hole between the two extents.
 	ext.End = c.originStart + len(origin) + c.originTrimmed
 
-	// A quoted or folded scalar is a string whatever it spells.
-	// Only text written plainly is read for a keyword or a number.
+	// A block scalar is always a string.
+	// Only a plain scalar can be a keyword or a number.
 	typ := token.StringType
 	if !c.isMultiLine() {
 		typ = token.ScalarType(value, c.schema)
@@ -629,7 +631,7 @@ func (c *Context) bufferedToken(pos token.Position, endLine int) (token.Token, b
 	tk := token.Assemble(typ, value, pos, ext)
 
 	if probe.Enabled {
-		// The extent the scanner worked out, against the one read back from the origin, which token.Make would have used.
+		// Compare the scanner's extent with the one token.Make would read from the origin.
 		want := token.MeasureOrigin(origin, pos)
 		want.End = c.originStart + len(origin) + c.originTrimmed
 		probe.Check("token.extentMatchesTheOrigin", ext == want, func() string {
@@ -650,16 +652,17 @@ func (c *Context) lastToken() *token.Token {
 	return &c.lastTk
 }
 
-// buffered counts the tokens read since the buffer was last emptied, those already handed over included.
+// buffered counts the tokens read since pending was last emptied, including those already returned.
 //
-// The scan loop reads it to tell whether the step it is running produced a token.
+// The scan loop calls it to check whether the current step produced a token.
 func (c *Context) buffered() int { return len(c.pending) }
 
-// appendToken buffers tk for the next NextToken to hand over.
+// appendToken adds tk to pending, for NextToken to return.
 func (c *Context) appendToken(tk token.Token) {
 	if probe.Enabled {
-		// How many tokens the scanner holds at once, and how much room pending has taken. rewind empties it without giving
-		// the room back, so the high mark records the most a single scan step ever produced.
+		// Record how many tokens the scanner holds at once, and the capacity of pending.
+		// rewind empties pending and keeps its capacity,
+		// so the maximum is the most tokens a single scan step ever produced.
 		probe.Count("buffer.appends", 1)
 		probe.Max("buffer.heldAtOnce", int64(len(c.pending)-c.read+1))
 		probe.Max("buffer.roomTaken", int64(cap(c.pending)))
@@ -671,10 +674,10 @@ func (c *Context) appendToken(tk token.Token) {
 	c.pending = append(c.pending, tk)
 }
 
-// popValue takes a copy of the oldest token not yet handed over, and reports false where there is none.
+// popValue returns a copy of the oldest token not yet returned, or false when there is none.
 //
-// Nothing keeps the room the token stood in, so the buffer starts again from the front once it runs dry: a caller
-// reading by value holds the scanner to a token or two whatever the document's length.
+// Once pending is empty, popValue rewinds it to reuse its space.
+// So the scanner holds a token or two whatever the document's length.
 func (c *Context) popValue() (token.Token, bool) {
 	if c.read >= len(c.pending) {
 		c.rewind()
@@ -688,19 +691,19 @@ func (c *Context) popValue() (token.Token, bool) {
 	return tk, true
 }
 
-// rewind empties the buffer, keeping the room to be written again.
+// rewind empties pending and keeps its capacity.
 //
-// Call it only where every token read has been handed over by value.
+// Call it only when every token in pending has been returned by value.
 func (c *Context) rewind() {
 	c.pending = c.pending[:0]
 	c.read = 0
 }
 
-// followsJSONLikeKey reports whether the key just read is one the spec calls JSON-like: a quoted scalar, or a flow
-// collection.
+// followsJSONLikeKey reports whether the key just read is JSON-like, as the spec defines it:
+// a quoted scalar or a flow collection.
 //
-// Only after one of those may the ':' be adjacent, written with no space in front of its value.
-// Everywhere else the space separates the ':' from the key.
+// Only after such a key may the ':' be adjacent to its value, with no space between them.
+// After any other key the ':' needs that space.
 // So [ a:b ] holds the one plain scalar "a:b", while [ "a":b ] and [ {a: 1}:b ] each hold a pair.
 func (c *Context) followsJSONLikeKey() bool {
 	if c.existsBuffer() {
@@ -718,14 +721,11 @@ func (c *Context) followsJSONLikeKey() bool {
 	return tk.Type == token.SequenceEndType || tk.Type == token.MappingEndType
 }
 
-// isPropertyToken reports whether tk introduces a node property: an anchor, an alias or a tag.
+// namesAnAnchor reports whether tk is the name after a '&' or a '*'.
 //
-// Each may stand alone, with the empty scalar as its node.
-// namesAnAnchor reports whether tk is the name behind a '&' or a '*'.
-//
-// The scanner cuts that name as a token of its own, and it belongs to the property that opened it: read as an
-// ordinary scalar it ends the run of properties, and a key written as "&a !!str a:" then starts at the tag rather
-// than at the anchor.
+// The scanner cuts that name as a token of its own, and it belongs to the property before it.
+// If it ended the run of properties,
+// as an ordinary scalar does, the key of "&a !!str a:" would start at the tag and not at the anchor.
 func (c *Context) namesAnAnchor(tk *token.Token) bool {
 	if !c.hasLastTk || c.lastTk.Position.Line != tk.Position.Line {
 		return false
@@ -734,6 +734,9 @@ func (c *Context) namesAnAnchor(tk *token.Token) bool {
 	return c.lastTk.Type == token.AnchorType || c.lastTk.Type == token.AliasType
 }
 
+// isPropertyToken reports whether tk starts a node property: an anchor, an alias or a tag.
+//
+// Each may be alone, with the empty scalar as its node.
 func isPropertyToken(tk *token.Token) bool {
 	switch tk.Type {
 	case token.AnchorType, token.AliasType, token.TagType:
@@ -743,12 +746,13 @@ func isPropertyToken(tk *token.Token) bool {
 	}
 }
 
-// firstLineIndentColumnByOpt reads the indentation indicator out of a block scalar header's options, or 0 where it
-// carries none.
+// firstLineIndentColumnByOpt returns the indentation indicator in a block scalar header's options,
+// or 0 if there is none.
 //
-// c-indentation-indicator is one digit, 1 to 9, and validateMultiLineHeaderOption has already refused an option holding
-// anything else or holding two of them.
-// So this scans for the digit rather than parsing the option. See the README for what strconv.ParseInt cost here.
+// c-indentation-indicator is one digit, 1 to 9.
+// validateMultiLineHeaderOption has already rejected an option with any other character or with two digits,
+// so this only looks for the digit.
+// See the README for the cost of strconv.ParseInt here.
 func firstLineIndentColumnByOpt(opt string) int {
 	for i := range len(opt) {
 		if c := opt[i]; c >= '1' && c <= '9' {
@@ -759,7 +763,7 @@ func firstLineIndentColumnByOpt(opt string) int {
 	return 0
 }
 
-// leadingSpace counts the whitespace bytes buf opens with.
+// leadingSpace counts the whitespace bytes at the start of buf.
 func leadingSpace(buf string) int {
 	var i int
 	for i < len(buf) {

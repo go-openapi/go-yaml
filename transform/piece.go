@@ -24,7 +24,7 @@ type Piece struct {
 
 	// Text is the token as the document wrote it.
 	//
-	// It can end with blanks: the "2" of "b: 2 # c" arrives as "2 ".
+	// It can end with blanks: the "2" of "b: 2  # c" arrives as "2  ".
 	// Read [Piece.Token].Value for the value alone, or call [Piece.Trimmed] for the text without the blanks after it.
 	Text []byte
 
@@ -175,7 +175,7 @@ func roleOfToken(t token.Type) Role {
 	}
 }
 
-// roleOfNode names a piece by the node standing on it.
+// roleOfNode returns the role of a piece from its node.
 func roleOfNode(n ast.Node, key bool) Role {
 	if key {
 		return RoleKey

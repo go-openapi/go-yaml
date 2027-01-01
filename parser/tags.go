@@ -30,9 +30,10 @@ func (p *Parser) parseScalarTag(ctx context) (*ast.TagNode, error) {
 func (p *Parser) parseTag(ctx context) (*ast.TagNode, error) {
 	tagTk := ctx.currentToken()
 	tagRawTk := tagTk.RawToken()
-	// The tag is the node's token, which leave hands to the visitor again after the whole node under it, as parseFlowMap
-	// keeps its '{'. Over a long collection the walk refilled the chunk the tag stood in, and a "!!map" over a commented
-	// block mapping was left on a token of no width at 0:0.
+	// The tag is the node's token, and leave passes the node to the visitor again after the whole value.
+	// Keep its chunk, as parseFlowMap does for its '{'.
+	// Without holdRun, a walk over a long collection refills the chunk,
+	// and a "!!map" over a commented block mapping ends with a token of no width at 0:0.
 	runSeq := tagTk.Seq()
 	p.holdRun(runSeq)
 	defer p.releaseRun(runSeq)
@@ -50,9 +51,10 @@ func (p *Parser) parseTag(ctx context) (*ast.TagNode, error) {
 	node.LaxTags = p.opts.laxTags
 	node.Schema = p.schemaInForce()
 
-	// The tag encloses the node it types, so the visitor gets the tag's Enter before that node and its Leave after,
-	// as readAnchorValue does for an anchor.
-	// A tagged scalar is not handed over on its own, because parseScalarValue builds it without going through parseToken.
+	// The tag encloses its value, so the visitor gets the tag's Enter before the value and its Leave after,
+	// as for an anchor in readAnchorValue.
+	// The walk does not pass a tagged scalar on its own,
+	// because parseScalarValue builds it without going through parseToken.
 	if err := p.descent.nest(node.GetToken()); err != nil {
 		return nil, err
 	}
@@ -62,13 +64,14 @@ func (p *Parser) parseTag(ctx context) (*ast.TagNode, error) {
 
 	ctx.goNext()
 
-	// The comment lines under a tag that ends its line go to the tag's value, unless the tag stands on the empty node
-	// there: the next entry has begun, or nothing follows. Then they stand after the entry, and stay on the tape for what
-	// comes next, as they do with no tag. Taken by the empty node, "k: !!null # c2" over "  # c3" over "j: 1" came back
-	// with a "null" written under "# c3".
+	// The comment lines under a tag that ends its line go to the tag's value, unless that value is the empty node:
+	// the next entry starts, or nothing follows.
+	// The comments then come after the entry, and stay on the tape for the next node, as they do with no tag.
+	// If the empty node took them, "k: !!null # c2" over "  # c3" over "j: 1" would render with a "null" under "# c3".
 	//
-	// The decision comes before the comments are read: the cursor only moves forward. parseTagValue builds the empty
-	// node without moving it, so it is handed the token past the comments while the cursor stays on them.
+	// Test for the empty node before reading the comments, because the cursor only moves forward.
+	// parseTagValue builds the empty node without moving the cursor,
+	// so pass it the token past the comments while the cursor stays on them.
 	var (
 		comment  *ast.CommentGroupNode
 		tagValue ast.Node
@@ -77,7 +80,8 @@ func (p *Parser) parseTag(ctx context) (*ast.TagNode, error) {
 		tagValue, err = p.parseTagValue(ctx, node.URI, tagRawTk, after)
 	} else {
 		comment = p.parseHeadComment(ctx)
-		// A walk hands a collection over while it is being built, so it takes the comment through pendComment.
+		// A walk passes a collection to the visitor while the parser builds it,
+		// so the collection takes the comment through pendComment.
 		pending := pendingComment{head: comment}
 		var prev pendingComment
 		if comment != nil {
@@ -102,9 +106,12 @@ func (p *Parser) parseTag(ctx context) (*ast.TagNode, error) {
 	}
 	node.Value = tagValue
 	if name, known := token.ReservedTagOf(node.URI); known && name == token.MergeTag && !spellsTheMergeKey(tagValue) {
-		// tag:yaml.org,2002:merge has one value, "<<". The grouper refuses "!!merge" over any other scalar it sees,
-		// and this refuses the rest: the empty node, as in "a: !!merge", a collection, and the spellings the
-		// grouper cannot resolve without the TAG directives, "!<tag:yaml.org,2002:merge>" and a declared handle.
+		// tag:yaml.org,2002:merge has one value, "<<".
+		// The grouper rejects "!!merge" over any other scalar.
+		// This check rejects the rest:
+		// the empty node, as in "a: !!merge", a collection,
+		// and the tags that the grouper cannot resolve without the TAG directives,
+		// "!<tag:yaml.org,2002:merge>" and a declared handle.
 		return nil, yamlerrors.NewSyntax("a !!merge tag must stand on '<<'", tagRawTk)
 	}
 	if p.opts.jsonCompatible {
@@ -117,11 +124,14 @@ func (p *Parser) parseTag(ctx context) (*ast.TagNode, error) {
 	return node, nil
 }
 
-// tagStandsOnNothing reports whether a tag whose line ends on a comment stands on the empty node, tk being the first
-// token past the comment lines under it: parseTagValue's answer for that token, on a line below the tag's.
+// tagStandsOnNothing reports whether the value of a tag is the empty node, when a comment ends the tag's line.
 //
-// The empty node stands where tk closes the enclosing collection or opens its next entry, or where nothing follows. A
-// scalar tag, which may take a plain scalar from the line below, also needs tk to open an entry.
+// tk is the first token past the comment lines, on a line below the tag's.
+// The result must match the node that parseTagValue builds for tk.
+//
+// The value is the empty node when tk closes the enclosing collection or starts its next entry,
+// or when nothing follows.
+// A scalar tag may take a plain scalar from the line below, so for it startsEntry(tk) must be true as well.
 func (p *Parser) tagStandsOnNothing(uri string, tagRawTk *token.Token, tk *group.TapeToken) bool {
 	if tk == nil || endsValue(tk) {
 		return true
@@ -139,8 +149,9 @@ func (p *Parser) tagStandsOnNothing(uri string, tagRawTk *token.Token, tk *group
 	}
 }
 
-// spellsTheMergeKey reports whether value, under any anchor, is a "<<": the merge key, or the plain string the parse
-// builds for one where the merge key is not in force.
+// spellsTheMergeKey reports whether value, under any anchor, is a "<<".
+//
+// It is either the merge key, or the plain string that the parser builds when the merge key is not in force.
 func spellsTheMergeKey(value ast.Node) bool {
 	if anchor, ok := value.(*ast.AnchorNode); ok {
 		value = anchor.Value
@@ -149,8 +160,10 @@ func spellsTheMergeKey(value ast.Node) bool {
 	case *ast.MergeKeyNode:
 		return true
 	case *ast.StringNode:
-		// Plain only: the scanner or the grouper typed it MergeKeyType, or the scanner left it a string where no ':'
-		// follows on its line. A quoted "<<" is a string under any tag.
+		// Accept a plain "<<" only.
+		// The scanner or the grouper types it MergeKeyType,
+		// or the scanner leaves it a string when no ':' follows on its line.
+		// A quoted "<<" is a string under any tag.
 		tk := n.GetToken()
 		return n.Value == "<<" && tk != nil && (tk.Type == token.MergeKeyType || tk.Type == token.StringType)
 	default:
@@ -158,15 +171,15 @@ func spellsTheMergeKey(value ast.Node) bool {
 	}
 }
 
-// secondTag returns the tag written on the node a tag stands on, or nil.
+// secondTag returns the second tag written on a tagged node, or nil.
 //
-// A node takes at most one tag and one anchor, in either order: c-ns-properties is a tag and an optional anchor,
-// or an anchor and an optional tag.
-// The two may stand on separate lines, so the parse reads "!a" over "!b x" as a tag whose value is a tag,
+// A node takes at most one tag and one anchor, in either order:
+// c-ns-properties is a tag and an optional anchor, or an anchor and an optional tag.
+// The two may be on separate lines, so the parser reads "!a" over "!b x" as a tag whose value is a tag,
 // and "!a &x" over "!b y" as a tag whose value is an anchor on a tag.
 //
-// A tag on the first key of a block mapping stands inside the mapping node,
-// so "!a" over "!b k: v" types the mapping and its key, and is no second tag.
+// A tag on the first key of a block mapping is inside the mapping node.
+// In "!a" over "!b k: v" one tag types the mapping and the other its key, so there is no second tag.
 func secondTag(value ast.Node) *ast.TagNode {
 	if anchor, ok := value.(*ast.AnchorNode); ok {
 		value = anchor.Value
@@ -178,12 +191,12 @@ func secondTag(value ast.Node) *ast.TagNode {
 	return nil
 }
 
-// jsonNumberless returns the error WithJSONCompatible gives a "!!float" standing on an infinity or a NaN,
-// which JSON has no number for.
+// jsonNumberless returns an error for a "!!float" tag on an infinity or a NaN, which are not JSON numbers.
+// It applies under [WithJSONCompatible].
 //
-// parseScalarValue refuses an untagged ".inf" by its token type.
-// A written tag decides what the scalar is, so parseScalarValue leaves a tagged one to this check:
-// "!!str .inf" is the string ".inf", and "!!float .inf" is refused.
+// parseScalarValue rejects an untagged ".inf" by its token type.
+// A written tag sets the scalar's type, so parseScalarValue leaves a tagged one to this check:
+// "!!str .inf" is the string ".inf", and "!!float .inf" is rejected.
 func jsonNumberless(tag *ast.TagNode) error {
 	res := tag.Resolve()
 	if res.Verdict != ast.TagResolved || res.Empty || res.Tag != token.FloatTag {
@@ -201,11 +214,12 @@ func jsonNumberless(tag *ast.TagNode) error {
 	return yamlerrors.NewNotJSON("JSON has no number for "+res.Text, scalar.GetToken())
 }
 
-// taggedScalar returns the plain scalar a tag stands on, when tk is that scalar or an anchor group naming it,
-// and nil otherwise.
+// taggedScalar returns the plain scalar under a tag,
+// when tk is that scalar or an anchor group around it, and nil otherwise.
 //
-// A tag written over a mapping stands on the mapping's group, and a tag written on a key sits inside the key's group,
-// so neither hands a key to its enclosing collection's tag.
+// For a tag on a mapping, tk is the mapping's group.
+// A tag on a key is inside the key's group.
+// So a collection's tag never receives a key here.
 func taggedScalar(tk *group.TapeToken) *group.TapeToken {
 	if tk.Group == nil {
 		if !resolvedByAnySchema(tk.Type()) {
@@ -239,13 +253,13 @@ func namedTagHandle(value string) (string, bool) {
 	return "!" + name + "!", true
 }
 
-// resolveTag expands a tag shorthand to the URI it names.
+// resolveTag expands a tag shorthand to its URI.
 //
-// "!!int" is the secondary handle and a suffix, and stands for tag:yaml.org,2002:int
-// unless a "%TAG !!" directive gives that handle another prefix.
-// "!<...>" carries the URI already.
+// "!!int" is the secondary handle and a suffix,
+// and expands to tag:yaml.org,2002:int unless a "%TAG !!" directive gives that handle another prefix.
+// "!<...>" contains the URI already.
 // "!thing" is the primary handle, whose prefix is "!" unless a "%TAG !" directive changes it,
-// so a local tag names itself.
+// so a local tag expands to itself.
 // "!name!suffix" needs its handle declared, which parseTag has already checked.
 func (p *Parser) resolveTag(text string) string {
 	if suffix, ok := strings.CutPrefix(text, "!<"); ok {
@@ -264,7 +278,7 @@ func (p *Parser) resolveTag(text string) string {
 	return text
 }
 
-// drawnAt returns at when an alias set one, and the node's own token otherwise.
+// drawnAt returns the token that places an error's caret: at when an alias set it, and the node's own token otherwise.
 func drawnAt(at *token.Token, node ast.Node) *token.Token {
 	if at != nil {
 		return at
@@ -273,7 +287,7 @@ func drawnAt(at *token.Token, node ast.Node) *token.Token {
 	return node.GetToken()
 }
 
-// tagPrefix returns the prefix a handle expands to, or fallback when no directive declared it.
+// tagPrefix returns the prefix declared for handle, or fallback when no directive declares it.
 func (p *Parser) tagPrefix(handle, fallback string) string {
 	if prefix, declared := p.tagHandles[handle]; declared {
 		return prefix
@@ -282,17 +296,19 @@ func (p *Parser) tagPrefix(handle, fallback string) string {
 	return fallback
 }
 
-// parseTagValue reads the node a tag stands on, and the tag's type decides how:
-// a collection tag descends into the collection, a scalar tag reads what follows,
-// and a tag the core schema does not resolve leaves its scalar as the text it was written with.
+// parseTagValue reads the value of a tag.
 //
-// Every branch settles the cursor itself.
-// A branch that reads tk steps past it, and a branch that builds a node from nothing does not.
-// So parseScalarValue, parseAnchor, parseLiteral and newStringNode each go through ctx.passed, which steps past tk.
-// newTagDefaultScalarValueNode is not, because it stands the tag on the empty node and tk belongs to what comes next.
+// A collection tag reads the collection, and a scalar tag the scalar after it.
+// A tag that the core schema does not resolve keeps its scalar as written text.
 //
-// parseToken, parseMap, parseSequence and the two flow readers settle the cursor themselves.
-// A branch that leaves tk unread makes the document fail in parseDocumentBody,
+// Every branch must leave the cursor in the right place.
+// A branch that reads tk moves past it, and a branch that builds the empty node does not.
+// So the calls to parseScalarValue, parseAnchor, parseLiteral and newStringNode go through ctx.passed,
+// which moves past tk.
+// newTagDefaultScalarValueNode does not, because tk belongs to the next node.
+//
+// parseToken, parseMap, parseSequence and the two flow readers move the cursor themselves.
+// A branch that wrongly leaves tk unread makes the document fail in parseDocumentBody,
 // with the error "a document holds one root node, and this stands past it" at a position away from the tag.
 func (p *Parser) parseTagValue(ctx context, uri string, tagRawTk *token.Token, tk *group.TapeToken) (ast.Node, error) {
 	if tk == nil {
@@ -300,12 +316,12 @@ func (p *Parser) parseTagValue(ctx context, uri string, tagRawTk *token.Token, t
 	}
 	scalar := taggedScalar(tk)
 	if scalar != nil {
-		// The tag types the scalar, so resolveTimestamp leaves it the text it was written with.
+		// The tag types the scalar, so resolveTimestamp must leave it as written text.
 		defer p.descent.enterTagged(scalar.RawToken())()
 	}
 
 	// Match on the URI, not the shorthand:
-	// a "%TAG" line that repoints "!!" makes "!!seq" a local tag, which stands on whatever follows.
+	// when a "%TAG" line gives "!!" another prefix, "!!seq" is a local tag, and accepts any node.
 	tag, _ := token.ReservedTagOf(uri)
 	switch tag {
 	case token.MappingTag, token.SetTag:
@@ -326,9 +342,10 @@ func (p *Parser) parseTagValue(ctx context, uri string, tagRawTk *token.Token, t
 			return newTagDefaultScalarValueNode(ctx, uri, tagRawTk)
 		}
 		if tag == token.OrderedMapTag {
-			// An ordered map's keys are unique across its entries, and each entry is a mapping of its own.
-			// The sequence under the tag takes the mark and has the ledger record every entry's key in one set.
-			// A mapping opening first clears the mark, and so does the end of the tagged node.
+			// An ordered map's keys must be unique across its entries, and each entry is a mapping of its own.
+			// ExpectOrderedMap marks the sequence under the tag,
+			// so that the ledger records every entry's key in one set.
+			// A mapping that opens first clears the mark, and so does the end of the tagged node.
 			p.keys.ExpectOrderedMap()
 			defer p.keys.TakeOrderedMap()
 		}
@@ -346,92 +363,99 @@ func (p *Parser) parseTagValue(ctx context, uri string, tagRawTk *token.Token, t
 	return p.parseUnresolvedTagValue(ctx, uri, tagRawTk, tk, scalar)
 }
 
-// collectionTagEndsItsEntry reports whether a collection tag ending its line stands on the empty node, because tk opens
-// the next entry of the enclosing collection.
+// collectionTagEndsItsEntry reports whether the value of a collection tag that ends its line is the empty node,
+// because tk starts the next entry of the enclosing collection.
 //
-// A collection tag ending its line takes the collection below only where that collection may be the value, as for a
-// value written with no tag: indented past the key or the '-', or a block sequence at the key's own column. "a: !!map"
-// over "b: 1", both at column 1, read as {a: {b: 1}}, and "- !!seq" over "- b" as [[b]].
+// Such a tag takes the collection below only if that collection could be the value with no tag:
+// it is indented past the key or the '-', or is a block sequence at the key's own column.
+// Without this test, "a: !!map" over "b: 1", both at column 1, gives {a: {b: 1}}, and "- !!seq" over "- b" gives [[b]].
 func (p *Parser) collectionTagEndsItsEntry(tk *group.TapeToken, tagRawTk *token.Token) bool {
 	return p.descent.opensNextEntry(tk, int(tagRawTk.Position.Line))
 }
 
-// parseScalarTagValue reads the node a scalar tag, such as "!!int" or "!!str", stands on: a block scalar on the
-// line below, the empty node where nothing follows, an anchor naming nothing, or a scalar.
-// A collection under a scalar tag is read as written, and keeps the tag, as parseTaggedOtherKind describes.
+// parseScalarTagValue reads the value of a scalar tag, such as "!!int" or "!!str".
+//
+// The value is a block scalar on the line below, the empty node when nothing follows,
+// an anchor on the empty node, or a scalar.
+// parseScalarTagValue reads a collection under a scalar tag as written,
+// and the collection keeps the tag, as parseTaggedOtherKind describes.
 func (p *Parser) parseScalarTagValue(ctx context, uri string, tagRawTk *token.Token, tk *group.TapeToken) (ast.Node, error) {
 	if tk.GroupType() == group.TokenGroupLiteral || tk.GroupType() == group.TokenGroupFolded {
 		// A block scalar written on the line below the tag.
 		// The grouping joins a tag only to a scalar on its own line,
 		// so "!!null" over ">" arrives as a tag then a folded group.
-		// The cursor steps past the folded group, as parseToken does for it.
+		// ctx.passed moves the cursor past the folded group, as parseTokenNode does.
 		return ctx.passed(p.parseLiteral(ctx.withGroup(p, tk.Group)))
 	}
 	if endsValue(tk) || (startsEntry(tk) && !p.tagStandsOver(tk, tagRawTk)) {
-		// Nothing here is the tag's value: punctuation closes the enclosing collection, or its next entry has begun.
-		// The tag stands on the empty node.
+		// tk is not the tag's value: it closes the enclosing collection or starts its next entry.
+		// The value is the empty node.
 		return newTagDefaultScalarValueNode(ctx, uri, tagRawTk)
 	}
 	if group, ends := p.anchorNamesNothing(ctx, tk); ends {
 		return ctx.passed(p.parseAnchor(ctx.withGroup(p, group), group))
 	}
 	if opensCollection(tk) || isMapToken(tk) {
-		// A collection under a scalar tag. The checks parseTaggedOtherKind makes first have all failed above.
+		// Read a collection under a scalar tag.
+		// The code above has already made the first checks of parseTaggedOtherKind.
 		return p.parseToken(ctx, tk)
 	}
 	if tk.Type() == token.TagType {
-		// No entry began since the tag, so this second one tags the same node. Left to parseScalarValue, a second tag
-		// over a collection was refused as "a scalar tag stands on a node that is not a scalar": "!!str !a [b]", "!!int !a" over "? x".
+		// No entry starts between the two tags, so the second one tags the same node.
+		// Reject it here: for "!!str !a [b]", or "!!int !a" over "? x", parseScalarValue returns a misleading error,
+		// "a scalar tag stands on a node that is not a scalar".
 		return nil, yamlerrors.NewSyntax("a node takes at most one tag", tk.RawToken())
 	}
 
 	return ctx.passed(p.parseScalarValue(ctx, tk))
 }
 
-// parseUnresolvedTagValue reads the node a tag the core schema does not resolve stands on: the non-specific "!",
-// a local tag, or a "!!" tag a "%TAG" line repoints. scalar is what [taggedScalar] returned for tk.
+// parseUnresolvedTagValue reads the value of a tag that the core schema does not resolve.
+//
+// Such a tag is the non-specific "!", a local tag, or a "!!" tag when a "%TAG" line gives "!!" another prefix.
+// scalar is the result of [taggedScalar] for tk.
 func (p *Parser) parseUnresolvedTagValue(
 	ctx context, uri string, tagRawTk *token.Token, tk, scalar *group.TapeToken,
 ) (ast.Node, error) {
 	if endsValue(tk) {
-		// A tag the core schema does not resolve (the non-specific "!", or a local tag),
-		// followed by punctuation that closes the enclosing collection, stands on the empty node: "[!]", "{a: !}".
-		// The resolved tags above do the same, and newTagDefaultScalarValueNode builds the node each one stands on.
+		// When punctuation that closes the enclosing collection follows the tag,
+		// its value is the empty node: "[!]", "{a: !}".
+		// The resolved tags do the same, and newTagDefaultScalarValueNode builds the node for each tag.
 		return newTagDefaultScalarValueNode(ctx, uri, tagRawTk)
 	}
 	if p.descent.opensNextEntry(tk, int(tagRawTk.Position.Line)) {
-		// A tag with nothing after it, followed by the next entry of the enclosing collection, stands on the empty node.
-		// The resolved tags reach this through startsEntry above.
+		// When the next entry of the enclosing collection follows the tag, its value is the empty node.
+		// parseTagValue and parseScalarTagValue make the same test for the resolved tags.
 		// Without the test, "a: !foo" over "b: 1" parses the next entry as the tag's value.
 		return newTagDefaultScalarValueNode(ctx, uri, tagRawTk)
 	}
 	if tk.Group == nil && resolvedBySchema(tk) {
 		// A tag the core schema does not resolve leaves its scalar as text: "!thing 12" is the string "12".
-		// The parser applies this and not the scanner, because only the parser holds the "%TAG" lines:
-		// under "%TAG !! !local-", "!!int" names !local-int and resolves to nothing.
+		// The parser applies this rule and not the scanner, because only the parser holds the "%TAG" lines:
+		// under "%TAG !! !local-", "!!int" expands to !local-int and resolves to nothing.
 		return ctx.passed(newStringNode(ctx, tk))
 	}
 	if tk.Group != nil && scalar != nil && resolvedBySchema(scalar) {
-		// The same rule, with an anchor between the tag and the scalar: "!foo &a1 true" is the string "true",
-		// as "!foo true" and "&a1 !foo true" are.
-		// The token is retyped before the node is built, as retypeAhead does for a schema that arrives late.
+		// The same rule, with an anchor between the tag and the scalar:
+		// "!foo &a1 true" is the string "true", as "!foo true" and "&a1 !foo true" are.
+		// Retype the token before building the node, as retypeAhead does when a directive changes the schema.
 		scalar.RawToken().Type = token.StringType
 	}
 
 	return p.parseToken(ctx, tk)
 }
 
-// parseTaggedOtherKind reads a node whose tag names another kind, such as "!!seq 5" or "!!str [1, 2]".
+// parseTaggedOtherKind reads a node whose tag is for another kind, such as "!!seq 5" or "!!map [1, 2]".
 //
-// The YAML 1.2 grammar puts no constraint on which tag stands on which node.
-// The parse builds the node the document wrote and keeps the tag on it, so the document renders as written.
+// The YAML 1.2 grammar allows any tag on any node.
+// The parser builds the node as written and keeps the tag on it, so the document renders as written.
 //
-// [ast.TagNode.Resolve] reports the mismatch, and the load rejects it under any tag policy:
-// no text stands in for a sequence, and "!!seq" claims a shape.
+// [ast.TagNode.Resolve] reports the mismatch, and the load rejects it even under [WithLaxTags],
+// because a scalar's text cannot replace a collection.
 func (p *Parser) parseTaggedOtherKind(ctx context, uri string, tagRawTk *token.Token, tk *group.TapeToken) (ast.Node, error) {
 	if endsValue(tk) || (startsEntry(tk) && !p.tagStandsOver(tk, tagRawTk)) {
-		// The tag stands on the empty node.
-		// That is no mismatch: the document leaves the value out.
+		// The value is the empty node.
+		// This is not a mismatch: the document leaves the value out.
 		return newTagDefaultScalarValueNode(ctx, uri, tagRawTk)
 	}
 	if group, ends := p.anchorNamesNothing(ctx, tk); ends {
@@ -447,15 +471,15 @@ func (p *Parser) parseTaggedOtherKind(ctx context, uri string, tagRawTk *token.T
 	return p.parseToken(ctx, tk)
 }
 
-// tagStandsOver reports whether tk opens an entry the tag types, and not the next entry of the enclosing collection.
+// tagStandsOver reports whether tk starts the value of the tag, and not the next entry of the enclosing collection.
 //
-// A mapping entry may begin on the tag's own line: "!!str &a [1]: v" is one entry whose key the tag types,
-// and the grouping marks that key as a map key group.
+// A mapping entry may start on the tag's own line: "!!str &a [1]: v" is one entry, and the tag applies to its key.
+// The grouping makes that key a map key group.
 //
 // A block sequence may not begin on that line.
-// Section 8.2.1 keeps a "-" off the line a node's properties are written on, so "!!int - 8" is not a document,
-// and a "-" there belongs to neither the tag nor the enclosing collection.
-// On a later line a "-" is an ordinary token, and opensNextEntry decides.
+// Section 8.2.1 does not allow a "-" on the same line as the node's properties,
+// so "!!int - 8" is not a valid document, and the "-" belongs to neither the tag nor the enclosing collection.
+// For a "-" on a later line, opensNextEntry gives the result.
 func (p *Parser) tagStandsOver(tk *group.TapeToken, tag *token.Token) bool {
 	if tk.Type() == token.SequenceEntryType && tk.Line() == int(tag.Position.Line) {
 		return false
