@@ -61,7 +61,7 @@ func TestWithParserOptionsReachesTheParser(t *testing.T) {
 	t.Run("without it the default reading stands", func(t *testing.T) {
 		var got map[string]any
 		require.NoError(t, codec.Unmarshal([]byte("a: yes\n"), &got))
-		assert.Equal(t, "yes", got["a"], "the core schema, as before")
+		assert.Equal(t, "yes", got["a"], "the core schema")
 	})
 
 	t.Run("a document's own directive still works", func(t *testing.T) {

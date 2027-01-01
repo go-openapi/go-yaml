@@ -38,13 +38,8 @@ func TestDecodingIntoAGoTypeGivesTheSameValue(t *testing.T) {
 		shape := yamlgen.TargetShape(rapid.IntRange(0, 2).Draw(rt, "shape"))
 		src := yamlgen.Emit(value, style)
 
-		// A collection key is not a Go map key: Go cannot hash a map or a
-		// slice, so `map[any]any` refuses the document with `Go cannot hash
-		// it` and every generated struct is named after keys the `any` path
-		// invented by stringifying. There is no typed destination that could
-		// hold it, so the two reads have nothing to say about the reflection
-		// path. yamlcorpus's yardstickDefects records the same thing for the
-		// enumerated shape.
+		// Go cannot hash a map or a slice, so no Go map takes a collection as a key and the decoder rejects the document.
+		// No typed destination can hold it, so there is nothing to compare.
 		if holdsACollectionKey(value) {
 			return
 		}

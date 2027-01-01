@@ -59,17 +59,6 @@ func TestTheEnumeratedShapesReadIntoAGoType(t *testing.T) {
 				got := yamlgen.Normalize(into.Elem())
 				failed := err != nil || !sameNumerically(want, got)
 
-				if yard, unusable := yardstickDefects[s.Name]; unusable && yard.failsFor(shape) {
-					if !failed {
-						t.Errorf("the two reads agree into %s now, so its yardstick entry is stale: %s -- %s",
-							shape, s.Name, yard.why)
-					} else {
-						t.Logf("yardstick unusable -- %s into %s: %s", s.Name, shape, yard.why)
-					}
-
-					continue
-				}
-
 				defect, known := typedPathDefects[s.Name]
 				known = known && defect.failsFor(shape)
 
@@ -95,7 +84,7 @@ func TestTheEnumeratedShapesReadIntoAGoType(t *testing.T) {
 	// It equals the measured count, so the test fails when shapes stop reaching the path.
 	// Raise the floor when a shape is added, and lower it only for a shape that leaves the path on purpose.
 	require.GreaterOrEqual(t, structs, 184,
-		"fewer enumerated shapes reach the reflection path than on 2026-11-28")
+		"fewer enumerated shapes reach the reflection path than the floor")
 }
 
 // typedDefect is one enumerated shape whose typed read is wrong, and which
@@ -120,24 +109,6 @@ func (d typedDefect) failsFor(shape yamlgen.TargetShape) bool {
 //
 // It is empty. Delete an entry when its defect is fixed: the test fails on an entry whose two reads agree.
 var typedPathDefects = map[string]typedDefect{}
-
-// yardstickDefects names the enumerated shapes where the two reads differ and
-// the *typed* one is right, so this test cannot use the `any` read as its
-// yardstick.
-//
-// The inverse of typedPathDefects and worth keeping apart from it: an entry
-// here is not a reason to look at the reflection path.
-//
-// The test fails on an entry whose two reads agree.
-// It skips a document that the `any` read rejects, before it looks here.
-var yardstickDefects = map[string]typedDefect{
-	// "k: &a n" over "*a : 1" over "n: 2": the second and third keys collide once the alias is resolved.
-	// Both reads reject the document with `mapping key "n" already defined`, so the test skips it.
-	"a key colliding with one an alias resolves to": {why: "the `any` read loses an entry the typed read refuses"},
-	// "{<<: {x: 1}, <<}": under the core schema the two entries are one key written "<<" twice.
-	// Both reads reject the document with `mapping key "<<" already defined`, so the test skips it.
-	"two merge keys, the second written as a key alone": {why: "the `any` read loses an entry the typed read refuses"},
-}
 
 // sameNumerically compares two decodes of one document, with numbers compared
 // across the Go types the destination chooses: an int64 field holds 1 where an

@@ -27,7 +27,7 @@ func TestAZeroIndentedSequenceIsAnExplicitKeysBody(t *testing.T) {
 		f, err := parser.ParseBytes([]byte("---\n?\n- a\n- b\n:\n- c\n- d\n"))
 		require.NoError(t, err)
 		assert.Equal(t, "---\n? - a\n  - b\n:\n- c\n- d\n", f.String(),
-			"one entry, keyed on [a, b] -- the ':' the parser used to invent is gone")
+			"one entry, keyed on [a, b], with one ':'")
 	})
 
 	t.Run("with no value at all", func(t *testing.T) {

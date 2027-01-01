@@ -1109,7 +1109,7 @@ func TestFixedAFloatTagOnAWideNumberKeepsItsWidth(t *testing.T) {
 // A tag that resolves to nothing leaves its scalar as text, so "!foo true" is the string "true".
 // "!foo &a1 true" and "&a1 !foo true" give the same string.
 func TestFixedAnAnchorBetweenATagAndItsScalarKeepsTheText(t *testing.T) {
-	t.Run("the order of the two properties no longer decides", func(t *testing.T) {
+	t.Run("the order of the two properties does not matter", func(t *testing.T) {
 		for _, src := range []string{
 			"!foo true\n", "!foo &a1 true\n", "&a1 !foo true\n",
 			"!<!foo> &a1 true\n", "! &a1 true\n", "!!str &a1 true\n",
@@ -1293,7 +1293,7 @@ func TestFixedABinaryTagReadsIntoAGoByteSlice(t *testing.T) {
 		assert.Equal(t, [][]byte{[]byte("hello")}, items)
 	})
 
-	t.Run("and the destinations that always worked still do", func(t *testing.T) {
+	t.Run("and the other destinations read it", func(t *testing.T) {
 		var loose any
 		require.NoError(t, yaml.Unmarshal([]byte(src), &loose))
 		// An any receives a codec.Base64, which holds the encoded text.
@@ -1390,7 +1390,7 @@ func TestFixedATagOnItsOwnLineTakesTheBlockScalarUnderIt(t *testing.T) {
 		}
 	})
 
-	t.Run("the spellings that read before still read", func(t *testing.T) {
+	t.Run("the other spellings read", func(t *testing.T) {
 		for src, want := range map[string]any{
 			"!!null >\n":     nil,
 			"!foo\n>\n":      "",
@@ -1470,7 +1470,7 @@ func TestFixedAMappingKeyWrittenEmptyIsRead(t *testing.T) {
 		}
 	})
 
-	t.Run("and a node above a ':' is no longer taken as its key", func(t *testing.T) {
+	t.Run("and a node above a ':' is not taken as its key", func(t *testing.T) {
 		// yamloracle.NewRecognizer, the reference parser, libfyaml 1.0.0b1 and go.yaml.in/yaml/v3 v3.0.5
 		// all reject these.
 		for _, src := range []string{"a Null\n: 1\n", "!x Null\n: 1\n", "!!str Null\n: 1\n"} {
@@ -1717,9 +1717,11 @@ func TestFixedAMergeKeyIsAnOrdinaryKeyUnderYAML12(t *testing.T) {
 				require.NoErrorf(t, codec.Unmarshal([]byte(src), &walked), "%q", src)
 				assert.Equalf(t, tc.want, walked, "the walk: %q", src)
 
-				var typed map[string]any
-				require.NoErrorf(t, codec.Unmarshal([]byte(src), &typed), "%q", src)
-				assert.Equalf(t, tc.want, typed, "the tree: %q", src)
+				for _, path := range decodePaths() {
+					var typed map[string]any
+					require.NoErrorf(t, codec.Unmarshal([]byte(src), &typed, path.opts...), "%q", src)
+					assert.Equalf(t, tc.want, typed, "%s: %q", path.name, src)
+				}
 			}
 		})
 	}
@@ -1800,9 +1802,11 @@ func TestFixedAMergeKeyResolvesUnderYAML11(t *testing.T) {
 				require.NoError(t, codec.Unmarshal([]byte(src), &walked))
 				assert.Equal(t, tc.want, walked, "the walk")
 
-				var typed map[string]any
-				require.NoError(t, codec.Unmarshal([]byte(src), &typed))
-				assert.Equal(t, tc.want, typed, "the tree")
+				for _, path := range decodePaths() {
+					var typed map[string]any
+					require.NoError(t, codec.Unmarshal([]byte(src), &typed, path.opts...))
+					assert.Equal(t, tc.want, typed, path.name)
+				}
 			})
 		}
 	})
@@ -1858,10 +1862,12 @@ func TestFixedAMergeKeyResolvesUnderYAML11(t *testing.T) {
 			require.Errorf(t, werr, "the walk reads %q", src)
 			assert.Containsf(t, werr.Error(), "where mapping is expected", "%q", src)
 
-			var typed map[string]any
-			terr := codec.Unmarshal([]byte(full), &typed)
-			require.Errorf(t, terr, "the tree reads %q", src)
-			assert.Containsf(t, terr.Error(), "where mapping is expected", "%q", src)
+			for _, path := range decodePaths() {
+				var typed map[string]any
+				terr := codec.Unmarshal([]byte(full), &typed, path.opts...)
+				require.Errorf(t, terr, "%s reads %q", path.name, src)
+				assert.Containsf(t, terr.Error(), "where mapping is expected", "%q", src)
+			}
 
 			// Under the core schema, the same bytes are an ordinary key with an ordinary value.
 			var under12 any
@@ -2064,10 +2070,30 @@ func TestFixedACollectionKeyIsNamedByWhatItResolvesTo(t *testing.T) {
 	})
 }
 
+// treeOnly returns an option that makes codec.Unmarshal build the tree instead of walking the document.
+//
+// A decoder that holds a CustomUnmarshaler builds the tree.
+// No document here holds a chan int, so the unmarshaler never runs.
+func treeOnly() codec.DecodeOption {
+	return codec.CustomUnmarshaler[chan int](func(*chan int, []byte) error { return nil })
+}
+
+// decodePath names one of the decoder's two paths, and holds the options that select it.
+type decodePath struct {
+	name string
+	opts []codec.DecodeOption
+}
+
+// decodePaths returns the walk and the tree, for a destination the walk can fill.
+func decodePaths() []decodePath {
+	return []decodePath{
+		{name: "the walk"},
+		{name: "the tree", opts: []codec.DecodeOption{treeOnly()}},
+	}
+}
+
 // assertBothPathsSay checks that decoding src through the walk and through the tree returns an error containing says.
 //
-// codec.Unmarshal walks the document, and builds the tree when the decoder holds a CustomUnmarshaler.
-// No document here holds a chan int, so the unmarshaler never runs.
 // says includes the positions, so both paths must name the key alike and point to the same place.
 func assertBothPathsSay(t *testing.T, src, says string) {
 	t.Helper()
@@ -2078,8 +2104,7 @@ func assertBothPathsSay(t *testing.T, src, says string) {
 	assert.Containsf(t, err.Error(), says, "the walk on %q", src)
 
 	var loaded any
-	tree := codec.CustomUnmarshaler[chan int](func(*chan int, []byte) error { return nil })
-	err = codec.Unmarshal([]byte(src), &loaded, codec.UseOrderedMap(), tree)
+	err = codec.Unmarshal([]byte(src), &loaded, codec.UseOrderedMap(), treeOnly())
 	require.Errorf(t, err, "the tree read %q as %v", src, loaded)
 	assert.Containsf(t, err.Error(), says, "the tree on %q", src)
 }
@@ -2190,9 +2215,11 @@ func TestFixedAnAnchoredFloatKeyKeepsItsSpelling(t *testing.T) {
 			require.NoErrorf(t, codec.Unmarshal([]byte(tc.src), &walked), "%q", tc.src)
 			assert.Equalf(t, map[any]any{tc.val: "x"}, walked, "the walk: %q", tc.src)
 
-			var tree map[string]any
-			require.NoErrorf(t, codec.Unmarshal([]byte(tc.src), &tree), "%q", tc.src)
-			assert.Equalf(t, map[string]any{tc.key: "x"}, tree, "the tree: %q", tc.src)
+			for _, path := range decodePaths() {
+				var tree map[string]any
+				require.NoErrorf(t, codec.Unmarshal([]byte(tc.src), &tree, path.opts...), "%q", tc.src)
+				assert.Equalf(t, map[string]any{tc.key: "x"}, tree, "%s: %q", path.name, tc.src)
+			}
 		}
 	})
 
@@ -2320,9 +2347,11 @@ func TestFixedAnAliasKeyIsNamedAsTheNodeItsAnchorNamed(t *testing.T) {
 			require.NoErrorf(t, codec.Unmarshal([]byte(tc.src), &walked), "%q", tc.src)
 			assert.Containsf(t, walked, tc.val, "the walk: %q", tc.src)
 
-			var tree map[string]any
-			require.NoErrorf(t, codec.Unmarshal([]byte(tc.src), &tree), "%q", tc.src)
-			assert.Containsf(t, tree, tc.key, "the tree: %q", tc.src)
+			for _, path := range decodePaths() {
+				var tree map[string]any
+				require.NoErrorf(t, codec.Unmarshal([]byte(tc.src), &tree, path.opts...), "%q", tc.src)
+				assert.Containsf(t, tree, tc.key, "%s: %q", path.name, tc.src)
+			}
 		}
 	})
 
@@ -2431,14 +2460,11 @@ func TestFixedABlankLineBeforeACommentSettles(t *testing.T) {
 	assert.Equal(t, "a:\n- x\n\n# c\nb: 1\n", once, "the first rendering keeps the blank line")
 	assert.Equal(t, once, renderOnce(t, once), "and so does the second")
 
-	t.Run("the shapes that always settled still do", func(t *testing.T) {
+	t.Run("the nearby shapes settle too", func(t *testing.T) {
 		for _, tc := range []struct{ name, src string }{
-			// Already at the renderer's own indentation.
-			{name: "an indentation the renderer does not use", src: "a:\n- x\n\n# c\nb: 1\n"},
-			// A mapping instead of a sequence.
-			{name: "a nested sequence", src: "a:\n b: 1\n\n# c\nc: 2\n"},
-			// Nothing after the comment.
-			{name: "an entry after the comment", src: "a:\n - x\n\n# c\n"},
+			{name: "the renderer's own indentation", src: "a:\n- x\n\n# c\nb: 1\n"},
+			{name: "a nested mapping", src: "a:\n b: 1\n\n# c\nc: 2\n"},
+			{name: "nothing after the comment", src: "a:\n - x\n\n# c\n"},
 		} {
 			once := renderOnce(t, tc.src)
 			assert.Equalf(t, once, renderOnce(t, once), "%s: %q", tc.name, tc.src)
@@ -2765,10 +2791,12 @@ func TestFixedMergingNullIsRefusedOnEveryPath(t *testing.T) {
 		require.Errorf(t, err, "the walk refuses it: %q", src)
 		assert.Contains(t, err.Error(), "null was used where mapping is expected")
 
-		var typed map[string]any
-		err = codec.Unmarshal([]byte(full), &typed)
-		require.Errorf(t, err, "the tree refuses it: %q", src)
-		assert.Contains(t, err.Error(), "null was used where mapping is expected")
+		for _, path := range decodePaths() {
+			var typed map[string]any
+			err = codec.Unmarshal([]byte(full), &typed, path.opts...)
+			require.Errorf(t, err, "%s refuses it: %q", path.name, src)
+			assert.Contains(t, err.Error(), "null was used where mapping is expected")
+		}
 	}
 }
 
@@ -2800,9 +2828,11 @@ func TestFixedAMergeKeyWrittenTheLongWayMerges(t *testing.T) {
 		require.Truef(t, isMap, "the walk: %q", src)
 		assert.Equalf(t, want, asMap["d"], "the walk: %q", src)
 
-		var tree map[string]any
-		require.NoErrorf(t, codec.Unmarshal([]byte(src), &tree), "the tree: %q", src)
-		assert.Equalf(t, want, tree["d"], "the tree: %q", src)
+		for _, path := range decodePaths() {
+			var tree map[string]any
+			require.NoErrorf(t, codec.Unmarshal([]byte(src), &tree, path.opts...), "%s: %q", path.name, src)
+			assert.Equalf(t, want, tree["d"], "%s: %q", path.name, src)
+		}
 
 		var typed struct {
 			D map[string]any `yaml:"d"`
@@ -2818,9 +2848,11 @@ func TestFixedAMergeKeyWrittenTheLongWayMerges(t *testing.T) {
 		require.NoError(t, codec.Unmarshal([]byte(src), &walked))
 		assert.Equal(t, want, walked, "the walk")
 
-		var typed map[string]any
-		require.NoError(t, codec.Unmarshal([]byte(src), &typed))
-		assert.Equal(t, want, typed, "the tree")
+		for _, path := range decodePaths() {
+			var typed map[string]any
+			require.NoError(t, codec.Unmarshal([]byte(src), &typed, path.opts...))
+			assert.Equal(t, want, typed, path.name)
+		}
 	})
 
 	t.Run("without the directive it is an ordinary key", func(t *testing.T) {
@@ -2867,9 +2899,11 @@ func TestFixedAMergeKeyWrittenTheLongWayMergesUnderItsProperties(t *testing.T) {
 		require.Truef(t, isMap, "the walk: %q", tc.src)
 		assert.Equalf(t, tc.want, asMap["d"], "the walk: %q", tc.src)
 
-		var tree map[string]any
-		require.NoErrorf(t, codec.Unmarshal([]byte(tc.src), &tree), "the tree: %q", tc.src)
-		assert.Equalf(t, tc.want, tree["d"], "the tree: %q", tc.src)
+		for _, path := range decodePaths() {
+			var tree map[string]any
+			require.NoErrorf(t, codec.Unmarshal([]byte(tc.src), &tree, path.opts...), "%s: %q", path.name, tc.src)
+			assert.Equalf(t, tc.want, tree["d"], "%s: %q", path.name, tc.src)
+		}
 
 		var typed struct {
 			D map[string]any `yaml:"d"`
@@ -2913,8 +2947,10 @@ func TestFixedAMergeTagOnAnEmptyValueIsNoMergeKey(t *testing.T) {
 		require.Errorf(t, err, "the walk: %q", src)
 		assert.Containsf(t, err.Error(), "a !!merge tag must stand on '<<'", "the walk: %q", src)
 
-		var tree map[string]any
-		require.Errorf(t, codec.Unmarshal([]byte(src), &tree), "the tree: %q", src)
+		for _, path := range decodePaths() {
+			var tree map[string]any
+			require.Errorf(t, codec.Unmarshal([]byte(src), &tree, path.opts...), "%s: %q", path.name, src)
+		}
 
 		var typed struct {
 			A any `yaml:"a"`
@@ -3009,9 +3045,11 @@ func TestFixedAnAnchoredTaggedFlowKeyAloneKeepsItsTag(t *testing.T) {
 		require.NoErrorf(t, codec.Unmarshal([]byte(tc.src), &walked), "the walk: %q", tc.src)
 		assert.Equalf(t, tc.want, walked, "the walk: %q", tc.src)
 
-		var tree map[string]any
-		require.NoErrorf(t, codec.Unmarshal([]byte(tc.src), &tree), "the tree: %q", tc.src)
-		assert.Equalf(t, tc.want, tree, "the tree: %q", tc.src)
+		for _, path := range decodePaths() {
+			var tree map[string]any
+			require.NoErrorf(t, codec.Unmarshal([]byte(tc.src), &tree, path.opts...), "%s: %q", path.name, tc.src)
+			assert.Equalf(t, tc.want, tree, "%s: %q", path.name, tc.src)
+		}
 
 		out, err := codec.ToJSON([]byte(tc.src))
 		require.NoErrorf(t, err, "ToJSON: %q", tc.src)
@@ -3028,8 +3066,6 @@ func TestFixedAnAnchoredTaggedFlowKeyAloneKeepsItsTag(t *testing.T) {
 // whether the decoder walks or builds the tree.
 // Naming the entry by the key's text would fill the field "x" and ignore the tag.
 func TestFixedATaggedKeyItsTagCannotReadIsRefusedOnEveryPath(t *testing.T) {
-	tree := codec.CustomUnmarshaler[chan int](func(*chan int, []byte) error { return nil })
-
 	for _, src := range []string{
 		"!!float x: 1\n", "!<tag:yaml.org,2002:float> x: 1\n", "!<tag:yaml.org,2002:int> x: 1\n",
 		"? !!float x\n: 1\n", "&a !!float x: 1\n", "%TAG !x! tag:yaml.org,2002:\n---\n!x!float x: 1\n",
@@ -3039,11 +3075,11 @@ func TestFixedATaggedKeyItsTagCannotReadIsRefusedOnEveryPath(t *testing.T) {
 
 		var walked, treed map[string]any
 		require.Errorf(t, codec.Unmarshal([]byte(src), &walked), "a map, the walk: %q", src)
-		require.Errorf(t, codec.Unmarshal([]byte(src), &treed, tree), "a map, the tree: %q", src)
+		require.Errorf(t, codec.Unmarshal([]byte(src), &treed, treeOnly()), "a map, the tree: %q", src)
 
 		var walkedStruct, treedStruct struct{ X any }
 		require.Errorf(t, codec.Unmarshal([]byte(src), &walkedStruct), "a struct, the walk: %q", src)
-		require.Errorf(t, codec.Unmarshal([]byte(src), &treedStruct, tree), "a struct, the tree: %q", src)
+		require.Errorf(t, codec.Unmarshal([]byte(src), &treedStruct, treeOnly()), "a struct, the tree: %q", src)
 	}
 
 	t.Run("a tag that reads its key still names the entry", func(t *testing.T) {

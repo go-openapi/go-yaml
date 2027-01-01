@@ -61,7 +61,7 @@ func TestWalkRecordsNodePathsOnlyWhenAsked(t *testing.T) {
 		assert.Equal(t, src, out.String())
 		assert.Contains(t, r.paths, "$.a.b", "the path the document writes b at")
 		assert.Contains(t, r.paths, "$.a.c[1]", "and a sequence entry's index")
-		assert.NotContains(t, r.paths, "", "every node the walk names now carries one")
+		assert.NotContains(t, r.paths, "", "every node the walk names carries one")
 	})
 
 	t.Run("the pieces are the same either way", func(t *testing.T) {

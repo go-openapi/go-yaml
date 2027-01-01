@@ -105,7 +105,7 @@ func TestMeasureK(t *testing.T) {
 	}
 }
 
-// TestTheCorpusNoLongerAccusesACorrectParser checks
+// TestTheCorpusAccusesNoCorrectParser checks
 // that the corpus expects no read of a document a correct parser must reject.
 //
 // A mutation that breaks an anchor leaves a document the grammar accepts and a conforming parser must refuse:
@@ -115,7 +115,7 @@ func TestMeasureK(t *testing.T) {
 // So a mutant claims its acceptance for parsing and no further.
 // A consumer that composes scores it on its refusals and leaves its acceptances alone.
 // The refusals still count everywhere, because a document that does not parse does not compose either.
-func TestTheCorpusNoLongerAccusesACorrectParser(t *testing.T) {
+func TestTheCorpusAccusesNoCorrectParser(t *testing.T) {
 	_, cases, err := yamlembed.CompactSuite()
 	if err != nil {
 		t.Fatal(err)
@@ -124,22 +124,6 @@ func TestTheCorpusNoLongerAccusesACorrectParser(t *testing.T) {
 	var accused, unscored, scored int
 
 	for _, c := range cases {
-		// An enumerated shape is exempt, and the exemption is the point rather
-		// than a convenience. Its label was put on by construction and is
-		// right, so a correct-looking refusal there is a *finding* -- the key
-		// family carries a document with two keys alike in text and different
-		// once resolved, and this library refuses it. Counting that as the
-		// corpus misbehaving would count a defect as a mistake.
-		if strings.HasPrefix(c.Name, "shape/") {
-			continue
-		}
-
-		// Skip a document that holds an anchor name ended by a tab.
-		// Such a document is valid, and Mislabelled would count a "could not find alias" on it as the corpus's fault.
-		if anchorFollowedByTab(string(c.Src)) {
-			continue
-		}
-
 		doc := stance.Doc{
 			Name: c.Name, Src: c.Src, WellFormed: c.WellFormed,
 			Opaque: c.Opaque, Tags: asTags(c.Tags),
@@ -167,33 +151,8 @@ func TestTheCorpusNoLongerAccusesACorrectParser(t *testing.T) {
 	t.Logf("%d cases scored at construct, %d left unscored, %d accusations", scored, unscored, accused)
 
 	if accused > 0 {
-		t.Errorf("%d cases still accuse a correct parser", accused)
+		t.Errorf("%d cases accuse a correct parser", accused)
 	}
-}
-
-// anchorFollowedByTab reports whether an anchor name ends at a tab.
-//
-// Crude on purpose: it matches "&" then a name then a tab, anywhere.
-// The rest of the suite still scores a document wrongly held out here,
-// and one let through could report a fault of the library as a fault of the corpus.
-func anchorFollowedByTab(src string) bool {
-	for i := 0; i+1 < len(src); i++ {
-		if src[i] != '&' {
-			continue
-		}
-
-		for j := i + 1; j < len(src); j++ {
-			if src[j] == '\t' {
-				return true
-			}
-
-			if src[j] == ' ' || src[j] == '\n' || src[j] == '\r' {
-				break
-			}
-		}
-	}
-
-	return false
 }
 
 // Mislabelled reports whether a complaint is the corpus's fault rather than the

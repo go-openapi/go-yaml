@@ -109,7 +109,7 @@ func TestATabIsSeparationAndNotIndentation(t *testing.T) {
 		}
 	})
 
-	t.Run("a flow collection admits it, and used to be refused", func(t *testing.T) {
+	t.Run("a flow collection admits it", func(t *testing.T) {
 		// A flow collection has no indentation, so a tab inside one is separation.
 		for _, src := range []string{
 			"{\ta: 1}\n",

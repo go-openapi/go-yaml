@@ -59,7 +59,7 @@ func TestTheLibraryMeansWhatTheCorpusSaysUnderEachReading(t *testing.T) {
 	header, cases := storedCases(t)
 
 	for _, table := range []stance.Table{yamlcorpus.GoYAML, yamlcorpus.GoYAML11} {
-		scored, departed, declared := 0, 0, 0
+		scored, unasked := 0, 0
 
 		for _, c := range cases {
 			meaning, states := header.MeaningFor(c, table.Reads)
@@ -74,25 +74,9 @@ func TestTheLibraryMeansWhatTheCorpusSaysUnderEachReading(t *testing.T) {
 				continue
 			}
 
-			// Skip a document whose root is a scalar: its meaning renders as neither an object nor an array.
-			// TestFixedAVersionDirectiveReachesTheRootScalar covers that position under a 1.1 directive.
-			if table.Reads == yamlcorpus.GoYAML11.Reads && rootIsAScalar(meaning.JSON) {
-				departed++
-
-				continue
-			}
-
-			// Skip a document that holds a tag or an anchor ended by a tab.
-			// The grammar, the reference parser, libfyaml and go.yaml.in/yaml/v3 all read such a document.
-			if propertyFollowedByTab(string(c.Src)) {
-				declared++
-
-				continue
-			}
-
 			src, askable := asking(table, c.Src)
 			if !askable {
-				declared++
+				unasked++
 
 				continue
 			}
@@ -127,18 +111,9 @@ func TestTheLibraryMeansWhatTheCorpusSaysUnderEachReading(t *testing.T) {
 			t.Errorf("%s scored no case at all, so nothing above was exercised", table.Name)
 		}
 
-		t.Logf("%s: %d cases scored under %s, %d left to the recorded departure, %d it cannot ask",
-			table.Name, scored, table.Reads, departed, declared)
+		t.Logf("%s: %d cases scored under %s, %d it cannot ask",
+			table.Name, scored, table.Reads, unasked)
 	}
-}
-
-// rootIsAScalar reports whether a stated meaning renders as neither an object
-// nor an array, which is what a document with a bare scalar at its root
-// denotes.
-func rootIsAScalar(encoded []byte) bool {
-	trimmed := bytes.TrimSpace(encoded)
-
-	return len(trimmed) > 0 && trimmed[0] != '{' && trimmed[0] != '['
 }
 
 // TestTheTwoReadingsActuallyDisagree keeps the test above from passing because
@@ -174,31 +149,6 @@ func TestTheTwoReadingsActuallyDisagree(t *testing.T) {
 	}
 
 	t.Logf("%d cases state a different answer under the two readings", differed)
-}
-
-// propertyFollowedByTab reports whether a tag or an anchor ends at a tab.
-//
-// Crude on purpose, for the reason every hold-out in this suite is:
-// one wrongly held out is a document the rest of the suite still scores,
-// and one let through could report a known defect as a new disagreement.
-func propertyFollowedByTab(src string) bool {
-	for i := range len(src) {
-		if src[i] != '&' && src[i] != '!' {
-			continue
-		}
-
-		for j := i + 1; j < len(src); j++ {
-			if src[j] == '\t' {
-				return true
-			}
-
-			if src[j] == ' ' || src[j] == '\n' || src[j] == '\r' {
-				break
-			}
-		}
-	}
-
-	return false
 }
 
 // sameMeaning reports whether the library read a document as the corpus says it

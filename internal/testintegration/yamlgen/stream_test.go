@@ -310,5 +310,5 @@ func streamInto(src string, types []reflect.Type, opts ...codec.DecodeOption) ([
 // treeStreamInto is streamInto through a tree. A custom unmarshaler turns the
 // walk off, and no destination here holds the chan int it names.
 func treeStreamInto(src string, types []reflect.Type) ([]reflect.Value, error) {
-	return streamInto(src, types, codec.CustomUnmarshaler[chan int](func(*chan int, []byte) error { return nil }))
+	return streamInto(src, types, treeOnly())
 }

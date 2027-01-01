@@ -243,19 +243,12 @@ type unexportedLeaf struct {
 
 type (
 	// walkedEmbed takes the walk decoder: every field is one the walk can fill.
+	// Pass treeOnly to read it through the tree.
 	walkedEmbed struct {
 		unexportedLeaf `yaml:",inline"`
 
 		Tail string `yaml:"tail"`
 	}
-	// treedEmbed is the same shape with a time.Time, whose node the walk keeps for the tree decoder.
-	treedEmbed struct {
-		unexportedLeaf `yaml:",inline"`
-
-		Tail string    `yaml:"tail"`
-		At   time.Time `yaml:"at"`
-	}
-
 	deepLeaf struct {
 		Deep string `yaml:"deep"`
 	}
@@ -267,13 +260,6 @@ type (
 
 		Tail string `yaml:"tail"`
 	}
-	treedDeep struct {
-		midLevel `yaml:",inline"`
-
-		Tail string    `yaml:"tail"`
-		At   time.Time `yaml:"at"`
-	}
-
 	// PointerLeaf is exported, so the field embedding a pointer to it can be
 	// set and the decoder can make the pointer.
 	PointerLeaf struct {
@@ -313,8 +299,8 @@ func TestAnUnexportedEmbeddedStructIsFilledByBothPaths(t *testing.T) {
 	})
 
 	t.Run("and so does the tree", func(t *testing.T) {
-		var v treedEmbed
-		require.NoError(t, codec.Unmarshal([]byte(src), &v))
+		var v walkedEmbed
+		require.NoError(t, codec.Unmarshal([]byte(src), &v, treeOnly()))
 		assert.Equal(t, "N", v.Name)
 		assert.Equal(t, "E", v.Extra)
 		assert.Equal(t, "T", v.Tail)
@@ -335,8 +321,8 @@ func TestBothPathsPlaceAPromotedEntryTheSameWay(t *testing.T) {
 	})
 
 	t.Run("two levels down, treed", func(t *testing.T) {
-		var v treedDeep
-		require.NoError(t, codec.Unmarshal([]byte(src), &v))
+		var v walkedDeep
+		require.NoError(t, codec.Unmarshal([]byte(src), &v, treeOnly()))
 		assert.Equal(t, "D", v.Deep)
 		assert.Equal(t, "T", v.Tail)
 	})
@@ -377,9 +363,9 @@ doc:
 `
 		var v struct {
 			Base map[string]string `yaml:"base"`
-			Doc  treedDeep         `yaml:"doc"`
+			Doc  walkedDeep        `yaml:"doc"`
 		}
-		require.NoError(t, codec.Unmarshal([]byte(src), &v))
+		require.NoError(t, codec.Unmarshal([]byte(src), &v, treeOnly()))
 		assert.Equal(t, "OWN", v.Doc.Deep, "the mapping's own entry wins")
 		assert.Equal(t, "FROM_MERGE", v.Doc.Tail, "and the merge fills what it left")
 	})
@@ -391,13 +377,6 @@ type (
 	withRest struct {
 		Known string         `yaml:"known"`
 		Rest  map[string]any `yaml:",inline"`
-	}
-
-	// withRestAndATime is the same shape with a time.Time.
-	withRestAndATime struct {
-		Known string         `yaml:"known"`
-		Rest  map[string]any `yaml:",inline"`
-		At    time.Time      `yaml:"at"`
 	}
 
 	// Promoted is inlined beside the map, so the name it promotes is claimed
@@ -413,29 +392,22 @@ type (
 	}
 )
 
-// TestAnInlineMapIsFilledByBothDecodePaths checks a `,inline` map,
+// TestAnInlineMapTakesTheEntriesNoFieldNames checks a `,inline` map,
 // which takes the entries no field of the struct names, as in go.yaml.in/yaml/v3.
 //
 // The walk meets an entry once and has to place it then, and structfields.Fields.flat has no index path to a map entry.
 // So walkableType returns false for a struct that inlines a map, and the tree decoder reads it.
 // It decides from the Go type, before the parse.
-func TestAnInlineMapIsFilledByBothDecodePaths(t *testing.T) {
+func TestAnInlineMapTakesTheEntriesNoFieldNames(t *testing.T) {
 	const src = "known: K\nextra: E\nmore: M\n"
 
 	rest := map[string]any{"extra": "E", "more": "M"}
 
-	t.Run("the walk hands the type over", func(t *testing.T) {
+	t.Run("a named field keeps its entry", func(t *testing.T) {
 		var v withRest
 		require.NoError(t, codec.Unmarshal([]byte(src), &v))
 		assert.Equal(t, "K", v.Known)
 		assert.Equal(t, rest, v.Rest, "known went to its field, not to the map")
-	})
-
-	t.Run("and the tree reads the same thing", func(t *testing.T) {
-		var v withRestAndATime
-		require.NoError(t, codec.Unmarshal([]byte(src), &v))
-		assert.Equal(t, "K", v.Known)
-		assert.Equal(t, rest, v.Rest)
 	})
 
 	t.Run("an entry the map took is not unknown", func(t *testing.T) {

@@ -195,20 +195,22 @@ func aDecoderKeepsTheErrorThatStoppedItsStreamCases() iter.Seq[aDecoderKeepsTheE
 }
 
 // TestADecoderSwitchesToTheTreeForADestinationTheWalkCannotFill decodes the documents of one stream into different
-// destinations: a struct, a map keyed by integers, and a struct again.
+// destinations: a struct, a struct with a codec.RawMessage, which only the tree decoder fills, and a struct again.
 // Each Decode reads the next document.
 func TestADecoderSwitchesToTheTreeForADestinationTheWalkCannotFill(t *testing.T) {
 	t.Parallel()
 
-	dec := codec.NewDecoder(strings.NewReader("a: 1\n---\n1: one\n---\na: 3\n"))
+	dec := codec.NewDecoder(strings.NewReader("a: 1\n---\nb: two\n---\na: 3\n"))
 
 	var first streamDoc
 	require.NoError(t, dec.Decode(&first))
 	assert.Equal(t, streamDoc{A: 1}, first)
 
-	var second map[int]string
+	var second struct {
+		B codec.RawMessage `yaml:"b"`
+	}
 	require.NoError(t, dec.Decode(&second))
-	assert.Equal(t, map[int]string{1: "one"}, second)
+	assert.Equal(t, "two", strings.TrimSpace(string(second.B)))
 
 	var third streamDoc
 	require.NoError(t, dec.Decode(&third))

@@ -28,7 +28,7 @@ func TestALoneQuestionMarkInAFlowCollectionIsRefused(t *testing.T) {
 		}
 	})
 
-	t.Run("read as before", func(t *testing.T) {
+	t.Run("read", func(t *testing.T) {
 		for src, want := range map[string]any{
 			"[? ]\n":       []any{map[any]any{nil: nil}},
 			"[?\n]\n":      []any{map[any]any{nil: nil}},

@@ -44,7 +44,7 @@ func toJSONViaValues(src []byte) ([]byte, error) {
 // It compares JSON values and not bytes:
 // ToJSON writes compactly, and the value converter writes a space after every ":" and ",".
 //
-// It skips a document the value converter cannot write as JSON, and a difference that knownJSONDivergence accepts.
+// It skips a document the value converter cannot write as JSON, and a difference that jsonCounterpart accepts.
 func TestToJSONMatchesTheValueConverter(t *testing.T) {
 	t.Parallel()
 
@@ -105,13 +105,6 @@ func TestToJSONMatchesTheValueConverter(t *testing.T) {
 
 		var excused []string
 		if !sameJSON(wantValue, gotValue, &excused) {
-			if reason, ok := knownJSONDivergence(wantValue, gotValue); ok {
-				t.Logf("%s: %s", src.name, reason)
-				skipped++
-
-				continue
-			}
-
 			assert.Failf(t, "converters disagree",
 				"%s\nvalue converter: %s\nfolding converter: %s", src.name, want, got)
 		}
@@ -128,33 +121,6 @@ func TestToJSONMatchesTheValueConverter(t *testing.T) {
 
 	t.Logf("%d documents converted the same way, %d diverge on purpose, %d refused as not JSON",
 		compared, skipped, refused)
-}
-
-// knownJSONDivergence reports whether two values differ only in a way this test accepts, and returns the reason.
-//
-// The value converter may write a number too wide for an int64 or a float64 as a quoted string.
-// ToJSON writes it as a number.
-func knownJSONDivergence(want, got any) (string, bool) {
-	wantText, isText := want.(string)
-
-	gotNumber, isNumber := got.(json.Number)
-	if !isText || !isNumber {
-		return "", false
-	}
-
-	// Compare by value and not through a float64, which returns a range error for these numbers:
-	// a big.Int of forty digits, or a big.Float of -2.91e+1267.
-	if sameNumber(json.Number(wantText), gotNumber) {
-		return "a number too wide for a machine word is written as a number, not a string", true
-	}
-
-	// Accepts math.MinInt64 from ToJSON for an explicit "!!int" on an integer wider than a machine word.
-	// TestFixedAnIntTagOnAWideIntegerKeepsItsDigits checks that ToJSON keeps the digits, so this case should not occur.
-	if gotNumber.String() == "-9223372036854775808" && wantText != gotNumber.String() {
-		return "an explicit !!int on a wide integer makes ToJSON write MinInt64", true
-	}
-
-	return "", false
 }
 
 // keyNamingTheSameNumber returns the entry of g whose key spells the same
@@ -178,48 +144,11 @@ func keyNamingTheSameNumber(g map[string]any, k string) (any, bool) {
 	return nil, false
 }
 
-// numberBeyondBigFloat accepts a zero from the value converter where ToJSON writes a number past big.Float's exponent.
-//
-// A big.Float holds its exponent in an int32, so it cannot hold a number past 1e2147483647.
-// The decoder reads such a number as an infinity, so this case should not occur.
-// ToJSON writes the digits of the document:
-// RFC 8259 section 6 lets an implementation set limits on a number, and sets none itself.
-func numberBeyondBigFloat(want, got any) (string, bool) {
-	gotNumber, isNumber := got.(json.Number)
-	if !isNumber {
-		return "", false
-	}
-
-	if _, ok := new(big.Float).SetPrec(512).SetString(gotNumber.String()); ok {
-		return "", false
-	}
-
-	wantNumber, wantIsNumber := want.(json.Number)
-	if !wantIsNumber {
-		return "", false
-	}
-
-	if zero, err := wantNumber.Float64(); err != nil || zero != 0 {
-		return "", false
-	}
-
-	return "the decoder reads a number past big.Float's exponent as zero, where ToJSON writes the text", true
-}
-
 // jsonCounterpart returns the value got holds for want's key k:
 // under k itself, or under another name of the same number, and it then adds the reason to excused.
 func jsonCounterpart(got map[string]any, k string, excused *[]string) (any, bool) {
 	if other, found := got[k]; found {
 		return other, true
-	}
-
-	// Accepts "226" from the value converter where ToJSON writes "226.0" for a key under an explicit "!!float".
-	// Both name such a key "226.0", so this case should not occur.
-	if float, renamed := got[k+".0"]; renamed {
-		*excused = append(*excused,
-			"an explicit !!float on a key is named as an integer through the decoder")
-
-		return float, true
 	}
 
 	// A float key with more digits than a float64 holds has two names.
@@ -247,18 +176,7 @@ func sameJSON(want, got any, excused *[]string) bool {
 			return false
 		}
 
-		if sameNumber(w, g) {
-			return true
-		}
-
-		// Accept a known difference on this one value, and go on with the rest of the document.
-		if reason, known := numberBeyondBigFloat(w, g); known {
-			*excused = append(*excused, reason)
-
-			return true
-		}
-
-		return false
+		return sameNumber(w, g)
 	case map[string]any:
 		g, ok := got.(map[string]any)
 		if !ok || len(w) != len(g) {
@@ -286,14 +204,6 @@ func sameJSON(want, got any, excused *[]string) bool {
 		}
 
 		return true
-	case string:
-		if reason, known := knownJSONDivergence(want, got); known {
-			*excused = append(*excused, reason)
-
-			return true
-		}
-
-		return assert.ObjectsAreEqual(want, got)
 	default:
 		return assert.ObjectsAreEqual(want, got)
 	}
@@ -1408,7 +1318,7 @@ func TestToJSONWritesATimestampAsTheInstantItNames(t *testing.T) {
 		assert.Equal(t, `{"a":""}`, string(empty))
 	})
 
-	t.Run("as a key a timestamp and a binary both agree now, which closes defect 30", func(t *testing.T) {
+	t.Run("both converters name a timestamp key and a binary key alike", func(t *testing.T) {
 		// A MapItem.Key holds the value the key resolves to:
 		// a time.Time, which the encoder writes in RFC 3339, or a codec.Base64, which it writes as its text.
 		for tc := range toJSONTimestampKeyCases() {

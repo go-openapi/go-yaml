@@ -52,7 +52,7 @@ func TestReadAllReadsAByteReader(t *testing.T) {
 	got, err := ReadAll(bytes.NewReader(data))
 	require.NoError(t, err)
 	require.Equal(t, string(data), string(got), "ReadAll changed the document")
-	assert.NotSame(t, &data[0], &got[0], "bytes.Reader does not expose its slice; ReadAll now aliases it, which is worth knowing")
+	assert.NotSame(t, &data[0], &got[0], "bytes.Reader does not expose its slice; ReadAll copies what it reads from a bytes.Reader")
 }
 
 func TestCastToFloatValue(t *testing.T) {

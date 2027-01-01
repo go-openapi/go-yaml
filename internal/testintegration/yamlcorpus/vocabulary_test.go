@@ -198,7 +198,7 @@ func TestTheParserVocabularyGapIsMeasured(t *testing.T) {
 	// sourceTooLong is a predicate of its own, so that a test can read its edge at any size.
 	//
 	// messagePins covers messages the corpus does not draw.
-	const ceiling = 9
+	const ceiling = 8
 
 	if len(unreached) > ceiling {
 		t.Errorf("%d templates unreached, and the ceiling is %d: either a new message arrived with no "+

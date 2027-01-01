@@ -719,7 +719,7 @@ func TestUseInferredNamesTakesTheGoNameVerbatim(t *testing.T) {
 		assert.Equal(t, "y", v.Other)
 	})
 
-	t.Run("and the lowercased one no longer does", func(t *testing.T) {
+	t.Run("and the lowercased one does not", func(t *testing.T) {
 		var v untaggedFields
 		require.NoError(t, codec.Unmarshal(
 			[]byte("fieldname: x\n"), &v, codec.UseInferredNames(true)))
