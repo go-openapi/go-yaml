@@ -124,25 +124,3 @@ func (t *TapeToken) SetGroupType(typ TokenGroupType) {
 	}
 	t.Group.Type = typ
 }
-
-/*
-func (t *TapeToken) Dump() {
-	ctx := new(groupTokenRenderContext)
-	if t.Group == nil {
-		fmt.Fprint(os.Stdout, t.raw.Value)
-
-		return
-	}
-	t.Group.dump(ctx)
-	fmt.Fprintf(os.Stdout, "\n")
-}
-
-func (t *TapeToken) dump(ctx *groupTokenRenderContext) {
-	if t.Group == nil {
-		fmt.Fprint(os.Stdout, t.raw.Value)
-
-		return
-	}
-	t.Group.dump(ctx)
-}
-*/

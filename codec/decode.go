@@ -1733,16 +1733,6 @@ func (d *Decoder) createDecodableValue(typ reflect.Type) reflect.Value {
 	return reflect.New(typ).Elem()
 }
 
-/*
-func (d *Decoder) keyToKeyNodeMap(node ast.Node, ignoreMergeKey bool) (map[string]ast.Node, error) {
-	m, err := d.keyToNodeMap(node, ignoreMergeKey, func(entry *ast.MappingValueNode) ast.Node { return entry.Key })
-	if err != nil {
-		return nil, err
-	}
-	return m, nil
-}
-*/
-
 // aliasedValue returns the decoded value of the anchor of alias, cast to typ, when the value can be reused.
 // Otherwise, it returns the anchored node, for the caller to decode again, or nil for an anchor with no node.
 //

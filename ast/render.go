@@ -1834,17 +1834,6 @@ func blankLineBefore(n Node) string {
 	return ""
 }
 
-/*
-// splitLeadingBlank separates a leading blank line from the text it precedes.
-func splitLeadingBlank(text string) (string, string) {
-	if rest, found := strings.CutPrefix(text, "\n"); found {
-		return "\n", rest
-	}
-
-	return "", text
-}
-*/
-
 // flowComments holds the comments of a flow collection that are outside its entries:
 // the one on the opening bracket's line, those above an element, and the one on the line before the closing bracket.
 type flowComments struct {

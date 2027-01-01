@@ -66,12 +66,6 @@ func (t TokenGroupType) String() string {
 	}
 }
 
-/*
-type groupTokenRenderContext struct {
-	num int
-}
-*/
-
 // TokenGroup joins consecutive tokens that the parser reads as one.
 //
 // Nearly every group holds exactly two members: a key and its ':', a key group and its value, an anchor and its node.
@@ -156,18 +150,6 @@ func (g *TokenGroup) RawToken() *token.Token {
 
 	return g.At(0).RawToken()
 }
-
-/*
-func (g *TokenGroup) dump(ctx *groupTokenRenderContext) {
-	num := ctx.num
-	fmt.Fprint(os.Stdout, colorize(num, "("))
-	ctx.num++
-	for i := range g.Len() {
-		g.At(i).dump(ctx)
-	}
-	fmt.Fprint(os.Stdout, colorize(num, ")"))
-}
-*/
 
 func (g *TokenGroup) Line() int {
 	if g.Len() == 0 {

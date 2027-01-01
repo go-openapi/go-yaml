@@ -91,16 +91,6 @@ func (c *Context) Reset() {
 	}
 }
 
-/*
-// forgetTokens drops what the tokens already emitted say about the next one.
-func (c *Context) forgetTokens() {
-	c.lastTk, c.hasLastTk = token.Token{}, false
-	c.lastContentTk, c.hasLastContentTk = token.Token{}, false
-	c.propRun = propertyRun{}
-	c.prevPropRun = propertyRun{}
-}
-*/
-
 func (c *Context) clear() {
 	c.resetBuffer()
 	c.mstate = nil
