@@ -3,11 +3,10 @@
 
 // Package yaml reads and writes YAML documents.
 //
-// [Marshal] and [Unmarshal] cover the ordinary case, as in the standard
-// library's encoding packages, and take no option.
+// [Marshal] and [Unmarshal] cover the ordinary case, as in the standard library's encoding packages, and take no option.
 //
-// [FromJSON] and [ToJSON] provides efficient conversions without the need for
-// an intermediary (lossy) representation as a go value.
+// [FromJSON] and [ToJSON] convert between JSON and YAML directly.
+// Neither goes through a Go value, which would lose the order of the keys and the digits of the numbers.
 //
 // For advanced usage, explore a layer down:
 //
@@ -16,8 +15,7 @@
 //     Use [codec.NewDecoder] to read a stream and [codec.Unmarshal] to pass an option.
 //   - [github.com/go-openapi/go-yaml/ast] holds a document, whole or partial, as a tree of nodes.
 //   - [github.com/go-openapi/go-yaml/parser] builds that tree from a source document.
-//   - [github.com/go-openapi/go-yaml/errors] declares the failure every one of
-//     them reports, with the position it happened at.
+//   - [github.com/go-openapi/go-yaml/errors] declares the errors these packages return, with their position.
 //   - [github.com/go-openapi/go-yaml/expressions] navigates a document by path.
 //
 // # Internals
@@ -26,88 +24,67 @@
 //
 // # Tags
 //
-// A tag is read by the URI it names rather than by the shorthand it was written
-// with, so "!!int", "!<tag:yaml.org,2002:int>" and "!e!int" under
-// "%TAG !e! tag:yaml.org,2002:" are one tag. The expansion is on the node, at
-// [github.com/go-openapi/go-yaml/ast.TagNode.URI].
+// The parser identifies a tag by its URI and not by its shorthand.
+// "!!int", "!<tag:yaml.org,2002:int>" and "!e!int" under "%TAG !e! tag:yaml.org,2002:" are one tag.
+// Read the URI of a node's tag at [github.com/go-openapi/go-yaml/ast.TagNode.URI].
 //
-// The seven tags of the YAML 1.2 core schema (§10.2) are resolved: !!null,
-// !!bool, !!int, !!float, !!str, !!seq and !!map.
+// The seven tags of the YAML 1.2 core schema (section 10.2) are resolved:
+// !!null, !!bool, !!int, !!float, !!str, !!seq and !!map.
 //
-// Five more come from the 1.1 type repository at https://yaml.org/type and are
-// resolved as well, under either version:
+// Five more come from the 1.1 type repository at https://yaml.org/type and are resolved as well, under either version:
 //
-//   - !!binary decodes base64 into []byte, and a text base64 cannot read is an
-//     error.
-//   - !!merge is the "<<" key, whose mapping's entries are folded into the one
-//     holding it.
-//   - !!omap has to stand on a sequence and decodes as one, in the order it was
-//     written. There is no ordered-map type behind it; use
-//     [codec.UseOrderedMap] to get [codec.MapSlice] for every mapping.
-//   - !!set has to stand on a mapping and decodes as a map with nil values.
-//   - !!timestamp decodes to a time.Time, and a text no format reads is an
-//     error. The formats are the ones yaml.org/type/timestamp.html spells.
+//   - !!binary decodes base64 into a []byte, and into an any as a [codec.Base64]. It returns an error for a text that is
+//     not base64.
+//   - !!merge marks the "<<" key, which merges the entries of its mapping into the mapping that holds it.
+//   - !!omap requires a sequence of one-entry mappings. It decodes into an any as a [codec.MapSliceSeq], which keeps
+//     the order of the entries. Use [codec.UseOrderedMap] to keep the order of every other mapping.
+//   - !!set requires a mapping and decodes as a map with nil values.
+//   - !!timestamp decodes to a time.Time, and returns an error for a text in none of the formats that
+//     https://yaml.org/type/timestamp.html defines.
 //
-// !!timestamp takes two rules, since YAML 1.2 has no timestamp of its own and
-// other libraries differ. An explicit !!timestamp resolves whatever version the
-// document declares, because a tag names a URI and is not resolution. An
-// untagged "2001-12-14" is a string in both versions, and only a Go field of
-// type time.Time asks for the conversion --
-// go.yaml.in/yaml/v3 reads it as a time.Time and gopkg.in/yaml.v2 as a string.
-// [github.com/go-openapi/go-yaml/parser.WithYAMLVersion] and a "%YAML" directive select what an untagged
-// plain scalar resolves to, and neither changes what a tag means.
+// YAML 1.2 has no timestamp of its own, so !!timestamp follows two rules.
+// An explicit !!timestamp resolves under either version.
+// An untagged "2001-12-14" resolves to a timestamp under 1.1 only. Under 1.2 it is a string, unless the destination is
+// a time.Time.
+// For the same text, go.yaml.in/yaml/v3 returns a time.Time and gopkg.in/yaml.v2 a string.
 //
-// Three tags of the 1.1 repository are not resolved: !!pairs, !!value and
-// !!yaml. They are parsed and carried on the node like any other tag, and the
-// value under them stands as it was written. So does every tag outside these
-// fifteen -- a local "!thing", a handle a "%TAG" line declared, another
-// namespace -- with one rule: a tag nothing resolves leaves its scalar as text,
-// digits and all, so "!thing 12" is the string "12". §6.9.1 hands a local tag
-// to the application, so none of these is an error.
+// [github.com/go-openapi/go-yaml/parser.WithYAMLVersion] and a "%YAML" directive select how an untagged plain scalar
+// resolves. Neither changes the meaning of a tag.
 //
-// # A tag naming a type its scalar is not
+// Three tags of the 1.1 repository are not resolved: !!pairs, !!value and !!yaml.
+// The parser keeps them on the node, and the value under them is read as written.
+// It does the same for any other tag: a local "!thing", a handle that a "%TAG" line declares, another namespace.
+// A scalar under a tag that does not resolve is text, so "!thing 12" is the string "12".
+// None of these is an error, because section 6.9.1 leaves a local tag to the application.
 //
-// "!!int abc" is an assertion that does not hold, and by default it is an error
-// naming both: cannot read "abc" as !!int. The same goes for !!bool, !!float,
-// !!null, !!binary and !!timestamp.
+// # A tag that does not fit its scalar
 //
-// YAML leaves this open. §3.1.2 builds a representation from the serialization,
-// and a node whose tag will not apply has none to build; what a processor then
-// owes the caller is not stated, so refusing, zeroing and echoing the text are
-// all conformant. This library refused three of the six and answered the other
-// three with a zero until 2026-09-07, which meant a caller could not tell
-// "!!int abc" from a written 0.
+// "!!int abc" returns an error by default: cannot read "abc" as !!int.
+// The same goes for !!bool, !!float, !!null, !!binary and !!timestamp.
+// YAML leaves the choice to the library: section 3.1.2 does not define the value of a node whose tag does not apply.
 //
-// [github.com/go-openapi/go-yaml/parser.WithLaxTags] reads the text instead, so
-// "!!int abc" is the string "abc". The tag stays on the node either way and a
-// render writes it back, so a document read laxly still round-trips.
+// [github.com/go-openapi/go-yaml/parser.WithLaxTags] reads the text instead, so "!!int abc" is the string "abc".
+// The tag stays on the node either way and a render writes it back, so a document read laxly still round-trips.
 //
-// Two things stay strict. A tag naming a kind its node is not -- "!!seq 5" --
-// is reported whatever the policy, since no text stands in for a sequence. And
-// a tag the YAML 1.2 grammar has no production for, such as "!<>" or "!!<x>",
-// is refused as the document is scanned.
+// Two cases stay errors under WithLaxTags.
+// A tag may name another kind than its node's, as in "!!seq 5", and a text cannot replace a sequence.
+// A tag may also have no production in the YAML 1.2 grammar, as "!<>" or "!!<x>", and the scanner rejects it.
 //
-// The verdict is the node's own, at
-// [github.com/go-openapi/go-yaml/ast.TagNode.Resolve], so every consumer of one
-// tree gives one answer: [Unmarshal], [codec.ToJSON] and a caller holding a
-// single node all read it there.
+// [github.com/go-openapi/go-yaml/ast.TagNode.Resolve] checks a tag against its node.
+// [Unmarshal] and [codec.ToJSON] both call it, so they agree on every document. Call it to check a single node.
 //
 // # Anchors and aliases
 //
-// An alias builds its own value. "first: *b" and "second: *b" give two maps, so
-// a caller writing through one leaves the other alone, and a document naming
-// far more than it holds -- 259 bytes of nested aliases name 100,000 values --
-// is refused with [github.com/go-openapi/go-yaml/errors.ErrExcessiveAliasing]
-// rather than built.
+// Each alias decodes to a value of its own.
+// "first: *b" and "second: *b" give two maps, and writing to one leaves the other alone.
+// A short document can then name far more values than it holds: 259 bytes of nested aliases name 100,000 values.
+// The decoder returns [github.com/go-openapi/go-yaml/errors.ErrExcessiveAliasing] for such a document.
 //
-// [codec.ShareAliases] hands every alias of one anchor the same value instead.
-// Ask for it when the anchors have to survive a round trip through a Go value:
-// [codec.MarshalAnchor], [codec.WithSmartAnchor] and the ",anchor" and ",alias"
-// struct tags find an anchor by the address its value stands at, so an encoder
-// can write "*name" only where the decode left one value under two names.
-// Reading a document into an [github.com/go-openapi/go-yaml/ast] tree and
-// rendering it keeps the anchors either way; this is about the Go value.
+// [codec.ShareAliases] gives every alias of one anchor the same value instead.
+// Use it to keep the anchors in a round trip through a Go value.
+// [codec.MarshalAnchor], [codec.WithSmartAnchor] and the ",anchor" and ",alias" struct tags find an anchor by the address
+// of its value, so the encoder writes "*name" only for a value that two names share.
 //
-// Sharing was the default until 2026-09-07, and whether it applied turned on
-// whether the destination happened to declare a field for the anchor itself.
+// A document read into an [github.com/go-openapi/go-yaml/ast] tree and rendered keeps its anchors with or without
+// ShareAliases.
 package yaml
