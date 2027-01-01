@@ -126,7 +126,7 @@ Bodies degrade less than titles, but the same reflexes reach them. In a body:
 | `revert:` | Reverted changes |
 
 **Scope** is a module, package or domain. Keep it stable per repo — reuse the names
-already in the log (`git log --format=%s -50`). If the project's `CLAUDE.md` lists the
+already in the log (`git log --format=%s -50`). If the project's `AGENTS.md` lists the
 allowed scopes, use those. Omit the scope rather than invent one.
 
 ### Routing traps
