@@ -13,12 +13,10 @@ import (
 	"github.com/go-openapi/go-yaml/parser"
 )
 
-// TestEveryStressDocumentParsesAndSettles is the guard the ordinary corpus has,
-// applied to the documents built to be difficult.
+// TestEveryStressDocumentParsesAndSettles checks the stress documents as TestEveryWorkloadParsesAndSettles checks
+// the ordinary ones.
 //
-// These strain a parser on purpose, so they are the ones most likely to stop
-// parsing under a change to the token store -- which is the whole reason they
-// exist, and no use at all if nothing checks them.
+// A change to the token store is most likely to break these documents first.
 func TestEveryStressDocumentParsesAndSettles(t *testing.T) {
 	all, err := workloads.Stress()
 	require.NoError(t, err)

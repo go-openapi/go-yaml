@@ -1,9 +1,9 @@
 # YAML benchmark workloads
 
-Seven documents the parser is measured on. Four are the JSON corpus every JSON
-parser is compared on; the fifth is an OpenAPI specification, which is the shape
-this library actually meets; the sixth is that specification with comments
-written over it; the seventh is `citm_catalog` written in flow style.
+The benchmarks read these seven documents. Four come from the corpus that JSON
+parsers are usually compared on. The fifth is an OpenAPI specification, the kind of
+document go-openapi reads. The sixth is that specification with comments added, and
+the seventh is `citm_catalog` in flow style.
 
 | file | shape | bytes |
 |------|-------|------:|
@@ -15,15 +15,14 @@ written over it; the seventh is `citm_catalog` written in flow style.
 | `commented_swagger.yaml.gz` | the same specification, annotated | 601,617 |
 | `citm_catalog_flow.yaml.gz` | `citm_catalog` in flow style | 720,341 |
 
-## Where they came from
+## Origin
 
 The JSON originals live in `go-openapi/core` at
-`json/testdata/workloads/{standard,additional}/`, where they benchmark that
-repository's JSON lexer and parser. `standard/SOURCE.md` there records their own
-provenance: the `encoding/json/v2` reference corpus, BSD-licensed, Copyright The
+`json/testdata/workloads/{standard,additional}/`, and benchmark the JSON lexer and
+parser of that repository. `standard/SOURCE.md` there gives their origin: the `encoding/json/v2` reference corpus, BSD-licensed, Copyright The
 Go Authors.
 
-Only the YAML is stored here. Regenerating needs a checkout of `go-openapi/core`
+Only the YAML is stored here. To generate it again, you need a checkout of `go-openapi/core`
 beside this one:
 
 ```sh
@@ -31,11 +30,10 @@ cd internal/analysis/workloads
 go run ./gen -json ../../../../core/json/testdata/workloads -out testdata
 ```
 
-`gen/main.go` is the rewriting described below, so the stored files and the tool
-that made them do not drift apart.
+`gen/main.go` rewrites the files as described below.
 
-`commented_swagger.yaml.gz` and `citm_catalog_flow.yaml.gz` need no such
-checkout: they are written over the stored `azure_swagger.yaml.gz` and
+`commented_swagger.yaml.gz` and `citm_catalog_flow.yaml.gz` do not need
+that checkout: `gen` builds them from the stored `azure_swagger.yaml.gz` and
 `citm_catalog.yaml.gz`. Leave `-json` out to rebuild only those two.
 
 ```sh
@@ -44,80 +42,67 @@ go run ./gen -out testdata
 
 ## How they were rewritten
 
-JSON is YAML, so these files would parse as they stand -- and would exercise flow
-collections and double-quoted scalars and nothing else. Each was decoded with
-`encoding/json` keeping object key order, then written with `yaml.Marshal` from a
-`yaml.MapSlice`, which lays a document out the way a person writes YAML: block
-mappings and sequences, plain scalars, quotes only where the scalar needs them.
+JSON is YAML, so the parser could read the original files, but they hold only flow
+collections and double-quoted scalars. `gen` decodes each file with `encoding/json`,
+keeps the order of the keys, and writes it with `yaml.Marshal` from a
+`yaml.MapSlice`. The result looks like YAML written by hand: block mappings and
+sequences, plain scalars, and quotes only on the scalars that need them.
 
-Two adjustments, both recorded because they make the YAML something other than a
-transcription of the JSON:
+The YAML differs from the JSON in two ways:
 
-- **CRLF becomes LF inside a scalar.** YAML normalizes a line break, so a string
-  holding `\r\n` cannot survive being written and read back. 7 strings in
+- **CRLF becomes LF inside a scalar.** YAML normalizes line breaks, so a string
+  with `\r\n` does not read back the same. This changes 7 strings in
   `twitter_status`.
 - **A string that would resolve to something else is double-quoted.** `088253`
   written plain is a string to this library and the integer 88253 to
-  `go.yaml.in/yaml/v3`. 4 strings in `twitter_status`, all colour codes.
+  `go.yaml.in/yaml/v3`. This quotes 4 strings in `twitter_status`, all colour codes.
 
-Every file was then checked by decoding the YAML with `go.yaml.in/yaml/v3` -- not
-with this library, so the check does not rest on the parser it exists to measure
--- and comparing against the JSON decoded with `encoding/json`, with every number
-reduced to a `float64` and the two adjustments above applied to both sides. All
-five compare equal.
+`gen` then decodes the YAML with `go.yaml.in/yaml/v3`, so that the check does not
+depend on the parser under test. It compares the result with the JSON decoded with
+`encoding/json`. It converts every number to a `float64`, and applies the two
+changes above to both sides. All five files compare equal.
 
 ## The commented workload
 
-The five documents above hold no comment at all -- they came from JSON, which
-has none. That leaves the comment code unmeasured, and it is not a small
-corner: the scanner drops a comment where the mode does not ask for one,
-`attachLineComments` lifts a line comment out of the token stream and records
-it in a map that lives for the whole parse, and the descent turns the comments
-that remain into head and foot comments. On a 5,000-entry mapping annotated on
-every line, `ParseComments` raised what a parse retains by 74%.
+The five documents above come from JSON, so they hold no comment and do not measure
+the code that reads comments. That code can cost a lot: on a mapping of 5,000
+entries with a comment on every line, a parse that keeps the comments retains 74%
+more memory.
 
-`commented_swagger.yaml.gz` is `azure_swagger.yaml.gz` with comments written
-over it by `gen/comments.go`. What it holds, of 37,035 tokens:
+`commented_swagger.yaml.gz` is `azure_swagger.yaml.gz` with comments added
+by `gen/comments.go`. It has 37,035 tokens:
 
 | | count |
 |---|---:|
 | comment tokens | 1,563 (4.2% of tokens) |
-| line comments, lifted out of the stream by the grouping | 655 |
-| standalone comments, read by the descent | 908 |
-| foot comments, attached to a block after it closed | 193 |
+| line comments | 655 |
+| comments on a line of their own | 908 |
+| foot comments, which follow the block they belong to | 193 |
 | head comments filed under `SequenceNode.ValueHeadComments` | 70 |
 
-Five kinds are placed, at strides chosen so they rarely coincide: a block at
-the top of the file, a heading before a section, a heading before a sequence
-entry, a note at the end of a value's line, and a remark closing a block.
-Placement counts candidate lines rather than drawing at random, so rerunning
-`gen` writes the same file.
+`gen` adds five kinds of comment, at intervals chosen so that they rarely meet: a
+block at the top of the file, a heading before a section, a heading before a
+sequence entry, a note at the end of a value's line, and a remark at the end of a
+block. It counts lines to place them and draws nothing at random, so it always
+writes the same file.
 
-The sequence-entry headings are there for one structure. A head comment on a
-sequence entry is the only comment the parse files in
-`SequenceNode.ValueHeadComments`, a slice indexed alongside `Values` and read
-back by `ast/render.go` -- so the entry's comment is held by the sequence for
-as long as the sequence lives, and a second time on the `SequenceEntryNode`.
-Without one of these the slice is empty in every workload.
+The headings before sequence entries fill `SequenceNode.ValueHeadComments`, a slice
+with the same indexes as `Values`. No other comment goes there, so the slice is
+empty in every other workload.
 
-The foot comments are the ones to keep an eye on. A foot comment is read after
-the block it belongs to has closed, and the parser writes it into an entry it
-had already finished -- so a caller consuming entries as they complete cannot
-be handed the last entry of a block until the following token settles whether a
-foot comment attaches to it.
+The parser reads a foot comment after the end of its block, and adds it to an entry
+it has already finished. So it cannot return the last entry of a block before it has
+read the next token.
 
-Comments were checked to change nothing else: `gen` decodes both documents with
-`go.yaml.in/yaml/v3` -- not with this library, so the check does not rest on the
-parser the corpus exists to measure -- and compares. It refuses to store a file
-that fails.
+`gen` decodes both documents with `go.yaml.in/yaml/v3` and compares them, to check
+that the comments change no value. It does not store a file that differs.
 
 ## The flow-style workload
 
-The other six hold no flow collection with entries in it. `citm_catalog`,
-`golang_source` and `twitter_status` write thousands of `[]`, and a handful of
-one-element collections, so the code that reads a flow collection's entries
-runs almost never. A difference that shows only on flow-style documents, as
-JSON read as YAML is, cannot show on them.
+The other six hold almost no flow collection with entries. `citm_catalog`,
+`golang_source` and `twitter_status` have thousands of `[]`, and a few collections
+of one element. They do not measure the code that reads the entries of a flow
+collection, which JSON read as YAML depends on.
 
 `citm_catalog_flow.yaml.gz` is `citm_catalog.yaml.gz` rewritten by
 `gen/flow.go`, with every collection in flow style, the top-level mapping
@@ -141,20 +126,18 @@ column 0 is not valid YAML: every line of a flow collection in a block value
 must be indented past the block. yaml.v3 and goccy/go-yaml read that form
 anyway; this library and the YAML reference parser reject it.
 
-`gen` compares the value with the source's, through yaml.v3, and refuses to
-store a file that differs.
+`gen` compares the value with the source's, through yaml.v3, and does not store a
+file that differs.
 
 ## The stress documents
 
-`testdata/stress/` holds eight documents built to be difficult rather than to resemble
-anything anybody wrote. `workloads.Stress()` returns them; `workloads.All()` does not, on
-purpose — a geomean over the corpus is meant to say what an ordinary document costs, and a
-fifty-thousand-key mapping in that average would stop it saying so.
+`testdata/stress/` holds eight documents that are difficult to parse, and unlike real files.
+`workloads.Stress()` returns them. `workloads.All()` leaves them out, because a mapping of fifty
+thousand keys would distort an average over ordinary documents.
 
-They exist because the ordinary corpus cannot size a token store that reclaims behind the
-parse. Not one of the ordinary documents holds an anchor, only `citm_catalog_flow` holds a flow
-collection with entries, and the widest level in any of them is 1,789 entries against 293,142
-tokens. They would make any store look good.
+They test the token store, which reclaims tokens behind the parse. The seven ordinary documents
+do not: none holds an anchor, only `citm_catalog_flow` holds flow collections with entries, and
+their widest level has 1,789 entries.
 
 | document | bytes | tokens | widest map | widest seq | depth | anchors | peak | × source |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -167,39 +150,35 @@ tokens. They would make any store look good.
 | `map_wide` | 1,150,000 | 150,000 | **50,000** | 0 | 3 | 0 | 36.6 MB | 33× |
 | `comments_dense` | 1,161,001 | 18,183 | 61 | 0 | 3 | 0 | 4.8 MB | 4× |
 
-Read with `ParseComments` throughout, since `comments_dense` is about comments and a mode
-that drops them at the door measures a different document.
+These figures come from a parse that keeps the comments.
 
-What each one is for:
+Each document tests one case:
 
-- **`flow_wide`** — one flow sequence of 30,000 members, 60,003 tokens in a single collection
-  that does not close until the last of them. A store reclaiming behind the parse has nothing
-  to reclaim until the document ends.
-- **`flow_nested`** — flow collections 120 deep. Every open level holds a token for its column,
-  and this is the deepest the descent's stack of token references is asked to grow. At 197× the
-  source it is the worst ratio in either corpus.
-- **`flow_long_scalars`** — 466 kB in 2,403 tokens, 194 bytes a token. A store sized in tokens is
-  blind to this document; one sized in bytes is blind to `flow_nested`.
-- **`anchors_far`** — the anchor is the first entry and the alias is the last, so what the anchor
-  covers has to be held for the length of the document.
-- **`anchors_many`** — 4,000 anchors spread evenly, each aliased straight after. The friendly
-  case: nothing needs holding for long, and a store that holds it anyway has the wrong rule.
-- **`anchors_nested`** — anchors inside anchored subtrees, four deep, referred to from inside and
-  outside. A store marking blocks with a flag cannot read this; it needs a count of the anchors
-  still open.
-- **`map_wide`** — one mapping of 50,000 keys. The parse gathers a level's entries before it
-  builds the node above them, so here the widest level is the whole document.
-- **`comments_dense`** — runs of 300 comment lines between entries. The descent looks past a
-  comment to the token after it and the look is not bounded.
+- **`flow_wide`**: one flow sequence of 30,000 members. The collection ends with the document, so
+  the store can reclaim nothing before the end.
+- **`flow_nested`**: flow collections 120 deep. The parser keeps a token for every open level, and
+  this document has the most levels. Its peak is 197 times the source, the highest ratio here.
+- **`flow_long_scalars`**: 466 kB in 2,403 tokens, or 194 bytes a token. It has few tokens and many
+  bytes, the opposite of `flow_nested`, so the two together test a limit in tokens and a limit in
+  bytes.
+- **`anchors_far`**: the anchor is the first entry and the alias is the last, so the store must keep
+  the anchored node for the whole document.
+- **`anchors_many`**: 4,000 anchors spread evenly, each with an alias right after it. The store
+  should keep none of them for long.
+- **`anchors_nested`**: anchors inside anchored subtrees, four deep, with aliases inside and outside.
+  The store must count the anchors still open: a flag is not enough.
+- **`map_wide`**: one mapping of 50,000 keys. The parser gathers the entries of a level before it
+  builds the node above them, so here it gathers the whole document.
+- **`comments_dense`**: runs of 300 comment lines between entries. The parser looks past a comment
+  to the next token, with no limit on the distance.
 
-Built by `gen/stress.go`, deterministically and from nothing, so `go run ./gen -out testdata`
-rewrites them byte for byte. `TestEveryStressDocumentParsesAndSettles` holds them to the same
-round trip the ordinary corpus is held to.
+`gen/stress.go` builds them without any source file, so `go run ./gen -out testdata` writes the same
+bytes each time. `TestEveryStressDocumentParsesAndSettles` checks that each one renders and parses
+back, as `TestEveryWorkloadParsesAndSettles` does for the ordinary documents.
 
 ## The gzip container
 
-Written at level 9 with no modification time and the operating system byte set to
-255, so the stored bytes do not record the machine that produced them. Note the
-compressed bytes still depend on the compressor: Go's `compress/flate` and zlib
-encode the same stream differently. What is stable is the content, which is what
-`TestEveryWorkloadParsesAndSettles` reads.
+`gen` compresses at level 9, with no modification time and the operating system byte
+set to 255, so the files do not depend on the machine. They still depend on the
+compressor: Go's `compress/flate` and zlib encode one stream differently. The
+content is the same, and the tests read only the content.
