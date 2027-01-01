@@ -11,7 +11,7 @@ Everything below runs in this tab. There is no server: go-yaml and the [ixgo](ht
 interpreter are compiled to WebAssembly together, and your code never leaves your browser.
 
 {{% callout style="note" title="Experimental" %}}
-A demonstration. The first run downloads 5.6 MB and takes about half a second; later runs take 0.1 to 0.2 s.
+A demonstration. The first run downloads 5.9 MB and takes about half a second; later runs take 0.1 to 0.2 s.
 {{% /callout %}}
 
 {{< playground >}}
