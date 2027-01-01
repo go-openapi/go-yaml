@@ -177,3 +177,46 @@ func (c *counter) Read(p []byte) (int, error) {
 
 	return len(p), nil
 }
+
+func TestDocumentEmpty(t *testing.T) {
+	t.Parallel()
+
+	for src, empty := range map[string]bool{
+		"":                  true,
+		"\n \t\n# c":        true,
+		"# c\r...\r":        true,
+		"\ufeff# c\n...\n":  true,
+		"# c\ra: 1":         false,
+		"---\n":             false,
+		"%YAML 1.2\n...\n":  false,
+		"# c\n\ufeffa: 1\n": false,
+		"....\n":            false,
+	} {
+		assert.Equalf(t, empty, Document{Text: []byte(src)}.Empty(), "%q", src)
+	}
+}
+
+func TestMore(t *testing.T) {
+	t.Parallel()
+
+	for src, line := range map[string]int{
+		"a\n":                          0,
+		"a\n---\n---\n...\n# c\n":      0,
+		"a\n--- # c\n":                 0,
+		"a\n...\n%YAML 1.2\n":          0,
+		"a\n---\n%b\n":                 3,
+		"a\n---b\n--- c":               3,
+		"a\r\n...\r\n\r\n# c\r\nb\r\n": 5,
+		"a\n---\n\ufeffb\n":            3,
+		"a\n---\n" + strings.Repeat("# c\n", 9999) + "b": 10002,
+	} {
+		for _, in := range []io.Reader{strings.NewReader(src), iotest.OneByteReader(strings.NewReader(src))} {
+			r := New(in, 0)
+			_, err := r.Next()
+			require.NoErrorf(t, err, "%q", src)
+			got, err := r.More()
+			require.NoErrorf(t, err, "%q", src)
+			assert.Equalf(t, line, got, "%.80q", src)
+		}
+	}
+}

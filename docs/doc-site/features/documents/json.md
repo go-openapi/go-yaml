@@ -104,6 +104,30 @@ y, err := codec.FromJSON(src, ast.WithIndent(4))
 
 To accept only JSON in your own parse, pass `parser.WithJSONSyntax`.
 
+## From a reader to a writer
+
+`codec.WriteToJSON` and `codec.WriteFromJSON` take an `io.Writer` and an
+`io.Reader`, and the options of the functions above:
+
+```go
+err := codec.WriteToJSON(w, r)   // YAML to JSON
+err = codec.WriteFromJSON(w, r)  // JSON to YAML
+```
+
+`WriteFromJSON` holds neither the JSON nor the YAML. It keeps the member names of
+the open objects, to reject a repeated one. `WriteToJSON` writes the JSON as it
+goes, but holds the YAML document whole while it reads it.
+
+`WriteToJSON` converts the first document of a stream. When another one follows,
+it writes the first whole, then returns `errors.ErrMultipleDocuments`. It does not
+parse the other document, where `ToJSON` reads them all and returns their errors.
+
+After any other error, the writer may hold a part of the output. Write to a
+temporary file or a buffer where that matters.
+
+`codec.WriteFromJSONTokens` writes the YAML for tokens of your own, as
+`codec.FromJSONTokens` returns it.
+
 ## Go values from a tree
 
 `codec.NodeToValue` fills a Go value from a node you already have, and

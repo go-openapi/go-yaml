@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"iter"
 	"strconv"
 	"strings"
@@ -51,16 +52,26 @@ func FromJSONTokens(tokens iter.Seq[JSONToken], opts ...ast.RenderOption) ([]byt
 	return renderJSONTokens(tokens, 0, nil, true, opts...)
 }
 
-// renderJSONTokens writes tokens through an [ast.Stream]. sizeHint presizes the output. sourceErr, when set, returns
-// the error that stopped the source, and is checked before the stream closes. checkKeys rejects a key repeated in one
-// object, for a source that does not.
+// renderJSONTokens returns the YAML that [writeJSONTokens] writes. sizeHint presizes the output.
 func renderJSONTokens(
 	tokens iter.Seq[JSONToken], sizeHint int, sourceErr func() error, checkKeys bool, opts ...ast.RenderOption,
 ) ([]byte, error) {
 	var out bytes.Buffer
 	out.Grow(sizeHint + sizeHint/4)
+	if err := writeJSONTokens(&out, tokens, sourceErr, checkKeys, opts...); err != nil {
+		return nil, err
+	}
 
-	stream := ast.NewRenderer(opts...).Stream(&out)
+	return out.Bytes(), nil
+}
+
+// writeJSONTokens writes tokens to w through an [ast.Stream], in many small writes. sourceErr, when set, returns the
+// error that stopped the source, and is checked before the stream closes. checkKeys rejects a key repeated in one
+// object, for a source that does not.
+func writeJSONTokens(
+	w io.Writer, tokens iter.Seq[JSONToken], sourceErr func() error, checkKeys bool, opts ...ast.RenderOption,
+) error {
+	stream := ast.NewRenderer(opts...).Stream(w)
 	// A zero Encoder styles a string as Marshal does with no options.
 	var enc Encoder
 
@@ -70,7 +81,7 @@ func renderJSONTokens(
 	for tok := range tokens {
 		if checkKeys {
 			if err := keys.track(tok); err != nil {
-				return nil, err
+				return err
 			}
 		}
 		switch tok.Kind {
@@ -85,7 +96,7 @@ func renderJSONTokens(
 			enc.scratch = &enc.valueScratch
 		}
 		if err := streamJSONToken(stream, &enc, tok); err != nil {
-			return nil, err
+			return err
 		}
 		if tok.Kind == JSONObjectStart || tok.Kind == JSONArrayStart {
 			depth++
@@ -93,14 +104,11 @@ func renderJSONTokens(
 	}
 	if sourceErr != nil {
 		if err := sourceErr(); err != nil {
-			return nil, err
+			return err
 		}
 	}
-	if err := stream.Close(); err != nil {
-		return nil, err
-	}
 
-	return out.Bytes(), nil
+	return stream.Close()
 }
 
 // jsonKeySets holds the keys seen in each open object, so that a repeat is rejected before it is written.
@@ -189,19 +197,29 @@ func fromJSONText(src []byte, opts ...ast.RenderOption) ([]byte, error) {
 	l, release := lexer.BorrowLexerWithBytes(src)
 	defer release()
 
-	lexErr := func() error {
+	out, err := renderJSONTokens(coreJSONTokens(l, src), len(src), jsonLexerErr(l), true, opts...)
+
+	return out, notOneJSONValue(err)
+}
+
+// jsonLexerErr returns a function that gives the error that stopped l, as an error of this package.
+func jsonLexerErr(l *lexer.L) func() error {
+	return func() error {
 		if err := l.Err(); err != nil {
 			return fmt.Errorf("%w: %w", yamlerrors.ErrNotJSONSyntax, err)
 		}
 
 		return nil
 	}
-	out, err := renderJSONTokens(coreJSONTokens(l, src), len(src), lexErr, true, opts...)
+}
+
+// notOneJSONValue replaces [ast.ErrStreamOrder], which the caller of a JSON reader cannot act on.
+func notOneJSONValue(err error) error {
 	if errors.Is(err, ast.ErrStreamOrder) {
-		return nil, fmt.Errorf("%w: the tokens do not form one JSON value", yamlerrors.ErrNotJSONSyntax)
+		return fmt.Errorf("%w: the tokens do not form one JSON value", yamlerrors.ErrNotJSONSyntax)
 	}
 
-	return out, err
+	return err
 }
 
 // coreJSONTokens adapts the core lexer's tokens to [JSONToken], dropping the "," and ":" tokens.
@@ -210,6 +228,8 @@ func fromJSONText(src []byte, opts ...ast.RenderOption) ([]byte, error) {
 // decoded into its own buffer, which it reuses, is copied. Nearly every value of a JSON document is a window: all of
 // them on the benchmark workloads but one with escaped strings. The tokens are valid while src is neither changed nor
 // freed, which holds for the call of [FromJSON] that reads them.
+//
+// A nil src copies every value, for a lexer that reads an [io.Reader].
 func coreJSONTokens(l *lexer.L, src []byte) iter.Seq[JSONToken] {
 	lo := uintptr(unsafe.Pointer(unsafe.SliceData(src)))
 	hi := lo + uintptr(len(src))

@@ -134,8 +134,11 @@ func init() {
 			"WithComment":                reflect.ValueOf(q.WithComment),
 			"WithParserOptions":          reflect.ValueOf(q.WithParserOptions),
 			"WithSmartAnchor":            reflect.ValueOf(q.WithSmartAnchor),
+			"WriteFromJSON":              reflect.ValueOf(q.WriteFromJSON),
+			"WriteFromJSONTokens":        reflect.ValueOf(q.WriteFromJSONTokens),
 			"WriteInferredNames":         reflect.ValueOf(q.WriteInferredNames),
 			"WriteJSONTags":              reflect.ValueOf(q.WriteJSONTags),
+			"WriteToJSON":                reflect.ValueOf(q.WriteToJSON),
 		},
 		TypedConsts: map[string]ixgo.TypedConst{
 			"CommentFootPosition": {Typ: reflect.TypeOf(q.CommentFootPosition), Value: constant.MakeInt64(int64(q.CommentFootPosition))},
