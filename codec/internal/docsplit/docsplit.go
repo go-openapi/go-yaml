@@ -35,6 +35,22 @@ type Document struct {
 	Line int
 }
 
+// Empty reports whether the text holds no document: only blank lines, comments and the "..." that ends them.
+func (d Document) Empty() bool {
+	for rest := d.Text; len(rest) > 0; {
+		end := lineEnd(rest, 0, true)
+		if end == 0 {
+			end = len(rest)
+		}
+		if line := trimMarks(rest[:end]); hasContent(line) && !isMarker(line, "...") {
+			return false
+		}
+		rest = rest[end:]
+	}
+
+	return true
+}
+
 // Reader cuts the stream it reads into documents.
 type Reader struct {
 	r       io.Reader
@@ -129,6 +145,43 @@ func (s *Reader) Next() (Document, error) {
 			return s.cut(s.at), nil
 		}
 		s.open = s.open || opens(text)
+	}
+}
+
+// More returns the line number of the next content in the stream, and 0 when there is none.
+//
+// Blank lines, comments, directives and markers with nothing after them are not content. More drops the lines it reads,
+// so call it after the last call to Next. It holds one line at a time.
+func (s *Reader) More() (int, error) {
+	// nextLine returns whole lines while no document is open.
+	s.open = false
+	for started := false; ; {
+		line, whole, err := s.nextLine()
+		if err != nil {
+			return 0, err
+		}
+		if !whole && len(line) == 0 {
+			return 0, nil
+		}
+
+		text := trimMarks(line)
+		switch {
+		case isMarker(text, "---"):
+			started = true
+			text = text[markerLen:]
+		case isMarker(text, "..."):
+			started = false
+			text = nil
+		case !started && len(text) > 0 && text[0] == '%':
+			text = nil
+		}
+		if hasContent(text) {
+			return s.line + s.lines, nil
+		}
+
+		s.at += len(line)
+		s.start = s.at
+		s.lines++
 	}
 }
 

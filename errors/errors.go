@@ -102,6 +102,9 @@ var (
 	// ErrDocumentTooLarge reports a document of a stream longer than
 	// [github.com/go-openapi/go-yaml/codec.MaxDocumentSize] allows.
 	ErrDocumentTooLarge = stderrors.New("document too large")
+	// ErrMultipleDocuments reports a stream that holds another document after the one that
+	// [github.com/go-openapi/go-yaml/codec.WriteToJSON] converted.
+	ErrMultipleDocuments = stderrors.New("more than one document")
 	// ErrValidation reports a struct that the validator passed to
 	// [github.com/go-openapi/go-yaml/codec.Validator] returned an error for.
 	// The validator's own error stays reachable with [errors.Is] and [errors.As].

@@ -14,9 +14,9 @@ require (
 )
 
 require (
-	github.com/go-openapi/core/json v0.0.3 // indirect
-	github.com/go-openapi/swag/conv v0.29.1 // indirect
-	github.com/go-openapi/swag/pools v0.29.1 // indirect
+	github.com/go-openapi/core/json v0.0.6 // indirect
+	github.com/go-openapi/swag/conv v0.31.0 // indirect
+	github.com/go-openapi/swag/pools v0.31.0 // indirect
 )
 
 require (

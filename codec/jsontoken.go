@@ -127,6 +127,8 @@ type JSONTokens struct {
 	bounded bool
 	// oneDocument makes a stream of more than one document an error, instead of converting only its first.
 	oneDocument bool
+	// firstLine numbers the first line of src when src is a part of a longer text. A value of 0 stands for 1.
+	firstLine int
 
 	// depth counts the objects and arrays open around the current token.
 	// A closing token has the depth it returns to.
@@ -217,9 +219,14 @@ func (s *JSONTokens) Tokens() iter.Seq[JSONToken] {
 		s.depth = 0
 		s.frames = s.frames[:0]
 
+		firstLine := max(s.firstLine, 1)
+
 		t := &jsonTokener{state: s, yield: yield, peek: -1}
 		opts := append(append([]parser.Option{}, s.opts...),
 			parser.WithOmitNodePaths(), parser.WithJSONCompatible())
+		if firstLine > 1 {
+			opts = append(opts, parser.WithFirstLine(firstLine))
+		}
 
 		p := parserpool.Take(opts...)
 		t.allowRepeats = p.AllowsDuplicateMapKey()
@@ -242,12 +249,12 @@ func (s *JSONTokens) Tokens() iter.Seq[JSONToken] {
 			// over from a later document. This null belongs to the first, so ended
 			// is reset first.
 			t.ended = false
-			t.emit(JSONToken{Kind: JSONNull, At: token.Position{Line: 1, Column: 1}})
+			t.emit(JSONToken{Kind: JSONNull, At: token.Position{Line: int32(firstLine), Column: 1}})
 		}
 		if s.err != nil {
 			// The parser attaches the source to its own errors. The conversion's errors, such as a name-only pair
 			// or the budget, learn it here, so they print the lines around their position too.
-			s.err = yamlerrors.WithSource(s.err, yamlerrors.Source{Text: nocopy.String(s.src), FirstLine: 1})
+			s.err = yamlerrors.WithSource(s.err, yamlerrors.Source{Text: nocopy.String(s.src), FirstLine: firstLine})
 		}
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"iter"
 
 	"github.com/go-openapi/go-yaml/ast"
 	"github.com/go-openapi/go-yaml/parser"
@@ -125,6 +126,49 @@ func NodeToValue(node ast.Node, v any, opts ...DecodeOption) error {
 // opts lay the YAML out: [ast.WithIndent] and [ast.WithIndentSequence].
 func FromJSON(src []byte, opts ...ast.RenderOption) ([]byte, error) {
 	return fromJSONText(src, opts...)
+}
+
+// WriteFromJSON converts the JSON document read from r to YAML in block style, and writes it to w.
+//
+// It writes the YAML of [FromJSON], and rejects the same documents. It reads r and writes w as it goes, and holds
+// neither the JSON nor the YAML. It keeps the member names of the objects still open, to reject a repeated one.
+//
+// WriteFromJSON reads r to its end, so that text after the document is an error. An error of r or w is returned as it is.
+// After an error, w may hold a part of the YAML.
+//
+// opts lay the YAML out: [ast.WithIndent] and [ast.WithIndentSequence].
+func WriteFromJSON(w io.Writer, r io.Reader, opts ...ast.RenderOption) error {
+	return writeFromJSON(w, r, opts...)
+}
+
+// WriteFromJSONTokens writes the YAML for a sequence of JSON tokens to w, as [FromJSONTokens] returns it.
+//
+// It checks the tokens as FromJSONTokens does: a repeated key returns
+// [github.com/go-openapi/go-yaml/errors.ErrDuplicateKey], and a source that stops early returns [ast.ErrStreamOrder].
+// Check the error of the source first, since it names the fault.
+//
+// An error of w is returned as it is. After an error, w may hold a part of the YAML.
+//
+// opts lay the YAML out: [ast.WithIndent] and [ast.WithIndentSequence].
+func WriteFromJSONTokens(w io.Writer, tokens iter.Seq[JSONToken], opts ...ast.RenderOption) error {
+	return writeFromJSONTokens(w, tokens, nil, opts...)
+}
+
+// WriteToJSON converts the first YAML document read from r to the JSON that holds the same values, and writes it to w.
+//
+// It writes the JSON of [ToJSON] as the parser reaches each value, and holds no copy of it. The YAML document is held
+// whole while it is read.
+//
+// When r holds another document, WriteToJSON writes the first one whole,
+// then returns [github.com/go-openapi/go-yaml/errors.ErrMultipleDocuments].
+// It does not parse the other document, where ToJSON returns an error if it is not valid.
+// A last "---" with nothing under it, and comments, are not another document.
+//
+// An error of r or w is returned as it is. After any other error than ErrMultipleDocuments, w may hold a part of the JSON.
+//
+// opts go to the parser, as in ToJSON. The limits on aliases are the same.
+func WriteToJSON(w io.Writer, r io.Reader, opts ...parser.Option) error {
+	return writeToJSON(w, r, opts...)
 }
 
 // ToJSON converts a YAML document to the JSON that holds the same values.

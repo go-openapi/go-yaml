@@ -51,6 +51,9 @@
 // over token by token. [FromJSON] converts JSON to YAML. None of them goes through a Go value, so a number keeps its
 // digits and a mapping its order.
 //
+// [WriteToJSON] and [WriteFromJSON] do the same from an [io.Reader] to an [io.Writer]. WriteFromJSON holds neither text
+// whole, and WriteToJSON holds the YAML only.
+//
 // # Errors
 //
 // Errors carry a position in the document, and match the kinds the [github.com/go-openapi/go-yaml/errors] package

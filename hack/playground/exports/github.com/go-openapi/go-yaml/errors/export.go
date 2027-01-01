@@ -36,6 +36,7 @@ func init() {
 			"ErrExceededMaxDepth":           reflect.ValueOf(&q.ErrExceededMaxDepth),
 			"ErrExcessiveAliasing":          reflect.ValueOf(&q.ErrExcessiveAliasing),
 			"ErrInvalidCommentMapValue":     reflect.ValueOf(&q.ErrInvalidCommentMapValue),
+			"ErrMultipleDocuments":          reflect.ValueOf(&q.ErrMultipleDocuments),
 			"ErrNotAJSONObject":             reflect.ValueOf(&q.ErrNotAJSONObject),
 			"ErrNotJSON":                    reflect.ValueOf(&q.ErrNotJSON),
 			"ErrNotJSONSyntax":              reflect.ValueOf(&q.ErrNotJSONSyntax),
