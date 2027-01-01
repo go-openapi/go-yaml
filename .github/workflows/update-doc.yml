@@ -88,6 +88,13 @@ jobs:
           cache: npm
           cache-dependency-path: hack/doc-site/playground/package-lock.json
       -
+        name: Test the playground back end
+        # A back end that fails these tests must not be published: go-test.yml does not block this workflow.
+        working-directory: hack/playground
+        env:
+          GOWORK: 'off'
+        run: go test ./run/
+      -
         name: Build the playground
         run: |
           cd hack/doc-site/playground

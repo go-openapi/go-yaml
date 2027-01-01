@@ -84,5 +84,5 @@ To see it in the site, run `npm run dist` and `hack/doc-site/hugo/fetch-playgrou
 
 - `go-test.yml` runs the tests of `hack/playground`, like those of every other module.
 - `front-end-test.yml` runs `check`, `test` and `build` on the front end.
-- `update-doc.yml` runs `npm run dist` and builds the site. No test opens the page in a browser: check it by hand after
-  a change to the front end or to the JSON.
+- `update-doc.yml` runs `go test ./run/` and `npm run dist`, then builds the site. No test opens the page in a
+  browser: check it by hand after a change to the front end or to the JSON.
